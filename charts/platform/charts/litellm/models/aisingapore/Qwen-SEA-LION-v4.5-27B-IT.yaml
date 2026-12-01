@@ -12,3 +12,6 @@ models:
     input_cost_per_token: 0.00000020
     output_cost_per_token: 0.00000040
     access_groups: ["api", "chat", "alpha-private"]
+fallbacks:
+  - BSC-LT/ALIA-40b-instruct
+  - swiss-ai/apertus-v1.5-70b
