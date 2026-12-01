@@ -44,6 +44,8 @@ billable_metrics:
           - Qwen/Qwen3.5-9B
           - Qwen/Qwen3.8-27B
           - speakleash/Bielik-11B-v3.0-Instruct
+          - speakleash/Bielik-11B-v3.1-Instruct
+          - speakleash/Bielik-11B-v3.2-Instruct
           - swiss-ai/apertus-70b-instruct
           - swiss-ai/apertus-8b-instruct
           - swiss-ai/apertus-v1.5-70b
@@ -213,6 +215,30 @@ plans:
             package_size: 1000
             free_units: 0
           - model: speakleash/Bielik-11B-v3.0-Instruct
+            type: output
+            amount: "0.00040"
+            package_size: 1000
+            free_units: 0
+
+          # Bielik 11B v3.1 Instruct
+          - model: speakleash/Bielik-11B-v3.1-Instruct
+            type: input
+            amount: "0.00040"
+            package_size: 1000
+            free_units: 0
+          - model: speakleash/Bielik-11B-v3.1-Instruct
+            type: output
+            amount: "0.00040"
+            package_size: 1000
+            free_units: 0
+
+          # Bielik 11B v3.2 Instruct
+          - model: speakleash/Bielik-11B-v3.2-Instruct
+            type: input
+            amount: "0.00040"
+            package_size: 1000
+            free_units: 0
+          - model: speakleash/Bielik-11B-v3.2-Instruct
             type: output
             amount: "0.00040"
             package_size: 1000

@@ -3,7 +3,7 @@
 *.env
 
 **/*key*
-
+design
 # Helm dependency artifacts
 charts/*/Chart.lock
 charts/*/charts/*.tgz
