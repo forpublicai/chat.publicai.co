@@ -2,9 +2,9 @@ environments:
   - staging
   - prod
 models:
-- model_name: aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus-NVFP4
+- model_name: aisingapore/Qwen-SEA-LION-v5-397B-A17B
   litellm_params:
-    model: openai/aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus-NVFP4
+    model: openai/aisingapore/Qwen-SEA-LION-v5-397B-A17B
     api_base: https://api.sea-lion.ai
     api_key: os.environ/SEALION_API_KEY
     supports_vision: true
