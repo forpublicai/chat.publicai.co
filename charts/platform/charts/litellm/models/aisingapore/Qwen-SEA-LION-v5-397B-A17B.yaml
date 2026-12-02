@@ -1,0 +1,14 @@
+environments:
+  - staging
+  - prod
+models:
+- model_name: aisingapore/Qwen-SEA-LION-v5-397B-A17B
+  litellm_params:
+    model: openai/aisingapore/Qwen-SEA-LION-v5-397B-A17B
+    api_base: https://api.sea-lion.ai
+    api_key: os.environ/SEALION_API_KEY
+    supports_vision: true
+  model_info:
+    input_cost_per_token: 0.00000050
+    output_cost_per_token: 0.00000200
+    access_groups: ["api", "chat", "alpha-public", "alpha-private"]
