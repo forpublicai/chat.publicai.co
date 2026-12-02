@@ -27,24 +27,24 @@ open-webui:
       readiness:
         enabled: true
         path: /health
-        initialDelaySeconds: 15
+        initialDelaySeconds: 30
         periodSeconds: 10
         timeoutSeconds: 5
-        failureThreshold: 3
+        failureThreshold: 6
       liveness:
         enabled: true
         path: /health
-        initialDelaySeconds: 30
+        initialDelaySeconds: 60
         periodSeconds: 15
         timeoutSeconds: 5
-        failureThreshold: 3
+        failureThreshold: 5
     resources:
       requests:
-        memory: "8Gi"
-        cpu: "1000m"
+        memory: "3Gi"
+        cpu: "250m"
       limits:
-        memory: "10Gi"
-        cpu: "2000m"
+        memory: "6Gi"
+        cpu: "1500m"
     affinity:
       enabled: true
       hard: false
@@ -69,3 +69,14 @@ open-webui:
     manualSecretsName: "prod/publicai/open-webui/manual-secrets"
     managedSecretsName: "prod/publicai/open-webui/managed-secrets"
     dbPasswordArn: "prod/publicai/database/password"
+
+tika:
+  tika:
+    javaOpts: "-Xms256m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+    resources:
+      requests:
+        memory: "512Mi"
+        cpu: "100m"
+      limits:
+        memory: "2Gi"
+        cpu: "1000m"

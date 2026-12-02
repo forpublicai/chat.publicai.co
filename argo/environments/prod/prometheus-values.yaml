@@ -1,4 +1,4 @@
-# Staging overrides for standalone Prometheus community chart
+# Production overrides for standalone Prometheus community chart
 alertmanager:
   enabled: false
 
@@ -15,6 +15,13 @@ server:
   enableConfigReloader: false
   tcpSocketProbeEnabled: true
   retention: "40d"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 1536Mi
+    limits:
+      cpu: 1000m
+      memory: 3Gi
   persistentVolume:
     enabled: true
     size: 50Gi

@@ -1,4 +1,4 @@
-# Staging overrides for standalone Grafana community chart
+# Production overrides for standalone Grafana community chart
 admin:
   existingSecret: grafana-admin-credentials
   userKey: admin-user
@@ -12,6 +12,13 @@ persistence:
 
 deploymentStrategy:
   type: Recreate
+resources:
+  requests:
+    cpu: 50m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
 envValueFrom:
   PROMETHEUS_ADMIN_USER:
     secretKeyRef:
