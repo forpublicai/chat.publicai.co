@@ -44,8 +44,7 @@ models:
       - For Apertus users: Public AI provides a chat application at https://chat.publicai.co/\
       \ based on OpenWebUI - an extensible, feature-rich, and user-friendly open source\
       \ AI platform.\n- For Apertus developers: Public AI provides an API at https://platform.publicai.co/\
-      \ with technical documentation on the API. We also make the model accessible\
-      \ on Hugging Face as an inference provider.\n\n## Core Capabilities\n\n- Multilingual:\
+      \ with technical documentation on the API.\n\n## Core Capabilities\n\n- Multilingual:\
       \ Trained on text from hundreds of languages (60% English, 40% other languages),\
       \ with strong support for Swiss national languages including German, French,\
       \ Italian, Romansh, and Swiss German dialects\n- Knowledge cutoff: March 2026\
@@ -138,8 +137,7 @@ models:
       - For Apertus users: Public AI provides a chat application at https://chat.publicai.co/\
       \ based on OpenWebUI - an extensible, feature-rich, and user-friendly open source\
       \ AI platform.\n- For Apertus developers: Public AI provides an API at https://platform.publicai.co/\
-      \ with technical documentation on the API. We also make the model accessible\
-      \ on Hugging Face as an inference provider.\n\n## Core Capabilities\n\n- Multilingual:\
+      \ with technical documentation on the API.\n\n## Core Capabilities\n\n- Multilingual:\
       \ Trained on text from hundreds of languages (60% English, 40% other languages),\
       \ with strong support for Swiss national languages including German, French,\
       \ Italian, Romansh, and Swiss German dialects\n- Knowledge cutoff: March 2026\
