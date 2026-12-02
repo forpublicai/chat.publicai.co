@@ -386,8 +386,3 @@ Verify that the `lago-catalog-syncer` Job completed successfully and that Lago h
 Verify that the model is active in OpenWebUI. Because `config-syncer` runs on Helm deploy, you do not need to manually create the model in the admin panel; however, you can confirm its active status in the OpenWebUI admin panel if needed:
 
 ![openwebui-admin](openwebui-admin.png)
-
----
-
-## 9. Deploy to Hugging Face
-To make the model available through Hugging Face as an inference provider, refer to the [Hugging Face Documentation](huggingface.md).

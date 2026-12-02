@@ -111,10 +111,6 @@ def log_check_results(check_type, results, last_error, default_api_base=None):
         )
 
 # Global state
-latest_results = []
-last_run_timestamp = 0.0
-last_error = None
-
 suppliers_results = []
 suppliers_last_run_timestamp = 0.0
 suppliers_last_error = None
@@ -132,50 +128,6 @@ zuplo_last_run_timestamp = 0.0
 zuplo_last_error = None
 
 CHECK_TIMEOUT_SECONDS = int(os.environ.get("CHECK_TIMEOUT_SECONDS", 100))
-
-def run_huggingface_check():
-    global latest_results, last_run_timestamp, last_error
-    hf_script = "/app/huggingface.py"
-    if not os.path.exists(hf_script):
-        hf_script = os.path.abspath(os.path.join(os.path.dirname(__file__), "huggingface.py"))
-        
-    try:
-        result = subprocess.run(
-            [sys.executable, hf_script, "-json"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=CHECK_TIMEOUT_SECONDS
-        )
-        try:
-            data = json.loads(result.stdout)
-            with data_lock:
-                latest_results = data.get("results", [])
-                last_run_timestamp = time.time()
-                error_obj = data.get("error")
-                if error_obj:
-                    last_error = error_obj.get("message")
-                else:
-                    last_error = None
-            log_check_results("huggingface", latest_results, last_error, default_api_base="https://router.huggingface.co/v1")
-        except json.JSONDecodeError:
-            with data_lock:
-                latest_results = []
-                last_run_timestamp = time.time()
-                last_error = f"Invalid JSON output from huggingface.py. Stdout: {result.stdout[:500]} Stderr: {result.stderr[:500]}"
-            log_check_results("huggingface", [], last_error, default_api_base="https://router.huggingface.co/v1")
-    except subprocess.TimeoutExpired:
-        with data_lock:
-            latest_results = []
-            last_run_timestamp = time.time()
-            last_error = f"HuggingFace health check timed out after {CHECK_TIMEOUT_SECONDS}s"
-        log_check_results("huggingface", [], last_error, default_api_base="https://router.huggingface.co/v1")
-    except Exception as e:
-        with data_lock:
-            latest_results = []
-            last_run_timestamp = time.time()
-            last_error = f"Exception running huggingface.py: {e}"
-        log_check_results("huggingface", [], last_error, default_api_base="https://router.huggingface.co/v1")
 
 def run_suppliers_check():
     global suppliers_results, suppliers_last_run_timestamp, suppliers_last_error
@@ -381,12 +333,9 @@ def hourly_scheduler_loop():
     while True:
         start_time = time.time()
         try:
-            logger.info("Starting hourly health checks (HuggingFace, Zuplo)...", extra={"type": "scheduler"})
-            t_hf = threading.Thread(target=run_huggingface_check)
+            logger.info("Starting hourly health checks (Zuplo)...", extra={"type": "scheduler"})
             t_zup = threading.Thread(target=run_zuplo_check)
-            t_hf.start()
             t_zup.start()
-            t_hf.join()
             t_zup.join()
         except Exception as e:
             logger.error(f"Error in hourly_scheduler_loop: {e}", exc_info=True, extra={"type": "scheduler"})
@@ -407,32 +356,6 @@ class MetricsHandler(BaseHTTPRequestHandler):
 
             lines = []
             with data_lock:
-                lines.append("# HELP huggingface_last_run_timestamp_seconds Unix timestamp of the last health check run")
-                lines.append("# TYPE huggingface_last_run_timestamp_seconds gauge")
-                lines.append(f"huggingface_last_run_timestamp_seconds {last_run_timestamp}")
-
-                global_success = 1 if last_error is None else 0
-                lines.append("# HELP huggingface_test_global_success Overall status of the health checks (1 = success, 0 = failure)")
-                lines.append("# TYPE huggingface_test_global_success gauge")
-                lines.append(f"huggingface_test_global_success {global_success}")
-
-                lines.append("# HELP huggingface_model_test_success Success status of individual model test (1 = success, 0 = failure)")
-                lines.append("# TYPE huggingface_model_test_success gauge")
-                for r in latest_results:
-                    model = r.get("model", "")
-                    success_val = 1 if r.get("success", False) else 0
-                    lines.append(f'huggingface_model_test_success{{model="{model}"}} {success_val}')
-
-                lines.append("# HELP huggingface_model_ttft_seconds Time to First Token (TTFT) in seconds for model")
-                lines.append("# TYPE huggingface_model_ttft_seconds gauge")
-                for r in latest_results:
-                    model = r.get("model", "")
-                    ttft = r.get("ttft")
-                    if ttft is not None:
-                        lines.append(f'huggingface_model_ttft_seconds{{model="{model}"}} {ttft}')
-                    else:
-                        lines.append(f'huggingface_model_ttft_seconds{{model="{model}"}} NaN')
-
                 # --- Suppliers Metrics ---
                 lines.append("# HELP suppliers_last_run_timestamp_seconds Unix timestamp of the last health check run")
                 lines.append("# TYPE suppliers_last_run_timestamp_seconds gauge")
@@ -549,14 +472,9 @@ class MetricsHandler(BaseHTTPRequestHandler):
             self.end_headers()
             with data_lock:
                 status = {
-                    "last_run_timestamp": max(last_run_timestamp, suppliers_last_run_timestamp, publicai_last_run_timestamp, currentai_last_run_timestamp, zuplo_last_run_timestamp),
-                    "last_error": last_error or suppliers_last_error or publicai_last_error or currentai_last_error or zuplo_last_error,
-                    "success": last_error is None and suppliers_last_error is None and publicai_last_error is None and currentai_last_error is None and zuplo_last_error is None,
-                    "huggingface": {
-                        "last_run_timestamp": last_run_timestamp,
-                        "last_error": last_error,
-                        "success": last_error is None
-                    },
+                    "last_run_timestamp": max(suppliers_last_run_timestamp, publicai_last_run_timestamp, currentai_last_run_timestamp, zuplo_last_run_timestamp),
+                    "last_error": suppliers_last_error or publicai_last_error or currentai_last_error or zuplo_last_error,
+                    "success": suppliers_last_error is None and publicai_last_error is None and currentai_last_error is None and zuplo_last_error is None,
                     "suppliers": {
                         "last_run_timestamp": suppliers_last_run_timestamp,
                         "last_error": suppliers_last_error,
