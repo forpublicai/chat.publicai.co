@@ -19,6 +19,8 @@ billable_metrics:
           - aisingapore/Nemotron-SEA-LION-v4.8-120B-A12B
           - aisingapore/Qwen-SEA-LION-v4-32B-IT
           - aisingapore/Qwen-SEA-LION-v4.5-27B-IT
+          - aisingapore/Qwen-SEA-LION-v5-27B
+          - aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus-NVFP4
           - allenai/Molmo2-8B
           - allenai/Olmo-3-32B-Think
           - allenai/Olmo-3-7B-Instruct
@@ -325,6 +327,30 @@ plans:
           - model: aisingapore/Qwen-SEA-LION-v4.5-27B-IT
             type: output
             amount: "0.00040"
+            package_size: 1000
+            free_units: 0
+
+          # Qwen SEA-LION v5 27B
+          - model: aisingapore/Qwen-SEA-LION-v5-27B
+            type: input
+            amount: "0.00020"
+            package_size: 1000
+            free_units: 0
+          - model: aisingapore/Qwen-SEA-LION-v5-27B
+            type: output
+            amount: "0.00040"
+            package_size: 1000
+            free_units: 0
+
+          # Qwen SEA-LION v5 397B A17B Plus NVFP4
+          - model: aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus-NVFP4
+            type: input
+            amount: "0.00050"
+            package_size: 1000
+            free_units: 0
+          - model: aisingapore/Qwen-SEA-LION-v5-397B-A17B-Plus-NVFP4
+            type: output
+            amount: "0.00200"
             package_size: 1000
             free_units: 0
 
