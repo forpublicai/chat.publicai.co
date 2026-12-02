@@ -49,9 +49,6 @@ Any pushes to main will automatically be deployed, no need to access the zuplo d
 ## Auth0
 Ask for access, finding our tenant can be tricky the url is in ``doppler: AUTH0_TENANT_URL``
 
-## Hugging face 
-Our hugging face id is ``publicai``. Ask for access. Access to this account is needed to modify our models provided to hugging face.
-
 
 
 

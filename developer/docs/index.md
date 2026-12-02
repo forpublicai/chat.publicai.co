@@ -4,7 +4,6 @@
 1. [Deploy to production](#deploy-to-production)
 1. [Tests](#tests)
 1. [Add an inference provider](add-inference-provider.md)
-1. [Hugging face connector](hugging-face-connector.md)
 1. [Architectural overview](overview.md)
 
 

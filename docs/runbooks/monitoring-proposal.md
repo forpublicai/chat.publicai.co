@@ -7,7 +7,7 @@
 
 We already have: Prometheus + Grafana (`argo/environments/{staging,prod}/{prometheus,grafana}-values.yaml`,
 `charts/monitoring-resources`), a `health-check` FastAPI service that actively probes LiteLLM,
-Zuplo, HuggingFace, and each model supplier (`health-check/*.py`), and a Grafana dashboard
+Zuplo, and each model supplier (`health-check/*.py`), and a Grafana dashboard
 configmap for it. There is no public status page and no formally published SLOs yet.
 
 ## Proposed SLOs

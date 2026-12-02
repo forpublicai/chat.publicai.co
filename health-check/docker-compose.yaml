@@ -8,7 +8,6 @@ services:
       - "8000:8000"
     environment:
       - PORT=8000
-      - HF_TEST_TOKEN=${HF_TEST_TOKEN:-}
       - ZUPLO_TEST=${ZUPLO_TEST:-}
       - LITELLM_API_KEY=${LITELLM_API_KEY:-}
       - SEALION_API_KEY=${SEALION_API_KEY:-}
