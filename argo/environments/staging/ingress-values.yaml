@@ -18,7 +18,7 @@ ingresses:
       name: openwebui-service
       port: 8080
 
-  - enabled: true
+  - enabled: false
     name: model-list-public-ingress
     namespace: platform
     ingressClassName: alb
@@ -147,3 +147,54 @@ ingresses:
     targetService:
       name: status-service
       port: 3000
+
+  - enabled: true
+    name: zuplo-portal-ingress
+    namespace: platform
+    ingressClassName: alb
+    host: platform.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /healthz
+      alb.ingress.kubernetes.io/group.name: public-group
+    targetService:
+      name: zuplo-proxy-service
+      port: 80
+
+  - enabled: true
+    name: zuplo-api-ingress
+    namespace: platform
+    ingressClassName: alb
+    host: api.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /healthz
+      alb.ingress.kubernetes.io/group.name: api-group
+    targetService:
+      name: zuplo-proxy-service
+      port: 80
+
+  - enabled: true
+    name: zuplo-mcp-ingress
+    namespace: platform
+    ingressClassName: alb
+    host: mcp.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /healthz
+      alb.ingress.kubernetes.io/group.name: api-group
+    targetService:
+      name: zuplo-proxy-service
+      port: 80

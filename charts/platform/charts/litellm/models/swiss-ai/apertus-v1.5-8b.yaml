@@ -26,6 +26,7 @@ models:
     input_cost_per_token: 0.00000010
     output_cost_per_token: 0.0000002
     access_groups: ["api","alpha-public", "alpha-private"]
+    huggingface_repo: "swiss-ai/Apertus-v1.5-8B"
 # fallbacks:
 # - swiss-ai/apertus-v1.5-70b
 # - aisingapore/Qwen-SEA-LION-v4-32B-IT

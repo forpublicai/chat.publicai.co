@@ -179,3 +179,14 @@ modellist:
   excludeModels: "cohere,mock"
   secrets:
     manualSecretsName: "staging/aichat/litellm/manual-secrets"
+
+# Reverse proxy so platform.ai-staging.chat, api.ai-staging.chat, and mcp.ai-staging.chat
+# route to Zuplo's free staging URLs without consuming Zuplo custom domain slots.
+zuploProxy:
+  enabled: true
+  portalHost: "platform.ai-staging.chat"
+  apiHost: "api.ai-staging.chat"
+  mcpHost: "mcp.ai-staging.chat"
+  # Replace with your staging Zuplo Developer Portal & API Gateway hostnames (no https://)
+  zuploPortalUpstream: "dev-portal-with-api-keys-staging-9e9bc97.zuplo.site"
+  zuploGatewayUpstream: "dev-portal-with-api-keys-staging-9e9bc97.zuplo.app"

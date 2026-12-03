@@ -39,7 +39,7 @@ For adding or updating inference providers and models, follow the dedicated skil
 ## ⚠️ Critical Rules to Prevent Outages
 
 1. **AWS Secrets Manager FIRST**: Always add the secret to AWS Secrets Manager (`staging/aichat/litellm/manual-secrets` in `us-east-1`, `prod/publicai/litellm/manual-secrets` in `eu-central-2`) **before** committing or deploying code. If ESO cannot find the remote key, secret synchronization fails and blocks LiteLLM pods from starting.
-2. **Access Groups Required**: Every LiteLLM model definition must include `model_info.access_groups: ["api"]`, `["chat"]`, or `["api", "chat"]`.
+2. **Access Groups & Hugging Face Repo Required**: Every LiteLLM model definition must include `model_info.access_groups: ["api"]`, `["chat"]`, or `["api", "chat"]`. Additionally, every model with `"api"` in `access_groups` **must** declare `model_info.huggingface_repo: "<org>/<repo>"` (used by the Public AI MCP server for model card metadata enrichment and enforced by `health-check/model-code-check.py`).
 3. **Always Validate Before Pushing**: Run `python3 health-check/model-code-check.py` to ensure zero syntax, secret wiring, or pricing mismatches.
 4. **Restart LiteLLM Post-Deploy**: LiteLLM caches configuration in memory at boot time. After Argo CD syncs, perform a rollout restart (`kubectl rollout restart deployment/litellm -n platform` or via Argo CD UI).
 

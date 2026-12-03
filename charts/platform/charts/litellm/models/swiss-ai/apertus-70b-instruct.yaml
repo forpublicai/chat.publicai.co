@@ -11,4 +11,5 @@ models:
     input_cost_per_token: 0.00000082
     output_cost_per_token: 0.00000292
     access_groups: ["api","alpha-public", "alpha-private"]
+    huggingface_repo: "swiss-ai/Apertus-70B-Instruct-2509"
 

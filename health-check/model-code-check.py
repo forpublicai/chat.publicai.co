@@ -764,6 +764,18 @@ class ModelCodeChecker:
                     suggestion='Ensure each entry in access_groups is a non-empty string, e.g.: access_groups: ["api", "chat"]',
                 )
 
+            # Enforce huggingface_repo for all API-accessible models (used by MCP metadata enrichment)
+            if isinstance(access_groups, list) and "api" in access_groups:
+                hf_repo = model_info.get("huggingface_repo")
+                if not hf_repo or not isinstance(hf_repo, str) or not re.match(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$", hf_repo.strip()):
+                    self.add_issue(
+                        "ERROR",
+                        "Metadata",
+                        f"API model '{model_name}' is missing a valid 'huggingface_repo' (<org>/<repo>) in model_info",
+                        file_path,
+                        suggestion='Add huggingface_repo under model_info, e.g.: huggingface_repo: "swiss-ai/Apertus-v1.5-70B"',
+                    )
+
         # Save active model record
         self.active_models.append(
             {

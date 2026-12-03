@@ -96,6 +96,7 @@ Create a new file under `charts/platform/charts/litellm/models/<vendor>/<model-n
 
 - Where multiple providers host the same model, list them all under `models:` with the identical `model_name` for load balancing and supplier failover.
 - Configure `fallbacks:` with at least 2 independent model fallbacks.
+- **Required for `"api"` models:** Every model entry with `"api"` in `model_info.access_groups` **must** include `model_info.huggingface_repo: "<org>/<repo>"` (validated by `health-check/model-code-check.py` and used by the Public AI MCP server to enrich model details from Hugging Face).
 
 **Template:**
 ```yaml
@@ -117,6 +118,7 @@ models:
       input_cost_per_token: 0.00000085
       output_cost_per_token: 0.00000040
       access_groups: ["api", "chat"]
+      huggingface_repo: "vendor/My-Model-Name"
 
   # Secondary failover endpoint
   - model_name: vendor/my-model-name
@@ -128,6 +130,7 @@ models:
       input_cost_per_token: 0.00000085
       output_cost_per_token: 0.00000040
       access_groups: ["api", "chat"]
+      huggingface_repo: "vendor/My-Model-Name"
 
 fallbacks:
   - speakleash/Bielik-11B-v3.0-Instruct
