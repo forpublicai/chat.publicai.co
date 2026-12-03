@@ -36,6 +36,8 @@ spec:
               value: "0.0.0.0"
             - name: PROMETHEUS_URL
               value: {{ .Values.status.prometheusUrl | default "http://prometheus-server.monitoring.svc.cluster.local:80" | quote }}
+            - name: HEALTH_CHECK_URL
+              value: {{ .Values.status.healthCheckUrl | default "http://health-check-service.platform.svc.cluster.local:8000" | quote }}
             {{- if .Values.status.prometheusAuth.enabled }}
             - name: PROMETHEUS_USER
               valueFrom:

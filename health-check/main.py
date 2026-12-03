@@ -127,7 +127,81 @@ zuplo_results = []
 zuplo_last_run_timestamp = 0.0
 zuplo_last_error = None
 
+# Consecutive failure streak tracking per layer and model key
+failure_streaks = {
+    "suppliers": {},
+    "publicai_router": {},
+    "currentai_router": {},
+    "zuplo": {},
+}
+
+MINUTELY_INTERVAL_SECONDS = 300.0
+HOURLY_INTERVAL_SECONDS = 3600.0
 CHECK_TIMEOUT_SECONDS = int(os.environ.get("CHECK_TIMEOUT_SECONDS", 100))
+
+
+def _ts_to_iso(ts):
+    if not ts or ts <= 0:
+        return None
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def update_failure_streaks(layer, results, run_ts):
+    """Update consecutive failure counts and first-failure timestamps. Must be called under data_lock."""
+    streaks = failure_streaks.setdefault(layer, {})
+    seen_keys = set()
+    for item in results:
+        key = item.get("model") or item.get("model_name") or ""
+        if not key:
+            continue
+        seen_keys.add(key)
+        if item.get("success", False):
+            streaks.pop(key, None)
+        else:
+            existing = streaks.get(key)
+            if existing:
+                existing["consecutive_failures"] += 1
+            else:
+                streaks[key] = {
+                    "consecutive_failures": 1,
+                    "failing_since": run_ts,
+                }
+    # Prune models no longer present in the latest results
+    for stale_key in list(streaks.keys()):
+        if stale_key not in seen_keys:
+            streaks.pop(stale_key, None)
+
+
+def format_layer_results(layer, results, last_run_ts, last_error, interval_seconds):
+    """Build JSON-serializable layer payload without internal URLs/secrets. Must be called under data_lock."""
+    streaks = failure_streaks.get(layer, {})
+    formatted = []
+    for item in results:
+        key = item.get("model") or item.get("model_name") or ""
+        streak = streaks.get(key)
+        entry = {
+            "model": item.get("model", ""),
+            "success": bool(item.get("success", False)),
+            "ttft": item.get("ttft"),
+            "error": item.get("error"),
+            "consecutive_failures": streak["consecutive_failures"] if streak else 0,
+            "failing_since": _ts_to_iso(streak["failing_since"]) if streak else None,
+        }
+        if "model_name" in item:
+            entry["model_name"] = item.get("model_name")
+        if "supplier" in item:
+            entry["supplier"] = item.get("supplier")
+        formatted.append(entry)
+
+    # Only report check_error when the check script itself failed to produce results
+    check_error = last_error if (not results and last_error) else None
+    return {
+        "last_run_timestamp": last_run_ts,
+        "last_run_at": _ts_to_iso(last_run_ts),
+        "interval_seconds": int(interval_seconds),
+        "check_error": check_error,
+        "results": formatted,
+    }
 
 def run_suppliers_check():
     global suppliers_results, suppliers_last_run_timestamp, suppliers_last_error
@@ -148,6 +222,7 @@ def run_suppliers_check():
             with data_lock:
                 suppliers_results = data.get("results", [])
                 suppliers_last_run_timestamp = time.time()
+                update_failure_streaks("suppliers", suppliers_results, suppliers_last_run_timestamp)
                 error_obj = data.get("error")
                 if error_obj:
                     suppliers_last_error = error_obj.get("message")
@@ -193,6 +268,7 @@ def run_publicai_router_check():
             with data_lock:
                 publicai_results = data.get("results", [])
                 publicai_last_run_timestamp = time.time()
+                update_failure_streaks("publicai_router", publicai_results, publicai_last_run_timestamp)
                 error_obj = data.get("error")
                 if error_obj:
                     publicai_last_error = error_obj.get("message")
@@ -238,6 +314,7 @@ def run_currentai_router_check():
             with data_lock:
                 currentai_results = data.get("results", [])
                 currentai_last_run_timestamp = time.time()
+                update_failure_streaks("currentai_router", currentai_results, currentai_last_run_timestamp)
                 error_obj = data.get("error")
                 if error_obj:
                     currentai_last_error = error_obj.get("message")
@@ -282,6 +359,7 @@ def run_zuplo_check():
             with data_lock:
                 zuplo_results = data.get("results", [])
                 zuplo_last_run_timestamp = time.time()
+                update_failure_streaks("zuplo", zuplo_results, zuplo_last_run_timestamp)
                 error_obj = data.get("error")
                 if error_obj:
                     zuplo_last_error = error_obj.get("message")
@@ -308,7 +386,7 @@ def run_zuplo_check():
         log_check_results("zuplo", [], zuplo_last_error, default_api_base="https://api.publicai.co")
 
 def minutely_scheduler_loop():
-    interval = 300.0
+    interval = MINUTELY_INTERVAL_SECONDS
     while True:
         start_time = time.time()
         try:
@@ -329,7 +407,7 @@ def minutely_scheduler_loop():
         time.sleep(sleep_time)
 
 def hourly_scheduler_loop():
-    interval = 3600.0
+    interval = HOURLY_INTERVAL_SECONDS
     while True:
         start_time = time.time()
         try:
@@ -465,6 +543,40 @@ class MetricsHandler(BaseHTTPRequestHandler):
                         lines.append(f'zuplo_model_ttft_seconds{{model="{model}"}} NaN')
 
             self.wfile.write(("\n".join(lines) + "\n").encode("utf-8"))
+
+        elif self.path == "/results":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            now_ts = time.time()
+            with data_lock:
+                payload = {
+                    "generated_at": _ts_to_iso(now_ts),
+                    "layers": {
+                        "suppliers": format_layer_results(
+                            "suppliers",
+                            suppliers_results,
+                            suppliers_last_run_timestamp,
+                            suppliers_last_error,
+                            MINUTELY_INTERVAL_SECONDS,
+                        ),
+                        "publicai_router": format_layer_results(
+                            "publicai_router",
+                            publicai_results,
+                            publicai_last_run_timestamp,
+                            publicai_last_error,
+                            MINUTELY_INTERVAL_SECONDS,
+                        ),
+                        "zuplo": format_layer_results(
+                            "zuplo",
+                            zuplo_results,
+                            zuplo_last_run_timestamp,
+                            zuplo_last_error,
+                            HOURLY_INTERVAL_SECONDS,
+                        ),
+                    },
+                }
+            self.wfile.write(json.dumps(payload).encode("utf-8"))
 
         elif self.path in ("/healthz", "/"):
             self.send_response(200)

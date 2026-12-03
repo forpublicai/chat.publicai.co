@@ -32,6 +32,7 @@ status:
     type: ClusterIP
     port: 3000
   prometheusUrl: "http://prometheus-server.monitoring.svc.cluster.local:80"
+  healthCheckUrl: "http://health-check-service.platform.svc.cluster.local:8000"
   prometheusAuth:
     enabled: true
     secretName: "prometheus-web-config"
