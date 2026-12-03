@@ -11,6 +11,7 @@ models:
     input_cost_per_token: 0.00000082
     output_cost_per_token: 0.00000292
     access_groups: ["api", "chat","alpha-public", "alpha-private"]
+    huggingface_repo: "swiss-ai/Apertus-v1.5-70B"
 #- model_name: swiss-ai/apertus-v1.5-70b
 #  litellm_params:
 #    model: openai/swiss-ai/Apertus-v1.5-70B
@@ -29,3 +30,4 @@ models:
     input_cost_per_token: 0.00000082
     output_cost_per_token: 0.00000292
     access_groups: ["api", "chat","alpha-public", "alpha-private"]
+    huggingface_repo: "swiss-ai/Apertus-v1.5-70B"

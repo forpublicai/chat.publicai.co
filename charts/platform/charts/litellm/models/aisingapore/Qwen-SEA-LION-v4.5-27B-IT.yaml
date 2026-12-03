@@ -12,3 +12,4 @@ models:
     input_cost_per_token: 0.00000020
     output_cost_per_token: 0.00000040
     access_groups: ["api", "chat", "alpha-private"]
+    huggingface_repo: "aisingapore/Qwen-SEA-LION-v4.5-27B-IT"
