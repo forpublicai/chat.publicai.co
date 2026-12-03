@@ -255,3 +255,14 @@ billingCatalog:
   apiUrl: "http://platform-api-svc:3000"
   customCatalogYaml: ""
 
+# Reverse proxy to Zuplo staging portal & gateway (avoids extra Zuplo custom domain slots)
+zuploProxy:
+  enabled: false
+  replicaCount: 1
+  image: "nginx:1.27-alpine"
+  portalHost: ""
+  apiHost: ""
+  mcpHost: ""
+  zuploPortalUpstream: ""
+  zuploGatewayUpstream: ""
+
