@@ -11,6 +11,10 @@ For adding or updating inference providers and models, follow the dedicated skil
 - **Detailed Documentation:** [`developer/docs/add-inference-provider.md`](developer/docs/add-inference-provider.md)
 - **Architecture Overview:** [`developer/docs/overview.md`](developer/docs/overview.md)
 
+For super-admin user credit gifting (Lago) and API rate-limit tier updates (Zuplo):
+- **Skill File:** [`.claude/skills/user-credits-and-tiers/SKILL.md`](.claude/skills/user-credits-and-tiers/SKILL.md)
+- **Local MCP Server & CLI:** [`tools/admin-mcp/README.md`](tools/admin-mcp/README.md) (registered in [`.mcp.json`](.mcp.json))
+
 ---
 
 ## Core Platform Architecture

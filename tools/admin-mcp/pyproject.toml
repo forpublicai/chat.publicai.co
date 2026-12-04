@@ -1,0 +1,34 @@
+[project]
+name = "publicai-admin"
+version = "0.1.0"
+description = "Super-admin Python library, CLI, and local stdio MCP server for Public AI Lago prepaid credits and Zuplo API rate-limit tiers."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.27.0,<1.0.0",
+    "mcp>=1.6.0,<2.0.0",
+    "pydantic>=2.7.0,<3.0.0",
+    "python-dotenv>=1.0.0,<2.0.0",
+]
+
+[project.scripts]
+publicai-admin = "publicai_admin.cli:main"
+publicai-admin-mcp = "publicai_admin.mcp_server:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/publicai_admin"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
