@@ -29,6 +29,9 @@ envValueFrom:
     secretKeyRef:
       name: prometheus-web-config
       key: admin-password
+plugins:
+  - grafana-clickhouse-datasource
+
 datasources:
   datasources.yaml:
     apiVersion: 1
@@ -48,6 +51,37 @@ datasources:
         access: proxy
         url: http://loki.monitoring.svc.cluster.local:3100
         uid: loki
+      - name: ClickStack
+        type: grafana-clickhouse-datasource
+        access: proxy
+        uid: clickstack
+        jsonData:
+          host: clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local
+          port: 9000
+          protocol: native
+          username: app
+          defaultDatabase: default
+          traces:
+            defaultDatabase: default
+            defaultTable: otel_traces
+            otelEnabled: true
+            otelVersion: latest
+          logs:
+            defaultDatabase: default
+            defaultTable: otel_logs
+            otelEnabled: true
+            otelVersion: latest
+        secureJsonData:
+          password: pai-stg-ch-app-5d2a84f6
+      - name: ClickStack-PromQL
+        type: prometheus
+        access: proxy
+        url: http://clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:8123/prometheus
+        uid: clickstack-promql
+        basicAuth: true
+        basicAuthUser: app
+        secureJsonData:
+          basicAuthPassword: pai-stg-ch-app-5d2a84f6
 
 dashboardProviders:
   dashboardproviders.yaml:

@@ -25,6 +25,15 @@ open-webui:
       limits:
         memory: "5Gi"
         cpu: "1000m"
+    otel:
+      enabled: true
+      tracesEnabled: true
+      metricsEnabled: true
+      logsEnabled: true
+      insecure: true
+      protocol: "grpc"
+      endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4317"
+      serviceName: "open-webui"
   autoscaling:
     enabled: false
   serviceAccount:

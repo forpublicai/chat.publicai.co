@@ -36,6 +36,12 @@ spec:
               value: {{ .Values.modellist.checkIntervalSeconds | default 600 | quote }}
             - name: PORT
               value: "8000"
+            {{- if and .Values.modellist.otel .Values.modellist.otel.enabled }}
+            - name: OTEL_SERVICE_NAME
+              value: {{ .Values.modellist.otel.serviceName | default "model-list" | quote }}
+            - name: OTEL_EXPORTER_OTLP_HTTP_ENDPOINT
+              value: {{ .Values.modellist.otel.httpEndpoint | default "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318" | quote }}
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ .Values.modellist.secrets.name | default "model-list-secrets" }}

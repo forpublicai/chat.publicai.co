@@ -210,6 +210,32 @@ data "aws_secretsmanager_secret" "agent_service" {
   name = "/agent-service"
 }
 
+# AWS Secrets Manager Secret for ClickStack / HyperDX Configuration
+resource "aws_secretsmanager_secret" "clickstack" {
+  name                    = "${local.env}/${local.org}/clickstack/secrets"
+  description             = "Secrets for ClickStack and HyperDX observability stack"
+  recovery_window_in_days = 0
+
+  tags = {
+    Name        = "${local.env}-${local.org}-clickstack-secrets"
+    Environment = local.env
+  }
+}
+
+resource "aws_secretsmanager_secret_version" "clickstack" {
+  secret_id = aws_secretsmanager_secret.clickstack.id
+  secret_string = jsonencode({
+    HYPERDX_API_KEY         = "placeholder-replace-in-console"
+    CLICKHOUSE_PASSWORD     = "placeholder-replace-in-console"
+    CLICKHOUSE_APP_PASSWORD = "placeholder-replace-in-console"
+    MONGODB_PASSWORD        = "placeholder-replace-in-console"
+  })
+
+  lifecycle {
+    ignore_changes = [secret_string]
+  }
+}
+
 data "aws_secretsmanager_secret" "router_aipotluck_org" {
   name = "/router-aipotluck-org"
 }
@@ -239,6 +265,7 @@ resource "aws_iam_policy" "external_secrets_secretsmanager_access" {
           aws_secretsmanager_secret.prometheus.arn,
           aws_secretsmanager_secret.rds_password.arn,
           aws_secretsmanager_secret.argocd_notifications.arn,
+          aws_secretsmanager_secret.clickstack.arn,
           data.aws_secretsmanager_secret.agent_service.arn,
           data.aws_secretsmanager_secret.router_aipotluck_org.arn,
           data.aws_secretsmanager_secret.pangolin.arn

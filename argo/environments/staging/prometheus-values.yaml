@@ -36,6 +36,12 @@ server:
     - name: web-config
       mountPath: /etc/prometheus
       readOnly: true
+  # Mirror all Prometheus scraped series into ClickStack ClickHouse (native PromQL side-by-side)
+  remoteWrite:
+    - url: "http://clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:9363/write"
+      queue_config:
+        max_samples_per_send: 2000
+        batch_send_deadline: 5s
 
 extraScrapeConfigs: |
   - job_name: 'litellm'
@@ -44,6 +50,24 @@ extraScrapeConfigs: |
   - job_name: 'health-check'
     static_configs:
       - targets: ['health-check-service.platform.svc.cluster.local:8000']
+  - job_name: 'model-list'
+    static_configs:
+      - targets: ['model-list-service.platform.svc.cluster.local:8000']
+  - job_name: 'argocd-application-controller'
+    static_configs:
+      - targets: ['argocd-application-controller.argocd.svc.cluster.local:8082']
+  - job_name: 'argocd-server'
+    static_configs:
+      - targets: ['argocd-server-metrics.argocd.svc.cluster.local:8083']
+  - job_name: 'argocd-repo-server'
+    static_configs:
+      - targets: ['argocd-repo-server-metrics.argocd.svc.cluster.local:8084']
+  - job_name: 'clickstack-clickhouse'
+    static_configs:
+      - targets: ['clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:9363']
+  - job_name: 'clickstack-otel-collector'
+    static_configs:
+      - targets: ['clickstack-otel-collector.clickstack.svc.cluster.local:8888']
 
 configmapReload:
   prometheus:

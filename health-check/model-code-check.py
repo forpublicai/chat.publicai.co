@@ -1141,6 +1141,18 @@ class ModelCodeChecker:
             "LAGO_API_EVENT_CODE",
             "LAGO_API_CHARGE_BY",
             "SLACK_WEBHOOK_URL",
+            "OTEL_SDK_DISABLED",
+            "OTEL_SERVICE_NAME",
+            "OTEL_EXPORTER",
+            "OTEL_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_PROTOCOL",
+            "OTEL_EXPORTER_OTLP_INSECURE",
+            "OTEL_RESOURCE_ATTRIBUTES",
+            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
+            "LITELLM_OTEL_INTEGRATION_ENABLE_METRICS",
+            "LITELLM_OTEL_INTEGRATION_ENABLE_EVENTS",
+            "USE_OTEL_LITELLM_REQUEST_SPAN",
         }
 
         for env_name in self.deployment_env_vars:

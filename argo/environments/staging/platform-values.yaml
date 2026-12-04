@@ -23,6 +23,17 @@ litellm:
     redisHostProperty: "LITELLM_REDIS_HOST"
   prometheus:
     enabled: true
+  otel:
+    enabled: true
+    endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4317"
+    protocol: "grpc"
+    serviceName: "litellm"
+    enableMetrics: true
+  config:
+    general_settings:
+      store_prompts_in_spend_logs: false
+    litellm_settings:
+      turn_off_message_logging: true
 
 lago:
   version: "1.55.0"
@@ -166,12 +177,20 @@ grafana:
 
 healthcheck:
   enabled: false
+  otel:
+    enabled: true
+    serviceName: "health-check"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
   secrets:
     manualSecretsName: "staging/aichat/litellm/manual-secrets"
     managedSecretsName: "staging/aichat/open-webui/managed-secrets"
 
 modellist:
   enabled: false
+  otel:
+    enabled: true
+    serviceName: "model-list"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
   image:
     repository: "ghcr.io/forpublicai/chat.publicai.co/model-list"
     tag: "sha-4f8522c"
@@ -184,6 +203,7 @@ modellist:
 # route to Zuplo's free staging URLs without consuming Zuplo custom domain slots.
 zuploProxy:
   enabled: true
+  jsonAccessLog: true
   portalHost: "platform.ai-staging.chat"
   apiHost: "api.ai-staging.chat"
   mcpHost: "mcp.ai-staging.chat"

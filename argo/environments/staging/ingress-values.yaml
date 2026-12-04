@@ -133,6 +133,24 @@ ingresses:
       port: 80
 
   - enabled: true
+    name: clickstack-ingress
+    namespace: clickstack
+    ingressClassName: alb
+    host: clickstack.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /api/health
+      alb.ingress.kubernetes.io/group.name: admin-group
+      alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400
+    targetService:
+      name: clickstack-app
+      port: 3000
+
+  - enabled: true
     name: status-public-ingress
     namespace: monitoring
     ingressClassName: alb

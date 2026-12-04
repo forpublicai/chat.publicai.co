@@ -1,15 +1,16 @@
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 
 const PROMETHEUS_URL = process.env.PROMETHEUS_URL || "http://localhost:9090";
+const CLICKHOUSE_PROMETHEUS_URL = process.env.CLICKHOUSE_PROMETHEUS_URL || "";
 const TOTAL_30_DAYS_SLOTS = 30 * 24 * 12; // 8,640 5-minute slots in 30 days
 export const METRICS_REVALIDATE_SECONDS = 300; // 5 minutes
 
-// In-memory cache fallback to deduplicate in-flight and server-side queries
+// In-memory cache fallback keyed by backend ("prometheus" | "clickstack")
 let memoryCache = {
-  timestamp: 0,
-  data: null,
-  promise: null,
+  prometheus: { timestamp: 0, data: null, promise: null },
+  clickstack: { timestamp: 0, data: null, promise: null },
 };
 
 function getIgnoredModels() {
@@ -66,51 +67,121 @@ function filterIgnoredItems(items) {
 const PROMETHEUS_USER = process.env.PROMETHEUS_USER || "";
 const PROMETHEUS_PASSWORD = process.env.PROMETHEUS_PASSWORD || "";
 
-function getPrometheusHeaders() {
+function resolveMetricsEndpoint(backend = "prometheus") {
+  const rawBase =
+    backend === "clickstack" && CLICKHOUSE_PROMETHEUS_URL
+      ? CLICKHOUSE_PROMETHEUS_URL
+      : PROMETHEUS_URL;
+
   const headers = {};
-  if (PROMETHEUS_USER || PROMETHEUS_PASSWORD) {
+  let cleanBase = rawBase.replace(/\/$/, "");
+
+  try {
+    const parsed = new URL(cleanBase);
+    if (parsed.username || parsed.password) {
+      const creds = Buffer.from(
+        `${decodeURIComponent(parsed.username)}:${decodeURIComponent(parsed.password)}`
+      ).toString("base64");
+      headers["Authorization"] = `Basic ${creds}`;
+      parsed.username = "";
+      parsed.password = "";
+      cleanBase = parsed.toString().replace(/\/$/, "");
+    }
+  } catch {
+    // Keep rawBase if URL parsing fails
+  }
+
+  if (!headers["Authorization"] && backend !== "clickstack" && (PROMETHEUS_USER || PROMETHEUS_PASSWORD)) {
     const credentials = Buffer.from(`${PROMETHEUS_USER}:${PROMETHEUS_PASSWORD}`).toString("base64");
     headers["Authorization"] = `Basic ${credentials}`;
   }
-  return headers;
+
+  return { baseUrl: cleanBase, headers };
 }
 
-async function fetchPrometheusInstant(query) {
+function emitStatusOtlpSpan(name, startMs, endMs, attrs = {}, ok = true) {
+  const otlpHttp = (process.env.OTEL_EXPORTER_OTLP_HTTP_ENDPOINT || "").trim().replace(/\/$/, "");
+  if (!otlpHttp) return;
+
+  const serviceName = process.env.OTEL_SERVICE_NAME || "status-dashboard";
+  const attributes = Object.entries(attrs).map(([key, val]) => {
+    if (typeof val === "boolean") return { key, value: { boolValue: val } };
+    if (typeof val === "number" && Number.isInteger(val)) return { key, value: { intValue: String(val) } };
+    if (typeof val === "number") return { key, value: { doubleValue: val } };
+    return { key, value: { stringValue: String(val) } };
+  });
+
+  const payload = {
+    resourceSpans: [
+      {
+        resource: { attributes: [{ key: "service.name", value: { stringValue: serviceName } }] },
+        scopeSpans: [
+          {
+            scope: { name: "publicai.status" },
+            spans: [
+              {
+                traceId: crypto.randomBytes(16).toString("hex"),
+                spanId: crypto.randomBytes(8).toString("hex"),
+                name,
+                kind: 3,
+                startTimeUnixNano: String(BigInt(Math.round(startMs)) * 1000000n),
+                endTimeUnixNano: String(BigInt(Math.max(Math.round(endMs), Math.round(startMs) + 1)) * 1000000n),
+                attributes,
+                status: { code: ok ? 1 : 2 },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  fetch(`${otlpHttp}/v1/traces`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(3000),
+  }).catch(() => {});
+}
+
+async function fetchPrometheusInstant(query, backend = "prometheus") {
+  const { baseUrl, headers } = resolveMetricsEndpoint(backend);
   try {
-    const url = `${PROMETHEUS_URL}/api/v1/query?query=${encodeURIComponent(query)}`;
+    const url = `${baseUrl}/api/v1/query?query=${encodeURIComponent(query)}`;
     const res = await fetch(url, {
-      headers: getPrometheusHeaders(),
+      headers,
       next: { revalidate: METRICS_REVALIDATE_SECONDS, tags: ["prometheus-metrics"] },
     });
     if (!res.ok) {
-      console.error(`Prometheus instant query failed: ${res.status} ${res.statusText} (${query})`);
+      console.error(`Prometheus instant query failed (${backend}): ${res.status} ${res.statusText} (${query})`);
       return [];
     }
     const data = await res.json();
     return data?.data?.result || [];
   } catch (err) {
-    console.error(`Error querying Prometheus instant (${query}):`, err);
+    console.error(`Error querying Prometheus instant (${backend}, ${query}):`, err);
     return [];
   }
 }
 
-async function fetchPrometheusRange(query, start, end, step = 300) {
+async function fetchPrometheusRange(query, start, end, step = 300, backend = "prometheus") {
+  const { baseUrl, headers } = resolveMetricsEndpoint(backend);
   try {
-    const url = `${PROMETHEUS_URL}/api/v1/query_range?query=${encodeURIComponent(
+    const url = `${baseUrl}/api/v1/query_range?query=${encodeURIComponent(
       query
     )}&start=${start}&end=${end}&step=${step}`;
     const res = await fetch(url, {
-      headers: getPrometheusHeaders(),
+      headers,
       next: { revalidate: METRICS_REVALIDATE_SECONDS, tags: ["prometheus-metrics"] },
     });
     if (!res.ok) {
-      console.error(`Prometheus range query failed: ${res.status} ${res.statusText} (${query})`);
+      console.error(`Prometheus range query failed (${backend}): ${res.status} ${res.statusText} (${query})`);
       return [];
     }
     const data = await res.json();
     return data?.data?.result || [];
   } catch (err) {
-    console.error(`Error querying Prometheus range (${query}):`, err);
+    console.error(`Error querying Prometheus range (${backend}, ${query}):`, err);
     return [];
   }
 }
@@ -284,8 +355,9 @@ function processMetricData(successInstant, ttftInstant, successRange, ttftRange)
   return filterIgnoredItems(processed);
 }
 
-export async function fetchAllMetrics() {
-  const now = Math.floor(Date.now() / 1000);
+export async function fetchAllMetrics(backend = "prometheus") {
+  const startMs = Date.now();
+  const now = Math.floor(startMs / 1000);
   const thirtyDaysAgo = now - 30 * 24 * 3600;
 
   const [
@@ -302,25 +374,40 @@ export async function fetchAllMetrics() {
     supRange,
     supTtftRange,
   ] = await Promise.all([
-    fetchPrometheusInstant("publicai_router_model_test_success"),
-    fetchPrometheusInstant("publicai_router_model_ttft_seconds"),
-    fetchPrometheusRange("publicai_router_model_test_success", thirtyDaysAgo, now, 300),
-    fetchPrometheusRange("publicai_router_model_ttft_seconds", thirtyDaysAgo, now, 300),
-    fetchPrometheusInstant("currentai_router_model_test_success"),
-    fetchPrometheusInstant("currentai_router_model_ttft_seconds"),
-    fetchPrometheusRange("currentai_router_model_test_success", thirtyDaysAgo, now, 300),
-    fetchPrometheusRange("currentai_router_model_ttft_seconds", thirtyDaysAgo, now, 300),
-    fetchPrometheusInstant("suppliers_model_test_success"),
-    fetchPrometheusInstant("suppliers_model_ttft_seconds"),
-    fetchPrometheusRange("suppliers_model_test_success", thirtyDaysAgo, now, 300),
-    fetchPrometheusRange("suppliers_model_ttft_seconds", thirtyDaysAgo, now, 300),
+    fetchPrometheusInstant("publicai_router_model_test_success", backend),
+    fetchPrometheusInstant("publicai_router_model_ttft_seconds", backend),
+    fetchPrometheusRange("publicai_router_model_test_success", thirtyDaysAgo, now, 300, backend),
+    fetchPrometheusRange("publicai_router_model_ttft_seconds", thirtyDaysAgo, now, 300, backend),
+    fetchPrometheusInstant("currentai_router_model_test_success", backend),
+    fetchPrometheusInstant("currentai_router_model_ttft_seconds", backend),
+    fetchPrometheusRange("currentai_router_model_test_success", thirtyDaysAgo, now, 300, backend),
+    fetchPrometheusRange("currentai_router_model_ttft_seconds", thirtyDaysAgo, now, 300, backend),
+    fetchPrometheusInstant("suppliers_model_test_success", backend),
+    fetchPrometheusInstant("suppliers_model_ttft_seconds", backend),
+    fetchPrometheusRange("suppliers_model_test_success", thirtyDaysAgo, now, 300, backend),
+    fetchPrometheusRange("suppliers_model_ttft_seconds", thirtyDaysAgo, now, 300, backend),
   ]);
 
   const publicAiItems = processMetricData(pubSuccess, pubTtft, pubRange, pubTtftRange);
   const currentAiItems = processMetricData(curSuccess, curTtft, curRange, curTtftRange);
   const supplierItems = processMetricData(supSuccess, supTtft, supRange, supTtftRange);
 
+  const endMs = Date.now();
+  emitStatusOtlpSpan(
+    "status.fetch_all_metrics",
+    startMs,
+    endMs,
+    {
+      "metrics.backend": backend,
+      "metrics.duration_ms": endMs - startMs,
+      "metrics.publicai_models": publicAiItems.length,
+      "metrics.supplier_models": supplierItems.length,
+    },
+    true
+  );
+
   return {
+    backend,
     publicai_router: publicAiItems,
     currentai_router: currentAiItems,
     supply_model: supplierItems,
@@ -329,35 +416,40 @@ export async function fetchAllMetrics() {
   };
 }
 
-export async function getCachedMetrics(forceRefresh = false) {
+export async function getCachedMetrics(forceRefresh = false, requestedBackend = "prometheus") {
+  const backend =
+    requestedBackend === "clickstack" && CLICKHOUSE_PROMETHEUS_URL ? "clickstack" : "prometheus";
+  const slot = memoryCache[backend] || memoryCache.prometheus;
   const now = Date.now();
   const cacheTtlMs = METRICS_REVALIDATE_SECONDS * 1000;
 
   if (
     !forceRefresh &&
-    memoryCache.data &&
-    now - memoryCache.timestamp < cacheTtlMs
+    slot.data &&
+    now - slot.timestamp < cacheTtlMs
   ) {
-    return memoryCache.data;
+    return slot.data;
   }
 
   // Deduplicate concurrent fetch promises
-  if (!memoryCache.promise) {
-    memoryCache.promise = fetchAllMetrics()
+  if (!slot.promise) {
+    slot.promise = fetchAllMetrics(backend)
       .then((data) => {
-        memoryCache.data = data;
-        memoryCache.timestamp = Date.now();
-        memoryCache.promise = null;
+        slot.data = data;
+        slot.timestamp = Date.now();
+        slot.promise = null;
         return data;
       })
       .catch((err) => {
-        memoryCache.promise = null;
-        console.error("Failed to fetch Prometheus metrics:", err);
+        slot.promise = null;
+        console.error(`Failed to fetch ${backend} metrics:`, err);
+        emitStatusOtlpSpan("status.fetch_all_metrics", now, Date.now(), { "metrics.backend": backend }, false);
         // Fallback to stale data if available
-        if (memoryCache.data) {
-          return memoryCache.data;
+        if (slot.data) {
+          return slot.data;
         }
         return {
+          backend,
           publicai_router: [],
           currentai_router: [],
           supply_model: [],
@@ -367,5 +459,5 @@ export async function getCachedMetrics(forceRefresh = false) {
       });
   }
 
-  return memoryCache.promise;
+  return slot.promise;
 }

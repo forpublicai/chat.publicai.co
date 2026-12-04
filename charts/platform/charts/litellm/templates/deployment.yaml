@@ -271,6 +271,33 @@ spec:
                   name: {{ .Values.secrets.name }}
                   key: scaleway_api_key
                   optional: true
+            {{- if and .Values.otel .Values.otel.enabled }}
+            - name: OTEL_SDK_DISABLED
+              value: "false"
+            - name: OTEL_SERVICE_NAME
+              value: {{ .Values.otel.serviceName | default "litellm" | quote }}
+            - name: OTEL_EXPORTER
+              value: {{ if eq (.Values.otel.protocol | default "grpc") "grpc" }}"otlp_grpc"{{ else }}"otlp_http"{{ end }}
+            - name: OTEL_ENDPOINT
+              value: {{ .Values.otel.endpoint | default "http://clickstack-otel-collector.clickstack.svc.cluster.local:4317" | quote }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .Values.otel.endpoint | default "http://clickstack-otel-collector.clickstack.svc.cluster.local:4317" | quote }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: {{ .Values.otel.protocol | default "grpc" | quote }}
+            - name: OTEL_EXPORTER_OTLP_INSECURE
+              value: "true"
+            - name: LITELLM_OTEL_INTEGRATION_ENABLE_METRICS
+              value: {{ if hasKey .Values.otel "enableMetrics" }}{{ .Values.otel.enableMetrics | quote }}{{ else }}"true"{{ end }}
+            # Hard privacy lock: NEVER emit prompt/completion message payloads or semantic content events
+            - name: LITELLM_OTEL_INTEGRATION_ENABLE_EVENTS
+              value: "false"
+            - name: OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
+              value: "NO_CONTENT"
+            - name: USE_OTEL_LITELLM_REQUEST_SPAN
+              value: "true"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: {{ printf "deployment.environment=%s,service.namespace=%s" (dig "environment" "staging" .Values.global) (.Release.Namespace | default "platform") | quote }}
+            {{- end }}
 
 
 

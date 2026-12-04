@@ -6,10 +6,11 @@ export const revalidate = 300;
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
   const source = searchParams.get("source") || "all";
+  const backend = searchParams.get("backend") || "prometheus";
   const refresh = searchParams.get("refresh") === "true";
 
   try {
-    const data = await getCachedMetrics(refresh);
+    const data = await getCachedMetrics(refresh, backend);
 
     if (source === "publicai_router") {
       return NextResponse.json(

@@ -11,8 +11,19 @@ argocdNotifications:
 argocdControllerService:
   enabled: true
 
+argocdMetricsServices:
+  enabled: true
+
 healthcheck:
   enabled: true
 
 awsRegion: "us-east-1"
+
+status:
+  clickhousePrometheusUrl: "http://app:pai-stg-ch-app-5d2a84f6@clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:8123/prometheus"
+  clickstackInternalUrl: "http://clickstack-app.clickstack.svc.cluster.local:3000"
+  otel:
+    enabled: true
+    serviceName: "status-dashboard"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
 

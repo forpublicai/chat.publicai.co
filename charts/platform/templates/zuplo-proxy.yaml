@@ -9,6 +9,22 @@ metadata:
 data:
   default.conf: |
     resolver kube-dns.kube-system.svc.cluster.local valid=30s ipv6=off;
+    {{- if .Values.zuploProxy.jsonAccessLog }}
+    log_format json_observability escape=json
+      '{"timestamp":"$time_iso8601",'
+      '"level":"INFO",'
+      '"service":"zuplo-proxy",'
+      '"host":"$host",'
+      '"method":"$request_method",'
+      '"uri":"$uri",'
+      '"status":$status,'
+      '"bytes_sent":$bytes_sent,'
+      '"request_time":$request_time,'
+      '"upstream_status":"$upstream_status",'
+      '"upstream_response_time":"$upstream_response_time",'
+      '"user_agent":"$http_user_agent"}';
+    access_log /dev/stdout json_observability;
+    {{- end }}
 
     server {
       listen 80 default_server;

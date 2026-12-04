@@ -1,0 +1,28 @@
+# Staging overrides for ClickStack operator dependencies (MongoDB MCK + ClickHouse Operator)
+mongodb-operator:
+  operator:
+    watchedResources:
+      - mongodbcommunity
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+
+clickhouse-operator:
+  webhook:
+    enabled: false
+  certManager:
+    enabled: false
+  crd:
+    enabled: true
+  manager:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi

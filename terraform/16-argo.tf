@@ -44,19 +44,38 @@ resource "helm_release" "argocd" {
 
   values = [
     yamlencode({
+      configs = {
+        params = {
+          "otlp.address"  = "clickstack-otel-collector.clickstack.svc.cluster.local:4317"
+          "otlp.insecure" = "true"
+          "otlp.attrs"    = "deployment.environment:staging,service.namespace:argocd"
+        }
+      }
       notifications = {
         enabled = true
         secret = {
           create = false
         }
+        subscriptions = [
+          {
+            recipients = ["clickstack"]
+            triggers   = ["on-deployed", "on-health-degraded", "on-sync-failed"]
+          }
+        ]
         notifiers = {
-          "service.slack" = "token: $slack-token"
-          "service.email" = <<-EOT
+          "service.slack"              = "token: $slack-token"
+          "service.email"              = <<-EOT
             host: umnszkveg337.fips.wmjb.mail-manager-smtp.amazonaws.com
             port: 587
             from: ${local.alert_email}
             username: $email-username
             password: $email-password
+          EOT
+          "service.webhook.clickstack" = <<-EOT
+            url: http://clickstack-otel-collector.clickstack.svc.cluster.local:4318/v1/logs
+            headers:
+              - name: Content-Type
+                value: application/json
           EOT
         }
         triggers = {
@@ -106,6 +125,11 @@ resource "helm_release" "argocd" {
                     {"title": "Health Status", "value": "{{.app.status.health.status}}", "short": true}
                   ]
                 }]
+            webhook:
+              clickstack:
+                method: POST
+                body: |
+                  {"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"argocd-notifications"}},{"key":"deployment.environment","value":{"stringValue":"staging"}}]},"scopeLogs":[{"logRecords":[{"severityText":"INFO","severityNumber":9,"body":{"stringValue":"ArgoCD application {{.app.metadata.name}} deployed revision {{.app.status.sync.revision}}"},"attributes":[{"key":"argocd.event","value":{"stringValue":"deployed"}},{"key":"argocd.app.name","value":{"stringValue":"{{.app.metadata.name}}"}},{"key":"argocd.sync.revision","value":{"stringValue":"{{.app.status.sync.revision}}"}},{"key":"argocd.health.status","value":{"stringValue":"{{.app.status.health.status}}"}}]}]}]}]}
           EOT
           "template.app-health-degraded" = <<-EOT
             email:
@@ -122,6 +146,11 @@ resource "helm_release" "argocd" {
                     {"title": "Health Status", "value": "{{.app.status.health.status}}", "short": true}
                   ]
                 }]
+            webhook:
+              clickstack:
+                method: POST
+                body: |
+                  {"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"argocd-notifications"}},{"key":"deployment.environment","value":{"stringValue":"staging"}}]},"scopeLogs":[{"logRecords":[{"severityText":"ERROR","severityNumber":17,"body":{"stringValue":"ArgoCD application {{.app.metadata.name}} degraded ({{.app.status.health.status}})"},"attributes":[{"key":"argocd.event","value":{"stringValue":"health-degraded"}},{"key":"argocd.app.name","value":{"stringValue":"{{.app.metadata.name}}"}},{"key":"argocd.health.status","value":{"stringValue":"{{.app.status.health.status}}"}}]}]}]}]}
           EOT
           "template.app-sync-failed"     = <<-EOT
             email:
@@ -138,6 +167,11 @@ resource "helm_release" "argocd" {
                     {"title": "Sync Status", "value": "{{.app.status.operationState.phase}}", "short": true}
                   ]
                 }]
+            webhook:
+              clickstack:
+                method: POST
+                body: |
+                  {"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"argocd-notifications"}},{"key":"deployment.environment","value":{"stringValue":"staging"}}]},"scopeLogs":[{"logRecords":[{"severityText":"ERROR","severityNumber":17,"body":{"stringValue":"ArgoCD application {{.app.metadata.name}} sync failed ({{.app.status.operationState.phase}})"},"attributes":[{"key":"argocd.event","value":{"stringValue":"sync-failed"}},{"key":"argocd.app.name","value":{"stringValue":"{{.app.metadata.name}}"}},{"key":"argocd.sync.phase","value":{"stringValue":"{{.app.status.operationState.phase}}"}}]}]}]}]}
           EOT
           "template.app-created"         = <<-EOT
             email:

@@ -40,6 +40,8 @@ import json
 import signal
 import asyncio
 import logging
+import secrets
+import threading
 import argparse
 import urllib.request
 import urllib.error
@@ -49,7 +51,7 @@ from typing import Optional, Dict, Any, List
 
 import uvicorn
 from fastapi import FastAPI, Request, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -443,6 +445,7 @@ def fetch_model_info(endpoint: str, api_key: str = None, ssl_verify: bool = True
 def run_single_check(config: dict, verbose: bool = False, update_cache: bool = True) -> tuple:
     """Execute a single fetch from LiteLLM, apply exclusion filter and sanitization, and update cache."""
     global cached_info_response, cached_models_list, total_unfiltered_count, last_run_timestamp, last_run_latency, last_error
+    start_ts = time.time()
 
     endpoint = config["endpoint"]
     api_key = config["api_key"]
@@ -465,6 +468,7 @@ def run_single_check(config: dict, verbose: bool = False, update_cache: bool = T
             last_run_latency = latency
             last_error = error
         logger.error(f"Failed to fetch model info from LiteLLM: {error} (latency: {latency:.3f}s)")
+        _emit_otlp_refresh_span(start_ts, time.time(), 0, 0, error)
         return False, None
 
     # Apply exclusion filter and sanitization
@@ -485,7 +489,63 @@ def run_single_check(config: dict, verbose: bool = False, update_cache: bool = T
     for idx, m_id in enumerate(kept_names, start=1):
         logger.info(f"  {idx:2d}. {m_id}")
 
+    _emit_otlp_refresh_span(start_ts, time.time(), len(kept_names), total_count, None)
     return True, sanitized_response
+
+
+def _emit_otlp_refresh_span(start_ts: float, end_ts: float, kept_count: int, total_count: int, error: Optional[str]):
+    """Emit lightweight OTLP/HTTP trace span to ClickStack when OTEL_EXPORTER_OTLP_HTTP_ENDPOINT is set."""
+    otlp_http = (os.environ.get("OTEL_EXPORTER_OTLP_HTTP_ENDPOINT") or "").strip().rstrip("/")
+    if not otlp_http:
+        return
+
+    def _send():
+        try:
+            service_name = os.environ.get("OTEL_SERVICE_NAME", "model-list")
+            attrs = [
+                {"key": "modellist.kept_count", "value": {"intValue": str(kept_count)}},
+                {"key": "modellist.total_count", "value": {"intValue": str(total_count)}},
+                {"key": "modellist.success", "value": {"boolValue": error is None}},
+            ]
+            if error:
+                attrs.append({"key": "error.message", "value": {"stringValue": str(error)[:300]}})
+
+            payload = {
+                "resourceSpans": [
+                    {
+                        "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": service_name}}]},
+                        "scopeSpans": [
+                            {
+                                "scope": {"name": "publicai.model-list"},
+                                "spans": [
+                                    {
+                                        "traceId": secrets.token_hex(16),
+                                        "spanId": secrets.token_hex(8),
+                                        "name": "modellist.refresh_cache",
+                                        "kind": 3,
+                                        "startTimeUnixNano": str(int(start_ts * 1e9)),
+                                        "endTimeUnixNano": str(int(max(end_ts, start_ts + 0.001) * 1e9)),
+                                        "attributes": attrs,
+                                        "status": {"code": 1 if error is None else 2},
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+            req = urllib.request.Request(
+                f"{otlp_http}/v1/traces",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=3):
+                pass
+        except Exception:
+            pass
+
+    threading.Thread(target=_send, daemon=True).start()
 
 
 async def background_poller():
@@ -604,6 +664,27 @@ async def get_status():
     }
     status_code = status.HTTP_200_OK if last_error is None else status.HTTP_500_INTERNAL_SERVER_ERROR
     return JSONResponse(status_code=status_code, content=health_data)
+
+
+@app.get("/metrics", include_in_schema=False)
+async def get_metrics():
+    """Prometheus scrape endpoint for model-list cache telemetry."""
+    ok_val = 1 if (last_run_timestamp is not None and last_error is None) else 0
+    lines = [
+        "# HELP modellist_refresh_success Whether the latest LiteLLM /model/info refresh succeeded (1 = yes, 0 = no)",
+        "# TYPE modellist_refresh_success gauge",
+        f"modellist_refresh_success {ok_val}",
+        "# HELP modellist_filtered_models_count Number of sanitized models exposed by model-list",
+        "# TYPE modellist_filtered_models_count gauge",
+        f"modellist_filtered_models_count {len(cached_models_list)}",
+        "# HELP modellist_unfiltered_models_count Total raw models returned by LiteLLM before filtering",
+        "# TYPE modellist_unfiltered_models_count gauge",
+        f"modellist_unfiltered_models_count {total_unfiltered_count}",
+        "# HELP modellist_last_refresh_latency_seconds Latency of the latest LiteLLM /model/info call",
+        "# TYPE modellist_last_refresh_latency_seconds gauge",
+        f"modellist_last_refresh_latency_seconds {last_run_latency:.6f}",
+    ]
+    return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
 @app.get(

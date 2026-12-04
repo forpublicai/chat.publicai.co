@@ -1,0 +1,593 @@
+# Staging overrides for ClickStack (ClickHouse + HyperDX + OpenTelemetry Collector + MongoDB)
+# Side-by-side observability trial alongside Prometheus, Grafana, and Loki.
+
+global:
+  otelCollector:
+    # Merged on top of the built-in ClickStack OTel Collector configuration.
+    # Provides:
+    # 1. Hard defense-in-depth prompt/message stripping (prompts NEVER enter ClickHouse)
+    # 2. Cluster-wide Kubernetes Events (k8s_events)
+    # 3. Cluster-wide Kubernetes Workload/HPA/Node state metrics (k8s_cluster)
+    # 4. Active HTTP liveness/latency checks across all Public AI services (httpcheck)
+    # 5. Direct Prometheus metric scraping across LiteLLM, Health-Check, Model-List, Argo CD, and ClickStack
+    customConfig: |
+      receivers:
+        k8s_events:
+          auth_type: serviceAccount
+          namespaces: [platform, chat, monitoring, argocd, kube-system, clickstack]
+
+        k8s_cluster:
+          auth_type: serviceAccount
+          collection_interval: 30s
+          node_conditions_to_report: [Ready, MemoryPressure, DiskPressure, PIDPressure, NetworkUnavailable]
+          allocatable_types_to_report: [cpu, memory, storage]
+
+        httpcheck:
+          collection_interval: 60s
+          targets:
+            - endpoint: http://litellm-service.platform.svc.cluster.local:4000/health/readiness
+              method: GET
+            - endpoint: http://platform-api-svc.platform.svc.cluster.local:3000/health
+              method: GET
+            - endpoint: http://platform-front-svc.platform.svc.cluster.local:80/
+              method: GET
+            - endpoint: http://openwebui-service.chat.svc.cluster.local:8080/health
+              method: GET
+            - endpoint: http://tika-service.chat.svc.cluster.local:9998/tika
+              method: GET
+            - endpoint: http://zuplo-proxy-service.platform.svc.cluster.local:80/healthz
+              method: GET
+            - endpoint: http://status-service.monitoring.svc.cluster.local:3000/
+              method: GET
+            - endpoint: http://argocd-server.argocd.svc.cluster.local:80/healthz
+              method: GET
+
+        prometheus/publicai:
+          config:
+            scrape_configs:
+              - job_name: 'litellm'
+                scrape_interval: 30s
+                static_configs:
+                  - targets: ['litellm-service.platform.svc.cluster.local:4000']
+              - job_name: 'health-check'
+                scrape_interval: 30s
+                static_configs:
+                  - targets: ['health-check-service.platform.svc.cluster.local:8000']
+              - job_name: 'model-list'
+                scrape_interval: 60s
+                static_configs:
+                  - targets: ['model-list-service.platform.svc.cluster.local:8000']
+              - job_name: 'argocd-application-controller'
+                scrape_interval: 30s
+                static_configs:
+                  - targets: ['argocd-application-controller.argocd.svc.cluster.local:8082']
+              - job_name: 'argocd-server'
+                scrape_interval: 30s
+                static_configs:
+                  - targets: ['argocd-server-metrics.argocd.svc.cluster.local:8083']
+              - job_name: 'argocd-repo-server'
+                scrape_interval: 30s
+                static_configs:
+                  - targets: ['argocd-repo-server-metrics.argocd.svc.cluster.local:8084']
+              - job_name: 'clickstack-clickhouse'
+                scrape_interval: 30s
+                static_configs:
+                  - targets: ['clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:9363']
+              - job_name: 'clickstack-otel-collector'
+                scrape_interval: 30s
+                static_configs:
+                  - targets: ['localhost:8888']
+
+      processors:
+        memory_limiter/custom:
+          check_interval: 5s
+          limit_percentage: 75
+          spike_limit_percentage: 20
+
+        # HARD PRIVACY GUARDRAIL: Strip any prompt, completion, or message content attributes
+        # from spans and logs before export so prompt text is NEVER stored in ClickHouse.
+        transform/strip_prompts:
+          error_mode: ignore
+          trace_statements:
+            - context: span
+              statements:
+                - delete_key(attributes, "gen_ai.prompt")
+                - delete_key(attributes, "gen_ai.completion")
+                - delete_key(attributes, "gen_ai.input.messages")
+                - delete_key(attributes, "gen_ai.output.messages")
+                - delete_key(attributes, "gen_ai.system_instructions")
+                - delete_key(attributes, "gen_ai.content.prompt")
+                - delete_key(attributes, "gen_ai.content.completion")
+                - delete_key(attributes, "llm.prompts")
+                - delete_key(attributes, "llm.completions")
+                - delete_key(attributes, "input.value")
+                - delete_key(attributes, "output.value")
+                - delete_matching_keys(attributes, "^gen_ai\\.(prompt|completion|input\\.messages|output\\.messages|content)\\..*")
+                - delete_matching_keys(attributes, "^llm\\.(prompts|completions|input_messages|output_messages)\\..*")
+            - context: spanevent
+              statements:
+                - delete_key(attributes, "gen_ai.prompt")
+                - delete_key(attributes, "gen_ai.completion")
+                - delete_key(attributes, "gen_ai.input.messages")
+                - delete_key(attributes, "gen_ai.output.messages")
+                - delete_matching_keys(attributes, "^gen_ai\\.(prompt|completion|content)\\..*")
+          log_statements:
+            - context: log
+              statements:
+                - delete_key(attributes, "gen_ai.prompt")
+                - delete_key(attributes, "gen_ai.completion")
+                - delete_key(attributes, "gen_ai.input.messages")
+                - delete_key(attributes, "gen_ai.output.messages")
+                - delete_key(attributes, "llm.prompts")
+                - delete_key(attributes, "llm.completions")
+                - delete_key(attributes, "prompt")
+                - delete_key(attributes, "messages")
+                - delete_matching_keys(attributes, "^gen_ai\\.(prompt|completion|input\\.messages|output\\.messages|content)\\..*")
+                - delete_matching_keys(attributes, "^llm\\.(prompts|completions|input_messages|output_messages)\\..*")
+
+      service:
+        pipelines:
+          traces:
+            processors: [memory_limiter/custom, transform/strip_prompts, transform/session_id, batch]
+          metrics:
+            processors: [memory_limiter/custom, batch]
+          logs/out-default:
+            processors: [memory_limiter/custom, transform, transform/strip_prompts, transform/session_id, batch]
+          logs/out-rrweb:
+            processors: [memory_limiter/custom, batch]
+          logs/k8s_events:
+            receivers: [k8s_events]
+            processors: [memory_limiter/custom, batch]
+            exporters: [clickhouse]
+          metrics/infra_and_apps:
+            receivers: [k8s_cluster, httpcheck, prometheus/publicai]
+            processors: [memory_limiter/custom, batch]
+            exporters: [clickhouse, prometheusremotewrite]
+
+clickstack:
+  # Run the OTel Collector in standalone mode inside the private cluster network so all
+  # in-cluster services stream OTLP immediately without manual ingestion-key setup.
+  # External UI/MCP/API access remains authenticated via HyperDX accounts & Personal API Keys.
+  opamp:
+    enabled: false
+
+  # Enable native PromQL support + ClickHouse /write, /read, and /prometheus/api/v1 handlers.
+  promql:
+    enabled: true
+
+  serviceAccount:
+    create: true
+
+  service:
+    type: ClusterIP
+    apiPort:
+      enabled: true
+
+  config:
+    FRONTEND_URL: "https://clickstack.ai-staging.chat"
+    USAGE_STATS_ENABLED: "false"
+    HYPERDX_LOG_LEVEL: "info"
+
+  # Cluster-internal credentials shared between HyperDX, OTel Collector, ClickHouse, and MongoDB.
+  # (ClickHouse and MongoDB are strictly internal ClusterIP services; external access to
+  # HyperDX UI and /api/mcp uses user accounts & Personal API Access Keys stored in MongoDB.)
+  secrets:
+    HYPERDX_API_KEY: "pai-stg-internal-hdx-key-8f42b9d1"
+    CLICKHOUSE_PASSWORD: "pai-stg-ch-otel-7c3e91a4"
+    CLICKHOUSE_APP_PASSWORD: "pai-stg-ch-app-5d2a84f6"
+    MONGODB_PASSWORD: "pai-stg-mongo-9b1f63e2"
+
+  deployment:
+    replicas: 1
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: 1000m
+        memory: 1536Mi
+
+  # Enable 1-minute alert & anomaly evaluation CronJob
+  tasks:
+    enabled: true
+    checkAlerts:
+      schedule: "*/1 * * * *"
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          cpu: 250m
+          memory: 256Mi
+
+  # Enable GitOps dashboard provisioning via ConfigMaps labeled hyperdx.io/dashboard: "true"
+  dashboards:
+    enabled: true
+    namespaces: []
+
+mongodb:
+  enabled: true
+  spec:
+    members: 1
+    type: ReplicaSet
+    version: "5.0.32"
+    security:
+      authentication:
+        modes: ["SCRAM"]
+    users:
+      - name: hyperdx
+        db: hyperdx
+        passwordSecretRef:
+          name: '{{ include "clickstack.mongodb.fullname" . }}-password'
+        roles:
+          - name: dbOwner
+            db: hyperdx
+          - name: clusterMonitor
+            db: admin
+        scramCredentialsSecretName: '{{ include "clickstack.mongodb.fullname" . }}-scram'
+    additionalMongodConfig:
+      storage.wiredTiger.engineConfig.journalCompressor: zlib
+    statefulSet:
+      spec:
+        template:
+          spec:
+            containers:
+              - name: mongod
+                resources:
+                  requests:
+                    cpu: 100m
+                    memory: 512Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1Gi
+        volumeClaimTemplates:
+          - metadata:
+              name: data-volume
+            spec:
+              accessModes: ["ReadWriteOnce"]
+              storageClassName: ebs-sc
+              resources:
+                requests:
+                  storage: 5Gi
+          - metadata:
+              name: logs-volume
+            spec:
+              accessModes: ["ReadWriteOnce"]
+              storageClassName: ebs-sc
+              resources:
+                requests:
+                  storage: 2Gi
+
+clickhouse:
+  enabled: true
+  port: 8123
+  nativePort: 9000
+  prometheus:
+    enabled: true
+    port: 9363
+  keeper:
+    spec:
+      containerTemplate:
+        image:
+          repository: clickhouse/clickhouse-keeper
+          tag: "26.8.51.4-alpine"
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+      replicas: 1
+      dataVolumeClaimSpec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: ebs-sc
+        resources:
+          requests:
+            storage: 5Gi
+  cluster:
+    spec:
+      containerTemplate:
+        image:
+          repository: clickhouse/clickhouse-server
+          tag: "26.8.51.4-alpine"
+        resources:
+          requests:
+            cpu: 500m
+            memory: 2Gi
+          limits:
+            cpu: 1500m
+            memory: 4Gi
+      replicas: 1
+      shards: 1
+      keeperClusterRef:
+        name: '{{ include "clickstack.clickhouse.keeper" . }}'
+      dataVolumeClaimSpec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: ebs-sc
+        resources:
+          requests:
+            storage: 20Gi
+
+otel-collector:
+  enabled: true
+  mode: deployment
+  replicaCount: 1
+  serviceAccount:
+    create: true
+    name: clickstack-otel-collector
+  resources:
+    requests:
+      cpu: 150m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1536Mi
+
+# Additional Kubernetes manifests:
+# 1. ClusterRole & ClusterRoleBinding for K8s events, cluster state metrics, and pod log enrichment
+# 2. Node-level DaemonSet (`clickstack-log-agent`) collecting all pod stdout/stderr logs
+#    (Lago API & Sidekiq workers, LiteLLM, OpenWebUI, Tika, Zuplo Proxy, Health-Check,
+#    Model-List, Status, Argo CD, Monitoring) + node hostmetrics -> ClickStack OTel Collector.
+additionalManifests:
+  - apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: clickstack-log-agent
+      namespace: clickstack
+
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: clickstack-k8s-telemetry-reader
+    rules:
+      - apiGroups: [""]
+        resources:
+          - events
+          - namespaces
+          - namespaces/status
+          - nodes
+          - nodes/spec
+          - nodes/stats
+          - pods
+          - pods/status
+          - replicationcontrollers
+          - replicationcontrollers/status
+          - resourcequotas
+          - services
+        verbs: ["get", "list", "watch"]
+      - apiGroups: ["apps"]
+        resources:
+          - daemonsets
+          - deployments
+          - replicasets
+          - statefulsets
+        verbs: ["get", "list", "watch"]
+      - apiGroups: ["batch"]
+        resources:
+          - jobs
+          - cronjobs
+        verbs: ["get", "list", "watch"]
+      - apiGroups: ["autoscaling"]
+        resources:
+          - horizontalpodautoscalers
+        verbs: ["get", "list", "watch"]
+      - apiGroups: ["events.k8s.io"]
+        resources:
+          - events
+        verbs: ["get", "list", "watch"]
+
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: clickstack-k8s-telemetry-reader
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: clickstack-k8s-telemetry-reader
+    subjects:
+      - kind: ServiceAccount
+        name: clickstack-otel-collector
+        namespace: clickstack
+      - kind: ServiceAccount
+        name: clickstack-log-agent
+        namespace: clickstack
+
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: clickstack-log-agent-config
+      namespace: clickstack
+    data:
+      agent.yaml: |
+        receivers:
+          filelog:
+            include:
+              - /var/log/pods/*/*/*.log
+            exclude:
+              # Prevent self-ingestion feedback loops on collector pods
+              - /var/log/pods/clickstack_*otel-collector*/*/*.log
+              - /var/log/pods/clickstack_clickstack-log-agent*/*/*.log
+            start_at: end
+            include_file_path: true
+            include_file_name: false
+            operators:
+              - type: container
+                id: container-parser
+                add_metadata_from_filepath: true
+
+          hostmetrics:
+            collection_interval: 30s
+            root_path: /hostfs
+            scrapers:
+              cpu: {}
+              load: {}
+              memory: {}
+              disk: {}
+              filesystem:
+                exclude_mount_points:
+                  mount_points: ["/dev/*", "/proc/*", "/sys/*", "/var/lib/docker/*", "/var/lib/kubelet/*"]
+                  match_type: regexp
+              network: {}
+
+        processors:
+          memory_limiter:
+            check_interval: 5s
+            limit_percentage: 75
+            spike_limit_percentage: 20
+
+          k8sattributes:
+            auth_type: serviceAccount
+            passthrough: false
+            filter:
+              node_from_env_var: K8S_NODE_NAME
+            extract:
+              metadata:
+                - k8s.namespace.name
+                - k8s.pod.name
+                - k8s.pod.uid
+                - k8s.deployment.name
+                - k8s.statefulset.name
+                - k8s.daemonset.name
+                - k8s.cronjob.name
+                - k8s.job.name
+                - k8s.node.name
+                - k8s.pod.start_time
+              labels:
+                - tag_name: app
+                  key: app
+                  from: pod
+                - tag_name: io.lago.service
+                  key: io.lago.service
+                  from: pod
+            pod_association:
+              - sources:
+                  - from: resource_attribute
+                    name: k8s.pod.uid
+              - sources:
+                  - from: resource_attribute
+                    name: k8s.pod.ip
+              - sources:
+                  - from: connection
+
+          transform/service_name:
+            error_mode: ignore
+            log_statements:
+              - context: resource
+                statements:
+                  - set(attributes["service.name"], attributes["k8s.deployment.name"]) where attributes["service.name"] == nil and attributes["k8s.deployment.name"] != nil
+                  - set(attributes["service.name"], attributes["k8s.statefulset.name"]) where attributes["service.name"] == nil and attributes["k8s.statefulset.name"] != nil
+                  - set(attributes["service.name"], attributes["k8s.daemonset.name"]) where attributes["service.name"] == nil and attributes["k8s.daemonset.name"] != nil
+                  - set(attributes["service.name"], attributes["k8s.container.name"]) where attributes["service.name"] == nil and attributes["k8s.container.name"] != nil
+
+          batch:
+            send_batch_size: 2048
+            timeout: 3s
+
+        exporters:
+          otlp:
+            endpoint: clickstack-otel-collector.clickstack.svc.cluster.local:4317
+            tls:
+              insecure: true
+
+        extensions:
+          health_check:
+            endpoint: 0.0.0.0:13133
+
+        service:
+          extensions: [health_check]
+          pipelines:
+            logs:
+              receivers: [filelog]
+              processors: [memory_limiter, k8sattributes, transform/service_name, batch]
+              exporters: [otlp]
+            metrics:
+              receivers: [hostmetrics]
+              processors: [memory_limiter, batch]
+              exporters: [otlp]
+
+  - apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: clickstack-log-agent
+      namespace: clickstack
+      labels:
+        app.kubernetes.io/name: clickstack-log-agent
+    spec:
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: clickstack-log-agent
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: clickstack-log-agent
+        spec:
+          serviceAccountName: clickstack-log-agent
+          tolerations:
+            - operator: Exists
+              effect: NoSchedule
+            - operator: Exists
+              effect: NoExecute
+          containers:
+            - name: otel-agent
+              image: docker.clickhouse.com/clickhouse/clickstack-otel-collector:2.47.0
+              command: ["/otelcontribcol"]
+              args: ["--config=/etc/otel-agent/agent.yaml"]
+              securityContext:
+                runAsUser: 0
+              env:
+                - name: K8S_NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
+              ports:
+                - name: health
+                  containerPort: 13133
+              livenessProbe:
+                httpGet:
+                  path: /
+                  port: 13133
+                initialDelaySeconds: 15
+                periodSeconds: 20
+              readinessProbe:
+                httpGet:
+                  path: /
+                  port: 13133
+                initialDelaySeconds: 5
+                periodSeconds: 10
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 300m
+                  memory: 384Mi
+              volumeMounts:
+                - name: agent-config
+                  mountPath: /etc/otel-agent
+                  readOnly: true
+                - name: varlogpods
+                  mountPath: /var/log/pods
+                  readOnly: true
+                - name: varlibdockercontainers
+                  mountPath: /var/lib/docker/containers
+                  readOnly: true
+                - name: hostfs
+                  mountPath: /hostfs
+                  readOnly: true
+                  mountPropagation: HostToContainer
+          volumes:
+            - name: agent-config
+              configMap:
+                name: clickstack-log-agent-config
+            - name: varlogpods
+              hostPath:
+                path: /var/log/pods
+            - name: varlibdockercontainers
+              hostPath:
+                path: /var/lib/docker/containers
+            - name: hostfs
+              hostPath:
+                path: /

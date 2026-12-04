@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 import subprocess
 import threading
 import logging
+import secrets
+import urllib.request
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
 # Thread safety lock
@@ -109,6 +111,122 @@ def log_check_results(check_type, results, last_error, default_api_base=None):
             f"Health check execution failed for {check_type}: {last_error}",
             extra=extra_payload
         )
+    now_ts = time.time()
+    max_ttft = max(
+        [float(r.get("ttft") or 0.0) for r in (results or []) if isinstance(r.get("ttft"), (int, float))],
+        default=0.05,
+    )
+    emit_otlp_check_trace(check_type, now_ts - max(max_ttft, 0.05), now_ts, results, last_error)
+
+
+def _otlp_attr(key, val):
+    if isinstance(val, bool):
+        return {"key": key, "value": {"boolValue": val}}
+    if isinstance(val, int):
+        return {"key": key, "value": {"intValue": str(val)}}
+    if isinstance(val, float):
+        return {"key": key, "value": {"doubleValue": val}}
+    return {"key": key, "value": {"stringValue": str(val)}}
+
+
+def emit_otlp_check_trace(check_type, start_ts, end_ts, results, last_error):
+    """
+    Emit lightweight zero-dependency OTLP/HTTP trace spans to ClickStack when
+    OTEL_EXPORTER_OTLP_HTTP_ENDPOINT is set. Never logs prompts or secrets.
+    """
+    otlp_http = (os.environ.get("OTEL_EXPORTER_OTLP_HTTP_ENDPOINT") or "").strip().rstrip("/")
+    if not otlp_http:
+        return
+
+    def _send():
+        try:
+            trace_id = secrets.token_hex(16)
+            parent_span_id = secrets.token_hex(8)
+            service_name = os.environ.get("OTEL_SERVICE_NAME", "health-check")
+            start_ns = str(int(start_ts * 1e9))
+            end_ns = str(int(max(end_ts, start_ts + 0.001) * 1e9))
+
+            failed_count = sum(1 for r in (results or []) if not r.get("success", False))
+            total_count = len(results or [])
+            overall_ok = (last_error is None) and (failed_count == 0)
+
+            parent_attrs = [
+                _otlp_attr("check.layer", check_type),
+                _otlp_attr("check.total", total_count),
+                _otlp_attr("check.passed", total_count - failed_count),
+                _otlp_attr("check.failed", failed_count),
+            ]
+            if last_error:
+                parent_attrs.append(_otlp_attr("error.message", str(last_error)[:300]))
+
+            spans = [
+                {
+                    "traceId": trace_id,
+                    "spanId": parent_span_id,
+                    "name": f"health_check.{check_type}",
+                    "kind": 1,
+                    "startTimeUnixNano": start_ns,
+                    "endTimeUnixNano": end_ns,
+                    "attributes": parent_attrs,
+                    "status": {"code": 1 if overall_ok else 2, "message": "" if overall_ok else "probe_failed"},
+                }
+            ]
+
+            for item in results or []:
+                model_name = item.get("model_name") or item.get("model") or "unknown"
+                ok = bool(item.get("success", False))
+                ttft = item.get("ttft")
+                child_end_ts = start_ts + (float(ttft) if isinstance(ttft, (int, float)) and ttft > 0 else 0.001)
+                attrs = [
+                    _otlp_attr("check.layer", check_type),
+                    _otlp_attr("gen_ai.request.model", str(model_name)),
+                    _otlp_attr("check.success", ok),
+                ]
+                if item.get("supplier"):
+                    attrs.append(_otlp_attr("gen_ai.system", str(item["supplier"])))
+                if isinstance(ttft, (int, float)):
+                    attrs.append(_otlp_attr("gen_ai.server.time_to_first_token", float(ttft)))
+                if not ok and item.get("error"):
+                    attrs.append(_otlp_attr("error.message", str(item["error"])[:300]))
+
+                spans.append(
+                    {
+                        "traceId": trace_id,
+                        "spanId": secrets.token_hex(8),
+                        "parentSpanId": parent_span_id,
+                        "name": f"probe {model_name}",
+                        "kind": 3,
+                        "startTimeUnixNano": start_ns,
+                        "endTimeUnixNano": str(int(min(end_ts, child_end_ts) * 1e9)),
+                        "attributes": attrs,
+                        "status": {"code": 1 if ok else 2},
+                    }
+                )
+
+            payload = {
+                "resourceSpans": [
+                    {
+                        "resource": {
+                            "attributes": [
+                                _otlp_attr("service.name", service_name),
+                            ]
+                        },
+                        "scopeSpans": [{"scope": {"name": "publicai.health-check"}, "spans": spans}],
+                    }
+                ]
+            }
+            req = urllib.request.Request(
+                f"{otlp_http}/v1/traces",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=3):
+                pass
+        except Exception:
+            pass
+
+    threading.Thread(target=_send, daemon=True).start()
 
 # Global state
 latest_results = []

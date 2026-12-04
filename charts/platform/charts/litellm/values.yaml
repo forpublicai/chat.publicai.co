@@ -148,6 +148,12 @@ lago:
   apiBase: https://lago-api.publicai.co
 prometheus:
   enabled: false
+otel:
+  enabled: false
+  endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4317"
+  protocol: "grpc"
+  serviceName: "litellm"
+  enableMetrics: true
 podDisruptionBudget:
   enabled: true
   minAvailable: 1

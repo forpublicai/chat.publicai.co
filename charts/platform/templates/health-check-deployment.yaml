@@ -46,6 +46,12 @@ spec:
               value: {{ .Values.healthcheck.extraModelsRepoBranch | default "dev" | quote }}
             - name: CURRENTAI_ROUTER_URL
               value: {{ .Values.healthcheck.currentaiRouterUrl | default "https://router.stg.aipotluck.org" | quote }}
+            {{- if and .Values.healthcheck.otel .Values.healthcheck.otel.enabled }}
+            - name: OTEL_SERVICE_NAME
+              value: {{ .Values.healthcheck.otel.serviceName | default "health-check" | quote }}
+            - name: OTEL_EXPORTER_OTLP_HTTP_ENDPOINT
+              value: {{ .Values.healthcheck.otel.httpEndpoint | default "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318" | quote }}
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ .Values.healthcheck.secrets.name | default "health-check-secrets" }}

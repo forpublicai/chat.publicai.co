@@ -217,6 +217,10 @@ healthcheck:
     name: health-check-secrets
     manualSecretsName: ""
     managedSecretsName: ""
+  otel:
+    enabled: false
+    serviceName: "health-check"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
 
 # Prometheus config for web authentication
 prometheus:
@@ -248,6 +252,10 @@ modellist:
   secrets:
     name: model-list-secrets
     manualSecretsName: ""
+  otel:
+    enabled: false
+    serviceName: "model-list"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
 
 # Lago Billing Catalog syncer (GitOps catalog management via Helm)
 billingCatalog:
@@ -258,6 +266,7 @@ billingCatalog:
 # Reverse proxy to Zuplo staging portal & gateway (avoids extra Zuplo custom domain slots)
 zuploProxy:
   enabled: false
+  jsonAccessLog: false
   replicaCount: 1
   image: "nginx:1.27-alpine"
   portalHost: ""

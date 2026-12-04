@@ -15,6 +15,9 @@ argocdControllerService:
   enabled: false
   name: "argocd-application-controller"
 
+argocdMetricsServices:
+  enabled: false
+
 healthcheck:
   enabled: true
 
@@ -32,6 +35,13 @@ status:
     type: ClusterIP
     port: 3000
   prometheusUrl: "http://prometheus-server.monitoring.svc.cluster.local:80"
+  healthCheckUrl: ""
+  clickhousePrometheusUrl: ""
+  clickstackInternalUrl: ""
+  otel:
+    enabled: false
+    serviceName: "status-dashboard"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
   prometheusAuth:
     enabled: true
     secretName: "prometheus-web-config"

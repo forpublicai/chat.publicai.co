@@ -36,6 +36,24 @@ spec:
               value: "0.0.0.0"
             - name: PROMETHEUS_URL
               value: {{ .Values.status.prometheusUrl | default "http://prometheus-server.monitoring.svc.cluster.local:80" | quote }}
+            {{- if .Values.status.healthCheckUrl }}
+            - name: HEALTH_CHECK_URL
+              value: {{ .Values.status.healthCheckUrl | quote }}
+            {{- end }}
+            {{- if .Values.status.clickhousePrometheusUrl }}
+            - name: CLICKHOUSE_PROMETHEUS_URL
+              value: {{ .Values.status.clickhousePrometheusUrl | quote }}
+            {{- end }}
+            {{- if .Values.status.clickstackInternalUrl }}
+            - name: CLICKSTACK_INTERNAL_URL
+              value: {{ .Values.status.clickstackInternalUrl | quote }}
+            {{- end }}
+            {{- if and .Values.status.otel .Values.status.otel.enabled }}
+            - name: OTEL_SERVICE_NAME
+              value: {{ .Values.status.otel.serviceName | default "status-dashboard" | quote }}
+            - name: OTEL_EXPORTER_OTLP_HTTP_ENDPOINT
+              value: {{ .Values.status.otel.httpEndpoint | default "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318" | quote }}
+            {{- end }}
             {{- if .Values.status.prometheusAuth.enabled }}
             - name: PROMETHEUS_USER
               valueFrom:

@@ -256,14 +256,29 @@ spec:
         {{- if .Values.app.otel.enabled }}
         - name: ENABLE_OTEL
           value: "true"
+        # Hard privacy lock: never attach prompt/completion message payloads to spans
+        - name: OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
+          value: "NO_CONTENT"
+        {{- end }}
+        {{- if .Values.app.otel.tracesEnabled }}
+        - name: ENABLE_OTEL_TRACES
+          value: "true"
         {{- end }}
         {{- if .Values.app.otel.metricsEnabled }}
         - name: ENABLE_OTEL_METRICS
           value: "true"
         {{- end }}
+        {{- if .Values.app.otel.logsEnabled }}
+        - name: ENABLE_OTEL_LOGS
+          value: "true"
+        {{- end }}
         {{- if .Values.app.otel.insecure }}
         - name: OTEL_EXPORTER_OTLP_INSECURE
           value: "true"
+        {{- end }}
+        {{- if .Values.app.otel.protocol }}
+        - name: OTEL_EXPORTER_OTLP_PROTOCOL
+          value: "{{ .Values.app.otel.protocol }}"
         {{- end }}
         {{- if .Values.app.otel.endpoint }}
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
