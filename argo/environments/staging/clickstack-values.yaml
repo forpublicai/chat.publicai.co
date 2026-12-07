@@ -526,6 +526,971 @@ clickstack:
             }
           ]
         }
+      litellm-product-manager.json: |
+        {
+          "name": "Public AI — Product & Usage (PM)",
+          "tags": ["product", "pm", "litellm", "spend", "users", "tokens"],
+          "filters": [
+            {
+              "id": "pm-flt-model",
+              "name": "Requested Model",
+              "type": "QUERY_EXPRESSION",
+              "expression": "SpanAttributes['gen_ai.request.model']",
+              "source": "6b16de762c68f6b45aadec8b"
+            },
+            {
+              "id": "pm-flt-provider",
+              "name": "Upstream Provider",
+              "type": "QUERY_EXPRESSION",
+              "expression": "SpanAttributes['gen_ai.system']",
+              "source": "6b16de762c68f6b45aadec8b"
+            },
+            {
+              "id": "pm-flt-service",
+              "name": "Service",
+              "type": "QUERY_EXPRESSION",
+              "expression": "ServiceName",
+              "source": "6b16de762c68f6b45aadec89"
+            }
+          ],
+          "tiles": [
+            {
+              "id": "pm-hdr-kpis",
+              "x": 0,
+              "y": 0,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Executive KPIs — Active Users, Spend Run-Rate & Unit Economics"
+              }
+            },
+            {
+              "id": "pm-kpi-chat-active",
+              "x": 0,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Active Chat Users (Now)",
+                "description": "Concurrent active users on OpenWebUI",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(webui_users_active)",
+                "displayType": "number",
+                "numberFormat": { "output": "number", "mantissa": 0, "thousandSeparated": true }
+              }
+            },
+            {
+              "id": "pm-kpi-chat-dau",
+              "x": 4,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Daily Active Chat Users",
+                "description": "Distinct OpenWebUI users active today",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(webui_users_active_today)",
+                "displayType": "number",
+                "numberFormat": { "output": "number", "mantissa": 0, "thousandSeparated": true }
+              }
+            },
+            {
+              "id": "pm-kpi-chat-total",
+              "x": 8,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Total Registered Users",
+                "description": "Cumulative registered OpenWebUI accounts",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(webui_users_total)",
+                "displayType": "number",
+                "numberFormat": { "output": "number", "mantissa": 0, "thousandSeparated": true }
+              }
+            },
+            {
+              "id": "pm-kpi-gateway-users",
+              "x": 12,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Active Gateway Users",
+                "description": "Active users tracked across LiteLLM AI Gateway",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(litellm_active_users)",
+                "displayType": "number",
+                "numberFormat": { "output": "number", "mantissa": 0, "thousandSeparated": true }
+              }
+            },
+            {
+              "id": "pm-kpi-spend-hr",
+              "x": 16,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Spend Run-Rate ($/hr)",
+                "description": "Current hourly inference cost burn rate across all models",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(rate(litellm_spend_metric_total[5m])) * 3600",
+                "displayType": "number",
+                "numberFormat": { "output": "currency", "currencySymbol": "$", "mantissa": 2, "thousandSeparated": true }
+              }
+            },
+            {
+              "id": "pm-kpi-blended-cost",
+              "x": 20,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Blended Cost / 1M Tokens",
+                "description": "Effective dollar cost per 1M input + output tokens served",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(rate(litellm_spend_metric_total[5m])) / clamp_min((sum(rate(litellm_input_tokens_metric_total[5m])) + sum(rate(litellm_output_tokens_metric_total[5m]))) / 1e6, 1e-9)",
+                "displayType": "number",
+                "numberFormat": { "output": "currency", "currencySymbol": "$", "mantissa": 3, "thousandSeparated": true }
+              }
+            },
+            {
+              "id": "pm-hdr-adoption",
+              "x": 0,
+              "y": 6,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Adoption, Model Popularity & Channel Mix (Web Chat vs Developer API)"
+              }
+            },
+            {
+              "id": "pm-req-by-model",
+              "x": 0,
+              "y": 8,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Request Volume by Model (req/s)",
+                "description": "Which public models users and developers are actively selecting",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (requested_model) (rate(litellm_proxy_total_requests_metric_total[5m]))",
+                "legendTemplate": "{{requested_model}}",
+                "displayType": "stacked_bar"
+              }
+            },
+            {
+              "id": "pm-req-by-channel",
+              "x": 12,
+              "y": 8,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Traffic by Channel / Virtual Key (req/s)",
+                "description": "Split between OpenWebUI chat traffic and Zuplo developer API keys",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (api_key_alias) (rate(litellm_proxy_total_requests_metric_total[5m]))",
+                "legendTemplate": "{{api_key_alias}}",
+                "displayType": "stacked_bar"
+              }
+            },
+            {
+              "id": "pm-dau-trend",
+              "x": 0,
+              "y": 14,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "OpenWebUI Daily Active Users Trend",
+                "description": "Daily active chat user engagement curve over time",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(webui_users_active_today)",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "pm-top-user-agents",
+              "x": 12,
+              "y": 14,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Top Developer SDKs & Client User Agents (req/s)",
+                "description": "Top 10 client integrations (OpenAI SDK, Python, JS, Claude Code, Cursor, MCP)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "topk(10, sum by (user_agent) (rate(litellm_proxy_total_requests_metric_total[5m])))",
+                "legendTemplate": "{{user_agent}}",
+                "displayType": "bar"
+              }
+            },
+            {
+              "id": "pm-hdr-tokens",
+              "x": 0,
+              "y": 20,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Token Throughput, Reasoning Usage & Caching Efficiency"
+              }
+            },
+            {
+              "id": "pm-input-tokens",
+              "x": 0,
+              "y": 22,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Prompt / Input Token Rate by Model (tok/s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (requested_model) (rate(litellm_input_tokens_metric_total[5m]))",
+                "legendTemplate": "{{requested_model}}",
+                "displayType": "stacked_bar",
+                "numberFormat": { "output": "number", "mantissa": 1, "thousandSeparated": true }
+              }
+            },
+            {
+              "id": "pm-output-tokens",
+              "x": 12,
+              "y": 22,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Completion / Output Token Rate by Model (tok/s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (requested_model) (rate(litellm_output_tokens_metric_total[5m]))",
+                "legendTemplate": "{{requested_model}}",
+                "displayType": "stacked_bar",
+                "numberFormat": { "output": "number", "mantissa": 1, "thousandSeparated": true }
+              }
+            },
+            {
+              "id": "pm-reasoning-share",
+              "x": 0,
+              "y": 28,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Reasoning Token Share of Output (%)",
+                "description": "Fraction of generated tokens spent on chain-of-thought reasoning per model",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (requested_model) (rate(litellm_output_reasoning_tokens_metric_total[5m])) / clamp_min(sum by (requested_model) (rate(litellm_output_tokens_metric_total[5m])), 1e-9)",
+                "legendTemplate": "{{requested_model}}",
+                "displayType": "line",
+                "numberFormat": { "output": "percent", "mantissa": 1 }
+              }
+            },
+            {
+              "id": "pm-cache-hit-ratio",
+              "x": 12,
+              "y": 28,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Gateway Cache Hit Ratio (%)",
+                "description": "Percentage of inference requests served from cache without upstream spend",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(rate(litellm_cache_hits_metric_total[5m])) / clamp_min(sum(rate(litellm_cache_hits_metric_total[5m])) + sum(rate(litellm_cache_misses_metric_total[5m])), 1e-9)",
+                "displayType": "line",
+                "numberFormat": { "output": "percent", "mantissa": 1 }
+              }
+            },
+            {
+              "id": "pm-hdr-spend",
+              "x": 0,
+              "y": 34,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Spend Attribution, Supplier Cost Mix & Budget Utilization"
+              }
+            },
+            {
+              "id": "pm-spend-by-model",
+              "x": 0,
+              "y": 36,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Hourly Spend Rate by Model ($/hr, Top 10)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "topk(10, sum by (requested_model) (rate(litellm_spend_metric_total[5m])) * 3600)",
+                "legendTemplate": "{{requested_model}}",
+                "displayType": "stacked_bar",
+                "numberFormat": { "output": "currency", "currencySymbol": "$", "mantissa": 2, "thousandSeparated": true }
+              }
+            },
+            {
+              "id": "pm-spend-by-provider",
+              "x": 12,
+              "y": 36,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Spend Distribution by Upstream Supplier ($)",
+                "description": "Cumulative spend share across inference suppliers (Infomaniak, CSCS, Bedrock, etc.)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (api_provider) (litellm_spend_metric_total)",
+                "legendTemplate": "{{api_provider}}",
+                "displayType": "pie",
+                "numberFormat": { "output": "currency", "currencySymbol": "$", "mantissa": 2, "thousandSeparated": true }
+              }
+            },
+            {
+              "id": "pm-top-users-spend",
+              "x": 0,
+              "y": 42,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Top 10 Customers / Users by Spend ($)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "topk(10, sum by (end_user, user_email) (litellm_spend_metric_total))",
+                "legendTemplate": "{{end_user}} {{user_email}}",
+                "displayType": "table",
+                "numberFormat": { "output": "currency", "currencySymbol": "$", "mantissa": 2, "thousandSeparated": true }
+              }
+            },
+            {
+              "id": "pm-key-budget-util",
+              "x": 12,
+              "y": 42,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Virtual Key Budget Utilization (%)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "topk(10, (max by (api_key_alias) (litellm_api_key_max_budget_metric) - max by (api_key_alias) (litellm_remaining_api_key_budget_metric)) / clamp_min(max by (api_key_alias) (litellm_api_key_max_budget_metric), 1e-9))",
+                "legendTemplate": "{{api_key_alias}}",
+                "displayType": "bar",
+                "numberFormat": { "output": "percent", "mantissa": 1 }
+              }
+            },
+            {
+              "id": "pm-hdr-ux",
+              "x": 0,
+              "y": 48,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## User Experience Quality — Perceived Speed, Finish Reasons & Product Audit Stream"
+              }
+            },
+            {
+              "id": "pm-ux-ttft",
+              "x": 0,
+              "y": 50,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Perceived Responsiveness: TTFT p95 (s, Target < 3s)",
+                "description": "95th percentile Time to First Token experienced by end users per model",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "histogram_quantile(0.95, sum by (le, requested_model) (rate(litellm_llm_api_time_to_first_token_metric_bucket[5m])))",
+                "legendTemplate": "{{requested_model}}",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "pm-ux-tok-sec",
+              "x": 8,
+              "y": 50,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Output Streaming Speed p50 (tokens/sec)",
+                "description": "Median token generation throughput perceived during streaming responses",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "1 / clamp_min(histogram_quantile(0.50, sum by (le, litellm_model_name) (rate(litellm_deployment_latency_per_output_token_bucket[5m]))), 1e-6)",
+                "legendTemplate": "{{litellm_model_name}}",
+                "displayType": "line",
+                "numberFormat": { "output": "number", "mantissa": 1, "unit": " tok/s" }
+              }
+            },
+            {
+              "id": "pm-ux-finish-reasons",
+              "x": 16,
+              "y": 50,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Completion Finish Reasons (Traces)",
+                "description": "Tracks normal completions (stop) vs max_tokens cutoffs (length) vs tool_calls",
+                "source": "6b16de762c68f6b45aadec8b",
+                "displayType": "stacked_bar",
+                "select": [
+                  { "aggFn": "count", "valueExpression": "", "aggCondition": "" }
+                ],
+                "where": "ServiceName:litellm",
+                "whereLanguage": "lucene",
+                "groupBy": "SpanAttributes['llm.response.finish_reason']"
+              }
+            },
+            {
+              "id": "pm-ux-audit-feed",
+              "x": 0,
+              "y": 56,
+              "w": 24,
+              "h": 7,
+              "config": {
+                "name": "Product Activity & OpenWebUI User Audit Feed (METADATA)",
+                "description": "Live user actions across OpenWebUI (logins, chats, model switches, file uploads — zero raw prompts)",
+                "source": "6b16de762c68f6b45aadec89",
+                "displayType": "search",
+                "select": "",
+                "where": "ServiceName:open-webui OR ServiceName:openwebui",
+                "whereLanguage": "lucene"
+              }
+            }
+          ]
+        }
+      litellm-sre.json: |
+        {
+          "name": "Public AI — SRE Performance & Fault Diagnosis",
+          "tags": ["sre", "litellm", "oncall", "latency", "errors", "fallbacks", "lago"],
+          "filters": [
+            {
+              "id": "sre-flt-service",
+              "name": "Service",
+              "type": "QUERY_EXPRESSION",
+              "expression": "ServiceName",
+              "source": "6b16de762c68f6b45aadec89"
+            },
+            {
+              "id": "sre-flt-model",
+              "name": "Requested Model",
+              "type": "QUERY_EXPRESSION",
+              "expression": "SpanAttributes['gen_ai.request.model']",
+              "source": "6b16de762c68f6b45aadec8b"
+            },
+            {
+              "id": "sre-flt-provider",
+              "name": "Upstream Provider",
+              "type": "QUERY_EXPRESSION",
+              "expression": "SpanAttributes['gen_ai.system']",
+              "source": "6b16de762c68f6b45aadec8b"
+            },
+            {
+              "id": "sre-flt-severity",
+              "name": "Log Severity",
+              "type": "QUERY_EXPRESSION",
+              "expression": "SeverityText",
+              "source": "6b16de762c68f6b45aadec89"
+            }
+          ],
+          "tiles": [
+            {
+              "id": "sre-hdr-red",
+              "x": 0,
+              "y": 0,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Golden Signals (RED + USE) — Real-Time On-Call Triage"
+              }
+            },
+            {
+              "id": "sre-kpi-avail",
+              "x": 0,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "5xx-Free Availability (SLO 99.5%)",
+                "description": "Percentage of LiteLLM gateway requests completing without 5xx server errors",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "1 - (sum(rate(litellm_proxy_total_requests_metric_total{status_code=~\"5..\"}[5m])) / clamp_min(sum(rate(litellm_proxy_total_requests_metric_total[5m])), 1e-9))",
+                "displayType": "number",
+                "numberFormat": { "output": "percent", "mantissa": 2 }
+              }
+            },
+            {
+              "id": "sre-kpi-rps",
+              "x": 4,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Gateway Request Rate (req/s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(rate(litellm_proxy_total_requests_metric_total[5m]))",
+                "displayType": "number",
+                "numberFormat": { "output": "number", "mantissa": 2 }
+              }
+            },
+            {
+              "id": "sre-kpi-err-ratio",
+              "x": 8,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Error Ratio (4xx + 5xx)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(rate(litellm_proxy_total_requests_metric_total{status_code=~\"[45]..\"}[5m])) / clamp_min(sum(rate(litellm_proxy_total_requests_metric_total[5m])), 1e-9)",
+                "displayType": "number",
+                "numberFormat": { "output": "percent", "mantissa": 2 }
+              }
+            },
+            {
+              "id": "sre-kpi-inflight",
+              "x": 12,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "In-Flight Requests",
+                "description": "Concurrent active LLM streams/requests across LiteLLM pods",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(litellm_in_flight_requests)",
+                "displayType": "number",
+                "numberFormat": { "output": "number", "mantissa": 0 }
+              }
+            },
+            {
+              "id": "sre-kpi-outage-deps",
+              "x": 16,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Deployments in Outage / Partial",
+                "description": "Upstream model deployments with state >= 1 (1=partial failure, 2=full cooldown/outage)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "count(max by (litellm_model_name, model_id) (litellm_deployment_state) >= 1) or vector(0)",
+                "displayType": "number",
+                "numberFormat": { "output": "number", "mantissa": 0 }
+              }
+            },
+            {
+              "id": "sre-kpi-callback-err",
+              "x": 20,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Callback / Billing Failures (/s)",
+                "description": "Rate of failed LiteLLM logging/billing callbacks (Lago, OTel, Prometheus)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(rate(litellm_callback_logging_failures_metric_total[5m])) or vector(0)",
+                "displayType": "number",
+                "numberFormat": { "output": "number", "mantissa": 3 }
+              }
+            },
+            {
+              "id": "sre-hdr-errors",
+              "x": 0,
+              "y": 6,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Fault Isolation — HTTP Status Codes, Supplier Exceptions & Upstream Success Ratios"
+              }
+            },
+            {
+              "id": "sre-req-by-status",
+              "x": 0,
+              "y": 8,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Gateway Requests by HTTP Status Code (req/s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (status_code) (rate(litellm_proxy_total_requests_metric_total[5m]))",
+                "legendTemplate": "HTTP {{status_code}}",
+                "displayType": "stacked_bar"
+              }
+            },
+            {
+              "id": "sre-supplier-exceptions",
+              "x": 12,
+              "y": 8,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Upstream Supplier Failures by Provider & Exception (req/s)",
+                "description": "Pinpoints which external supplier is throwing 429s, 502s, timeouts, or auth errors",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (api_provider, exception_status, exception_class) (rate(litellm_deployment_failure_responses_total[5m]))",
+                "legendTemplate": "{{api_provider}} | {{exception_status}} {{exception_class}}",
+                "displayType": "stacked_bar"
+              }
+            },
+            {
+              "id": "sre-client-exceptions",
+              "x": 0,
+              "y": 14,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Client-Facing Proxy Failures by Route & Exception (req/s)",
+                "description": "Errors that escaped retries/fallbacks and surfaced to the caller",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (route, exception_class) (rate(litellm_proxy_failed_requests_metric_total[5m]))",
+                "legendTemplate": "{{route}} | {{exception_class}}",
+                "displayType": "stacked_bar"
+              }
+            },
+            {
+              "id": "sre-supplier-success-ratio",
+              "x": 12,
+              "y": 14,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Per-Supplier Deployment Success Ratio (%)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (api_provider, litellm_model_name) (rate(litellm_deployment_success_responses_total[5m])) / clamp_min(sum by (api_provider, litellm_model_name) (rate(litellm_deployment_total_requests_total[5m])), 1e-9)",
+                "legendTemplate": "{{api_provider}}: {{litellm_model_name}}",
+                "displayType": "line",
+                "numberFormat": { "output": "percent", "mantissa": 1 }
+              }
+            },
+            {
+              "id": "sre-hdr-latency",
+              "x": 0,
+              "y": 20,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Latency Anatomy — Upstream TTFT, Total Model Time, Internal Proxy Overhead & Queue Wait"
+              }
+            },
+            {
+              "id": "sre-ttft-p95",
+              "x": 0,
+              "y": 22,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "TTFT p95 by Model & Provider (s — SLO < 3s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "histogram_quantile(0.95, sum by (le, requested_model, api_provider) (rate(litellm_llm_api_time_to_first_token_metric_bucket[5m])))",
+                "legendTemplate": "{{requested_model}} ({{api_provider}})",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "sre-llm-latency-p95",
+              "x": 12,
+              "y": 22,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Upstream LLM API Total Latency p95 (s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "histogram_quantile(0.95, sum by (le, requested_model, api_provider) (rate(litellm_llm_api_latency_metric_bucket[5m])))",
+                "legendTemplate": "{{requested_model}} ({{api_provider}})",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "sre-proxy-overhead-p95",
+              "x": 0,
+              "y": 28,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "LiteLLM Internal Proxy Overhead p95 (Auth + Redis + DB, s)",
+                "description": "Isolates internal LiteLLM processing latency from external model provider latency",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "histogram_quantile(0.95, sum by (le, litellm_model_name) (rate(litellm_overhead_latency_metric_bucket[5m])))",
+                "legendTemplate": "{{litellm_model_name}}",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "sre-queue-wait-p95",
+              "x": 12,
+              "y": 28,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Request Queue Wait Time p95 (Pod Saturation, s)",
+                "description": "Spikes indicate Uvicorn/event-loop saturation inside LiteLLM pods",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "histogram_quantile(0.95, sum by (le, requested_model) (rate(litellm_request_queue_time_seconds_bucket[5m])))",
+                "legendTemplate": "{{requested_model}}",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "sre-hdr-resilience",
+              "x": 0,
+              "y": 34,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Router Resilience — Deployment States, Cooldowns, Fallbacks & Provider Rate-Limit Headroom"
+              }
+            },
+            {
+              "id": "sre-deployment-state",
+              "x": 0,
+              "y": 36,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Deployment Health State (0=Healthy, 1=Partial, 2=Outage)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max by (api_provider, litellm_model_name, api_base) (litellm_deployment_state)",
+                "legendTemplate": "{{api_provider}} | {{litellm_model_name}} ({{api_base}})",
+                "displayType": "table"
+              }
+            },
+            {
+              "id": "sre-cooldowns",
+              "x": 12,
+              "y": 36,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Router Cooldown Events Triggered (/s)",
+                "description": "Deployments temporarily ejected from rotation after exceeding allowed_fails",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (api_provider, litellm_model_name, exception_status) (rate(litellm_deployment_cooled_down_total[5m]))",
+                "legendTemplate": "{{api_provider}}: {{litellm_model_name}} ({{exception_status}})",
+                "displayType": "stacked_bar"
+              }
+            },
+            {
+              "id": "sre-fallbacks",
+              "x": 0,
+              "y": 42,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Successful Router Fallbacks (Primary -> Fallback /s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (requested_model, fallback_model, exception_status) (rate(litellm_deployment_successful_fallbacks_total[5m]))",
+                "legendTemplate": "{{requested_model}} -> {{fallback_model}} ({{exception_status}})",
+                "displayType": "stacked_bar"
+              }
+            },
+            {
+              "id": "sre-remaining-quota",
+              "x": 12,
+              "y": 42,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Upstream Provider Remaining Requests Quota (Worst Pod)",
+                "description": "Remaining requests reported in upstream provider rate-limit headers",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "min by (api_provider, litellm_model_name) (litellm_remaining_requests_metric) < 1e12",
+                "legendTemplate": "{{api_provider}}: {{litellm_model_name}}",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "sre-hdr-infra",
+              "x": 0,
+              "y": 48,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Infrastructure Saturation — Spend Queues, Process Memory & Pod Restarts"
+              }
+            },
+            {
+              "id": "sre-spend-queue",
+              "x": 0,
+              "y": 50,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "DB Spend Update Queue Depth (In-Memory)",
+                "description": "Growing backlog indicates Aurora PostgreSQL write pressure or DB lock contention",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(litellm_in_memory_spend_update_queue_size) or vector(0)",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "sre-rss-memory",
+              "x": 8,
+              "y": 50,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Service Resident Memory (RSS)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (job) (process_resident_memory_bytes{job=~\"litellm|argocd.*|clickstack.*\"})",
+                "legendTemplate": "{{job}}",
+                "displayType": "line",
+                "numberFormat": { "output": "byte", "decimalBytes": false, "mantissa": 1 }
+              }
+            },
+            {
+              "id": "sre-k8s-restarts",
+              "x": 16,
+              "y": 50,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Kubernetes Container Restarts (15m delta)",
+                "description": "Catches OOMKills and CrashLoopBackOffs across chat, platform, monitoring, argocd, and clickstack",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (k8s_namespace_name, k8s_pod_name) (increase(k8s_container_restarts[15m])) > 0",
+                "legendTemplate": "{{k8s_namespace_name}}/{{k8s_pod_name}}",
+                "displayType": "bar"
+              }
+            },
+            {
+              "id": "sre-hdr-drilldown",
+              "x": 0,
+              "y": 56,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Deep Root-Cause Drilldowns — Clustered Error Patterns, Failed Traces & Deploy Markers"
+              }
+            },
+            {
+              "id": "sre-event-patterns",
+              "x": 0,
+              "y": 58,
+              "w": 24,
+              "h": 7,
+              "config": {
+                "name": "Automated Error & Warning Log Pattern Clustering",
+                "description": "Automatically groups similar stack traces and error messages across LiteLLM, Lago, OpenWebUI, and Argo CD",
+                "source": "6b16de762c68f6b45aadec89",
+                "displayType": "event_patterns",
+                "select": "",
+                "where": "SeverityText:error OR SeverityText:fatal OR SeverityText:warn",
+                "whereLanguage": "lucene"
+              }
+            },
+            {
+              "id": "sre-failed-slow-traces",
+              "x": 0,
+              "y": 65,
+              "w": 12,
+              "h": 8,
+              "config": {
+                "name": "Failed or Slow (>10s) Distributed Traces",
+                "description": "Click any trace to inspect the full OpenWebUI -> LiteLLM -> Supplier/Lago waterfall & retry spans",
+                "source": "6b16de762c68f6b45aadec8b",
+                "displayType": "search",
+                "select": "",
+                "where": "(ServiceName:litellm OR ServiceName:open-webui) (StatusCode:Error OR StatusCode:STATUS_CODE_ERROR OR Duration:>10000000000)",
+                "whereLanguage": "lucene"
+              }
+            },
+            {
+              "id": "sre-error-deploy-logs",
+              "x": 12,
+              "y": 65,
+              "w": 12,
+              "h": 8,
+              "config": {
+                "name": "Live Error Logs & Argo CD Deployment Events",
+                "description": "Correlates platform errors (LiteLLM, Lago workers, Zuplo proxy) with Argo CD GitOps sync events",
+                "source": "6b16de762c68f6b45aadec89",
+                "displayType": "search",
+                "select": "",
+                "where": "SeverityText:error OR SeverityText:fatal OR ServiceName:argocd-notifications",
+                "whereLanguage": "lucene"
+              }
+            }
+          ]
+        }
 
 mongodb:
   enabled: true
