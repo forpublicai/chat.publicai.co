@@ -28,7 +28,7 @@ status:
   replicaCount: 1
   image:
     repository: "ghcr.io/forpublicai/chat.publicai.co/status"
-    tag: "build-9"
+    tag: "build-11"
     pullPolicy: "Always"
   port: 3000
   service:
