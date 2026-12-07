@@ -31,3 +31,14 @@ models:
     output_cost_per_token: 0.00000292
     access_groups: ["api", "chat","alpha-public", "alpha-private"]
     huggingface_repo: "swiss-ai/Apertus-v1.5-70B"
+- model_name: swiss-ai/apertus-v1.5-70b
+  litellm_params:
+    model: openai/alias-apertus-70b
+    api_base: https://api.blablador.fz-juelich.de/v1
+    api_key: os.environ/JUELICH_API_KEY
+    ssl_verify: false
+  model_info:
+    input_cost_per_token: 0.00000082
+    output_cost_per_token: 0.00000292
+    access_groups: ["api","alpha-public", "alpha-private"]
+    huggingface_repo: "swiss-ai/Apertus-v1.5-70B"
