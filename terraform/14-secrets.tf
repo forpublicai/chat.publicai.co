@@ -225,6 +225,10 @@ resource "aws_secretsmanager_secret" "clickstack" {
 resource "aws_secretsmanager_secret_version" "clickstack" {
   secret_id = aws_secretsmanager_secret.clickstack.id
   secret_string = jsonencode({
+    ADMIN_EMAIL             = "placeholder-replace-in-console"
+    ADMIN_PASSWORD          = "placeholder-replace-in-console"
+    EXPRESS_SESSION_SECRET  = "placeholder-replace-in-console"
+    TOKEN_ENCRYPTION_KEY    = "placeholder-replace-in-console"
     HYPERDX_API_KEY         = "placeholder-replace-in-console"
     CLICKHOUSE_PASSWORD     = "placeholder-replace-in-console"
     CLICKHOUSE_APP_PASSWORD = "placeholder-replace-in-console"

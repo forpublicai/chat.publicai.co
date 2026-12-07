@@ -155,10 +155,19 @@ clickstack:
     FRONTEND_URL: "https://clickstack.ai-staging.chat"
     USAGE_STATS_ENABLED: "false"
     HYPERDX_LOG_LEVEL: "info"
+    # Explicit per-signal ClickHouse retention limits (TTL) sized for Staging 20Gi EBS volume.
+    # RECONCILE_TABLE_TTL=true ensures existing tables are ALTERed on collector startup.
+    HYPERDX_OTEL_EXPORTER_TABLES_TTL: "30d"
+    HYPERDX_OTEL_EXPORTER_LOGS_TTL: "14d"
+    HYPERDX_OTEL_EXPORTER_TRACES_TTL: "14d"
+    HYPERDX_OTEL_EXPORTER_METRICS_TTL: "30d"
+    HYPERDX_OTEL_EXPORTER_SESSIONS_TTL: "14d"
+    HYPERDX_OTEL_EXPORTER_RECONCILE_TABLE_TTL: "true"
 
   # Cluster-internal credentials shared between HyperDX, OTel Collector, ClickHouse, and MongoDB.
-  # (ClickHouse and MongoDB are strictly internal ClusterIP services; external access to
-  # HyperDX UI and /api/mcp uses user accounts & Personal API Access Keys stored in MongoDB.)
+  # Note: clickstack Helm chart 3.9.0 requires clickstack.secrets to be non-null when bundled
+  # mongodb/clickhouse/otel-collector are enabled. Admin login credentials, EXPRESS_SESSION_SECRET,
+  # and TOKEN_ENCRYPTION_KEY are managed via AWS Secrets Manager + ESO (`clickstack-eso-secrets`).
   secrets:
     HYPERDX_API_KEY: "pai-stg-internal-hdx-key-8f42b9d1"
     CLICKHOUSE_PASSWORD: "pai-stg-ch-otel-7c3e91a4"
@@ -167,6 +176,19 @@ clickstack:
 
   deployment:
     replicas: 1
+    # Pin Express session and token encryption keys from AWS Secrets Manager (via ESO)
+    # so UI sessions and encrypted tokens persist cleanly across clickstack-app pod restarts.
+    env:
+      - name: EXPRESS_SESSION_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: clickstack-eso-secrets
+            key: EXPRESS_SESSION_SECRET
+      - name: TOKEN_ENCRYPTION_KEY
+        valueFrom:
+          secretKeyRef:
+            name: clickstack-eso-secrets
+            key: TOKEN_ENCRYPTION_KEY
     resources:
       requests:
         cpu: 200m
@@ -1597,6 +1619,13 @@ clickhouse:
         resources:
           requests:
             storage: 20Gi
+      settings:
+        extraUsersConfig:
+          users:
+            otelcollector:
+              grants:
+                - query: "GRANT SELECT,INSERT,CREATE,ALTER,SHOW ON default.*"
+                - query: "GRANT SELECT ON system.tables"
 
 otel-collector:
   enabled: true
@@ -1619,6 +1648,131 @@ otel-collector:
 #    (Lago API & Sidekiq workers, LiteLLM, OpenWebUI, Tika, Zuplo Proxy, Health-Check,
 #    Model-List, Status, Argo CD, Monitoring) + node hostmetrics -> ClickStack OTel Collector.
 additionalManifests:
+  # Sync ClickStack admin credentials + persistent session/token encryption keys from AWS Secrets Manager
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata:
+      name: clickstack-eso-secrets
+      namespace: clickstack
+    spec:
+      refreshInterval: 1h
+      secretStoreRef:
+        name: aws-secretsmanager
+        kind: ClusterSecretStore
+      target:
+        name: clickstack-eso-secrets
+        creationPolicy: Owner
+      dataFrom:
+        - extract:
+            key: staging/aichat/clickstack/secrets
+
+  # Idempotent admin bootstrap: if MongoDB has no team/user yet (fresh cluster or wiped PVC)
+  # and real ADMIN_EMAIL/ADMIN_PASSWORD are set in AWS Secrets Manager, registers the initial
+  # admin account via HyperDX /register/password. Safe no-op (HTTP 409) when already initialized.
+  - apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: clickstack-admin-bootstrap
+      namespace: clickstack
+      annotations:
+        argocd.argoproj.io/hook: PostSync
+        argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    spec:
+      backoffLimit: 3
+      ttlSecondsAfterFinished: 600
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: bootstrap-admin
+              image: curlimages/curl:8.12.1
+              env:
+                - name: ADMIN_EMAIL
+                  valueFrom:
+                    secretKeyRef:
+                      name: clickstack-eso-secrets
+                      key: ADMIN_EMAIL
+                - name: ADMIN_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: clickstack-eso-secrets
+                      key: ADMIN_PASSWORD
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  if [ -z "$ADMIN_EMAIL" ] || [ -z "$ADMIN_PASSWORD" ] || \
+                     [ "$ADMIN_EMAIL" = "placeholder-replace-in-console" ] || \
+                     [ "$ADMIN_PASSWORD" = "placeholder-replace-in-console" ]; then
+                    echo "Placeholder ADMIN_EMAIL/ADMIN_PASSWORD detected; update staging/aichat/clickstack/secrets in AWS Secrets Manager."
+                    exit 0
+                  fi
+                  API_URL="http://clickstack-app.clickstack.svc.cluster.local:8000"
+                  echo "Waiting for HyperDX API health..."
+                  for i in $(seq 1 30); do
+                    if curl -fsS "$API_URL/health" >/dev/null 2>&1; then
+                      break
+                    fi
+                    sleep 2
+                  done
+                  BODY=$(printf '{"email":"%s","password":"%s"}' "$ADMIN_EMAIL" "$ADMIN_PASSWORD")
+                  STATUS=$(curl -sS -o /tmp/resp.json -w "%{http_code}" \
+                    -X POST "$API_URL/register/password" \
+                    -H "Content-Type: application/json" \
+                    -d "$BODY")
+                  if [ "$STATUS" = "200" ]; then
+                    echo "Bootstrapped initial ClickStack admin user and default team."
+                    exit 0
+                  elif [ "$STATUS" = "409" ]; then
+                    echo "ClickStack team/admin already exists in MongoDB; skipping bootstrap."
+                    exit 0
+                  else
+                    echo "Unexpected HTTP $STATUS from /register/password: $(cat /tmp/resp.json)"
+                    exit 1
+                  fi
+
+  # Enforce 30-day retention TTL on ClickHouse PromQL TimeSeries inner samples table
+  # (metrics_ts .inner_id.samples.* has no built-in TTL by default).
+  - apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: clickstack-metrics-ts-ttl
+      namespace: clickstack
+    spec:
+      schedule: "15 3 * * *"
+      concurrencyPolicy: Forbid
+      successfulJobsHistoryLimit: 2
+      failedJobsHistoryLimit: 2
+      jobTemplate:
+        spec:
+          backoffLimit: 2
+          ttlSecondsAfterFinished: 3600
+          template:
+            spec:
+              restartPolicy: OnFailure
+              containers:
+                - name: reconcile-metrics-ts-ttl
+                  image: curlimages/curl:8.12.1
+                  env:
+                    - name: CLICKHOUSE_PASSWORD
+                      valueFrom:
+                        secretKeyRef:
+                          name: clickstack-secret
+                          key: CLICKHOUSE_PASSWORD
+                  command:
+                    - /bin/sh
+                    - -ec
+                    - |
+                      CH_URL="http://clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:8123"
+                      TABLES=$(curl -fsS -u "otelcollector:${CLICKHOUSE_PASSWORD}" "$CH_URL" \
+                        --data-binary "SELECT name FROM system.tables WHERE database = 'default' AND name LIKE '.inner_id.samples.%'")
+                      for T in $TABLES; do
+                        echo "Ensuring 30-day TTL on default.\`${T}\`"
+                        curl -fsS -u "otelcollector:${CLICKHOUSE_PASSWORD}" "$CH_URL" \
+                          --data-binary "ALTER TABLE default.\`${T}\` MODIFY TTL toDateTime(timestamp) + INTERVAL 30 DAY"
+                      done
+                      echo "metrics_ts TTL reconciliation complete."
+
   - apiVersion: v1
     kind: ServiceAccount
     metadata:
