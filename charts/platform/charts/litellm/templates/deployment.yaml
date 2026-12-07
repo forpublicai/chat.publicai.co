@@ -302,6 +302,8 @@ spec:
             {{- end }}
             - name: USE_OTEL_LITELLM_REQUEST_SPAN
               value: "true"
+            - name: OTEL_PYTHON_FASTAPI_EXCLUDED_URLS
+              value: "health,health/liveliness,health/readiness,metrics"
             - name: OTEL_RESOURCE_ATTRIBUTES
               value: {{ printf "deployment.environment=%s,service.namespace=%s" (dig "environment" "staging" .Values.global) (.Release.Namespace | default "platform") | quote }}
             {{- end }}

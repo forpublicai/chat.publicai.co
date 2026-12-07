@@ -1153,6 +1153,7 @@ class ModelCodeChecker:
             "LITELLM_OTEL_INTEGRATION_ENABLE_METRICS",
             "LITELLM_OTEL_INTEGRATION_ENABLE_EVENTS",
             "USE_OTEL_LITELLM_REQUEST_SPAN",
+            "OTEL_PYTHON_FASTAPI_EXCLUDED_URLS",
         }
 
         for env_name in self.deployment_env_vars:

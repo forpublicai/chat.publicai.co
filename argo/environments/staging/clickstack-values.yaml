@@ -58,6 +58,24 @@ global:
           limit_percentage: 75
           spike_limit_percentage: 20
 
+        # Drop noisy Kubernetes/ALB health checks and Prometheus /metrics scrape chatter
+        # across all services (litellm, open-webui, platform-front, clickstack-app, hdx-oss-api, etc.)
+        # while ALWAYS preserving ERROR/FATAL logs (severity_number >= 17).
+        filter/drop_health_probes:
+          error_mode: ignore
+          traces:
+            span:
+              - 'IsMatch(name, "(?i)^(GET|HEAD)?\\s*/?(health|healthz|ready|readyz|livez|metrics|api/health|health/liveliness|health/readiness|router - /health|request handler - /health)")'
+              - 'IsMatch(attributes["http.target"], "(?i)^/(health|healthz|ready|readyz|livez|metrics|api/health|health/liveliness|health/readiness)(\\?.*)?$")'
+              - 'IsMatch(attributes["url.path"], "(?i)^/(health|healthz|ready|readyz|livez|metrics|api/health|health/liveliness|health/readiness)$")'
+              - 'IsMatch(attributes["http.route"], "(?i)^/(health|healthz|ready|readyz|livez|metrics|api/health|health/liveliness|health/readiness)$")'
+              - 'IsMatch(attributes["user_agent.original"], "(?i)(kube-probe|ELB-HealthChecker|Prometheus)")'
+              - 'IsMatch(attributes["http.user_agent"], "(?i)(kube-probe|ELB-HealthChecker|Prometheus)")'
+          logs:
+            log_record:
+              - 'severity_number < 17 and IsString(body) and IsMatch(body, "(?i)(GET|HEAD)\\s+/(health|healthz|ready|readyz|livez|metrics|api/health|health/liveliness|health/readiness)(\\?|\\s|$)")'
+              - 'severity_number < 17 and IsString(body) and IsMatch(body, "(?i)(kube-probe/|ELB-HealthChecker/|Prometheus/)")'
+
         # HARD PRIVACY GUARDRAIL: Strip any prompt, completion, or message content attributes
         # from spans and logs before export so prompt text is NEVER stored in ClickHouse.
         transform/strip_prompts:
@@ -102,11 +120,11 @@ global:
       service:
         pipelines:
           traces:
-            processors: [memory_limiter/custom, transform/session_id, batch]
+            processors: [memory_limiter/custom, filter/drop_health_probes, transform/session_id, batch]
           metrics:
             processors: [memory_limiter/custom, batch]
           logs/out-default:
-            processors: [memory_limiter/custom, transform, transform/session_id, batch]
+            processors: [memory_limiter/custom, transform, filter/drop_health_probes, transform/session_id, batch]
           logs/out-rrweb:
             processors: [memory_limiter/custom, batch]
           metrics/infra_and_apps:
@@ -351,6 +369,158 @@ clickstack:
                 "displayType": "search",
                 "select": "",
                 "where": "ServiceName:health-check SeverityText:error",
+                "whereLanguage": "lucene"
+              }
+            }
+          ]
+        }
+      open-webui.json: |
+        {
+          "name": "OpenWebUI",
+          "tags": ["open-webui", "chat", "users", "audit"],
+          "tiles": [
+            {
+              "id": "owui-row-users",
+              "x": 0,
+              "y": 0,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## OpenWebUI Users & Activity\nLive user counts, HTTP latency, DB pool, slow traces, and `METADATA` audit logs"
+              }
+            },
+            {
+              "id": "owui-users-active",
+              "x": 0,
+              "y": 2,
+              "w": 8,
+              "h": 5,
+              "config": {
+                "name": "Active Users (Now)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "webui_users_active",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "owui-users-today",
+              "x": 8,
+              "y": 2,
+              "w": 8,
+              "h": 5,
+              "config": {
+                "name": "Active Users (Today)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "webui_users_active_today",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "owui-users-total",
+              "x": 16,
+              "y": 2,
+              "w": 8,
+              "h": 5,
+              "config": {
+                "name": "Total Registered Users",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "webui_users_total",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "owui-http-duration",
+              "x": 0,
+              "y": 7,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "HTTP Request Duration p95 (ms)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "histogram_quantile(0.95, sum by (le) (rate(http_server_duration_milliseconds_bucket{service_name=\"open-webui\"}[5m])))",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "owui-http-active",
+              "x": 12,
+              "y": 7,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Active HTTP Requests & DB Connections",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "http_server_active_requests{service_name=\"open-webui\"}",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "owui-mem-usage",
+              "x": 0,
+              "y": 13,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "OpenWebUI Process Memory (bytes)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "process_memory_usage_bytes{service_name=\"open-webui\"}",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "owui-cpu-util",
+              "x": 12,
+              "y": 13,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "OpenWebUI CPU Utilization",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "process_cpu_utilization_ratio{service_name=\"open-webui\"}",
+                "displayType": "line"
+              }
+            },
+            {
+              "id": "owui-slow-traces",
+              "x": 0,
+              "y": 19,
+              "w": 24,
+              "h": 7,
+              "config": {
+                "name": "OpenWebUI Recent Traces (Health Probes Excluded)",
+                "description": "FastAPI, Aurora PostgreSQL, Redis, Tika, and LiteLLM traces from open-webui",
+                "source": "6b16de762c68f6b45aadec8b",
+                "displayType": "search",
+                "select": "",
+                "where": "ServiceName:open-webui",
+                "whereLanguage": "lucene"
+              }
+            },
+            {
+              "id": "owui-audit-logs",
+              "x": 0,
+              "y": 26,
+              "w": 24,
+              "h": 7,
+              "config": {
+                "name": "OpenWebUI Audit & Application Logs",
+                "description": "Structured user audit logs (AUDIT_LOG_LEVEL=METADATA) and application logs",
+                "source": "6b16de762c68f6b45aadec89",
+                "displayType": "search",
+                "select": "",
+                "where": "ServiceName:open-webui OR ServiceName:openwebui",
                 "whereLanguage": "lucene"
               }
             }

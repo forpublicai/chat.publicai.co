@@ -34,6 +34,23 @@ open-webui:
       protocol: "grpc"
       endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4317"
       serviceName: "open-webui"
+    extraEnv:
+      - name: AUDIO_STT_ENGINE
+        value: "openai"
+      - name: AUDIO_STT_OPENAI_API_KEY
+        value: "disabled"
+      - name: USER_PERMISSIONS_CHAT_STT
+        value: "false"
+      # Structured user audit logs to stdout (metadata only — no prompt bodies)
+      - name: AUDIT_LOG_LEVEL
+        value: "METADATA"
+      - name: ENABLE_AUDIT_STDOUT
+        value: "true"
+      - name: ENABLE_AUDIT_LOGS_FILE
+        value: "false"
+      # Exclude Kubernetes/ALB health probes from OpenWebUI FastAPI OTel traces
+      - name: OTEL_PYTHON_FASTAPI_EXCLUDED_URLS
+        value: "health,healthz,ready,metrics"
   autoscaling:
     enabled: false
   serviceAccount:
