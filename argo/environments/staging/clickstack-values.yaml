@@ -6,41 +6,15 @@ global:
     # Merged on top of the built-in ClickStack OTel Collector configuration.
     # Provides:
     # 1. Hard defense-in-depth prompt/message stripping (prompts NEVER enter ClickHouse)
-    # 2. Cluster-wide Kubernetes Events (k8s_events)
-    # 3. Cluster-wide Kubernetes Workload/HPA/Node state metrics (k8s_cluster)
-    # 4. Active HTTP liveness/latency checks across all Public AI services (httpcheck)
-    # 5. Direct Prometheus metric scraping across LiteLLM, Health-Check, Model-List, Argo CD, and ClickStack
+    # 2. Cluster-wide Kubernetes Workload/HPA/Node state metrics (k8s_cluster)
+    # 3. Direct Prometheus metric scraping across LiteLLM, Health-Check, Model-List, Argo CD, and ClickStack
     customConfig: |
       receivers:
-        k8s_events:
-          auth_type: serviceAccount
-          namespaces: [platform, chat, monitoring, argocd, kube-system, clickstack]
-
         k8s_cluster:
           auth_type: serviceAccount
           collection_interval: 30s
           node_conditions_to_report: [Ready, MemoryPressure, DiskPressure, PIDPressure, NetworkUnavailable]
           allocatable_types_to_report: [cpu, memory, storage]
-
-        httpcheck:
-          collection_interval: 60s
-          targets:
-            - endpoint: http://litellm-service.platform.svc.cluster.local:4000/health/readiness
-              method: GET
-            - endpoint: http://platform-api-svc.platform.svc.cluster.local:3000/health
-              method: GET
-            - endpoint: http://platform-front-svc.platform.svc.cluster.local:80/
-              method: GET
-            - endpoint: http://openwebui-service.chat.svc.cluster.local:8080/health
-              method: GET
-            - endpoint: http://tika-service.chat.svc.cluster.local:9998/tika
-              method: GET
-            - endpoint: http://zuplo-proxy-service.platform.svc.cluster.local:80/healthz
-              method: GET
-            - endpoint: http://status-service.monitoring.svc.cluster.local:3000/
-              method: GET
-            - endpoint: http://argocd-server.argocd.svc.cluster.local:80/healthz
-              method: GET
 
         prometheus/publicai:
           config:
@@ -135,12 +109,8 @@ global:
             processors: [memory_limiter/custom, transform, transform/strip_prompts, transform/session_id, batch]
           logs/out-rrweb:
             processors: [memory_limiter/custom, batch]
-          logs/k8s_events:
-            receivers: [k8s_events]
-            processors: [memory_limiter/custom, batch]
-            exporters: [clickhouse]
           metrics/infra_and_apps:
-            receivers: [k8s_cluster, httpcheck, prometheus/publicai]
+            receivers: [k8s_cluster, prometheus/publicai]
             processors: [memory_limiter/custom, batch]
             exporters: [clickhouse, prometheusremotewrite]
 
