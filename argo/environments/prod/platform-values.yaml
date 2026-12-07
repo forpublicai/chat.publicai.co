@@ -244,14 +244,16 @@ healthcheck:
   enabled: true
   resources:
     requests:
-      memory: "64Mi"
-      cpu: "50m"
-    limits:
       memory: "256Mi"
-      cpu: "250m"
+      cpu: "100m"
+    limits:
+      memory: "1536Mi"
+      cpu: "1000m"
   secrets:
     manualSecretsName: "prod/publicai/litellm/manual-secrets"
     managedSecretsName: "prod/publicai/open-webui/managed-secrets"
+  platformE2E:
+    enabled: true
 
 dbInitializer:
   enabled: false

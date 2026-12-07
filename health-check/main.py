@@ -2,6 +2,7 @@ import os
 import sys
 import json
 import time
+import signal
 from datetime import datetime, timezone
 import subprocess
 import threading
@@ -51,13 +52,14 @@ def log_check_results(check_type, results, last_error, default_api_base=None):
     - Emits a concise structured JSON INFO log line summarizing the check results.
     - If execution failed before results could be generated, emits an ERROR log with the failure.
     """
-    failed_items = [r for r in results if not r.get("success", False)] if results else []
+    active_results = [r for r in results if not r.get("skipped", False)] if results else []
+    failed_items = [r for r in active_results if not r.get("success", False)]
     
-    if results:
-        passed_count = len(results) - len(failed_items)
+    if active_results:
+        passed_count = len(active_results) - len(failed_items)
         if failed_items:
             for item in failed_items:
-                model_name = item.get("model_name") or item.get("model")
+                model_name = item.get("step") or item.get("model_name") or item.get("model")
                 supplier = item.get("supplier")
                 api_base = item.get("api_base") or default_api_base
                 error = item.get("error")
@@ -77,22 +79,22 @@ def log_check_results(check_type, results, last_error, default_api_base=None):
                     extra=extra_payload
                 )
             logger.info(
-                f"{check_type} health check finished with failures ({passed_count}/{len(results)} passed)",
+                f"{check_type} health check finished with failures ({passed_count}/{len(active_results)} passed)",
                 extra={
                     "type": check_type,
                     "status": "failed",
-                    "total": len(results),
+                    "total": len(active_results),
                     "passed": passed_count,
                     "failed": len(failed_items)
                 }
             )
         else:
             logger.info(
-                f"{check_type} health check completed successfully ({passed_count}/{len(results)} passed)",
+                f"{check_type} health check completed successfully ({passed_count}/{len(active_results)} passed)",
                 extra={
                     "type": check_type,
                     "status": "success",
-                    "total": len(results),
+                    "total": len(active_results),
                     "passed": passed_count,
                     "failed": 0
                 }
@@ -127,17 +129,30 @@ zuplo_results = []
 zuplo_last_run_timestamp = 0.0
 zuplo_last_error = None
 
+platform_e2e_results = []
+platform_e2e_last_run_timestamp = 0.0
+platform_e2e_last_error = None
+platform_e2e_total_duration_seconds = None
+platform_e2e_core_success = True
+platform_e2e_cleanup_success = True
+
 # Consecutive failure streak tracking per layer and model key
 failure_streaks = {
     "suppliers": {},
     "publicai_router": {},
     "currentai_router": {},
     "zuplo": {},
+    "platform_e2e": {},
 }
 
 MINUTELY_INTERVAL_SECONDS = 300.0
 HOURLY_INTERVAL_SECONDS = 3600.0
 CHECK_TIMEOUT_SECONDS = int(os.environ.get("CHECK_TIMEOUT_SECONDS", 100))
+PLATFORM_E2E_TIMEOUT_SECONDS = int(os.environ.get("PLATFORM_E2E_TIMEOUT_SECONDS", 240))
+
+
+def is_platform_e2e_enabled():
+    return os.environ.get("PLATFORM_E2E_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _ts_to_iso(ts):
@@ -151,10 +166,13 @@ def update_failure_streaks(layer, results, run_ts):
     streaks = failure_streaks.setdefault(layer, {})
     seen_keys = set()
     for item in results:
-        key = item.get("model") or item.get("model_name") or ""
+        key = item.get("step") or item.get("model") or item.get("model_name") or ""
         if not key:
             continue
         seen_keys.add(key)
+        if item.get("skipped", False):
+            # Do not increment or reset streak when a downstream step was skipped due to an earlier step failing
+            continue
         if item.get("success", False):
             streaks.pop(key, None)
         else:
@@ -172,21 +190,26 @@ def update_failure_streaks(layer, results, run_ts):
             streaks.pop(stale_key, None)
 
 
-def format_layer_results(layer, results, last_run_ts, last_error, interval_seconds):
+def format_layer_results(layer, results, last_run_ts, last_error, interval_seconds, extra_fields=None):
     """Build JSON-serializable layer payload without internal URLs/secrets. Must be called under data_lock."""
     streaks = failure_streaks.get(layer, {})
     formatted = []
     for item in results:
-        key = item.get("model") or item.get("model_name") or ""
+        key = item.get("step") or item.get("model") or item.get("model_name") or ""
         streak = streaks.get(key)
+        skipped = bool(item.get("skipped", False))
         entry = {
-            "model": item.get("model", ""),
+            "model": item.get("model", key),
             "success": bool(item.get("success", False)),
             "ttft": item.get("ttft"),
             "error": item.get("error"),
-            "consecutive_failures": streak["consecutive_failures"] if streak else 0,
-            "failing_since": _ts_to_iso(streak["failing_since"]) if streak else None,
+            "consecutive_failures": 0 if skipped else (streak["consecutive_failures"] if streak else 0),
+            "failing_since": None if skipped else (_ts_to_iso(streak["failing_since"]) if streak else None),
         }
+        if "step" in item:
+            entry["step"] = item.get("step")
+            entry["skipped"] = skipped
+            entry["duration_seconds"] = item.get("duration_seconds")
         if "model_name" in item:
             entry["model_name"] = item.get("model_name")
         if "supplier" in item:
@@ -195,13 +218,16 @@ def format_layer_results(layer, results, last_run_ts, last_error, interval_secon
 
     # Only report check_error when the check script itself failed to produce results
     check_error = last_error if (not results and last_error) else None
-    return {
+    payload = {
         "last_run_timestamp": last_run_ts,
         "last_run_at": _ts_to_iso(last_run_ts),
         "interval_seconds": int(interval_seconds),
         "check_error": check_error,
         "results": formatted,
     }
+    if extra_fields:
+        payload.update(extra_fields)
+    return payload
 
 def run_suppliers_check():
     global suppliers_results, suppliers_last_run_timestamp, suppliers_last_error
@@ -385,6 +411,78 @@ def run_zuplo_check():
             zuplo_last_error = f"Exception running zuplo.py: {e}"
         log_check_results("zuplo", [], zuplo_last_error, default_api_base="https://api.publicai.co")
 
+def run_platform_e2e_check():
+    global platform_e2e_results, platform_e2e_last_run_timestamp, platform_e2e_last_error
+    global platform_e2e_total_duration_seconds, platform_e2e_core_success, platform_e2e_cleanup_success
+
+    e2e_script = "/app/platform_e2e.py"
+    if not os.path.exists(e2e_script):
+        e2e_script = os.path.abspath(os.path.join(os.path.dirname(__file__), "platform_e2e.py"))
+
+    default_url = os.environ.get("PLATFORM_E2E_BASE_URL") or "https://platform.publicai.co"
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            [sys.executable, e2e_script, "-json"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        stdout_data, stderr_data = proc.communicate(timeout=PLATFORM_E2E_TIMEOUT_SECONDS)
+        try:
+            data = json.loads(stdout_data)
+            with data_lock:
+                platform_e2e_results = data.get("results", [])
+                platform_e2e_last_run_timestamp = time.time()
+                platform_e2e_total_duration_seconds = data.get("total_duration_seconds")
+                platform_e2e_core_success = bool(data.get("core_success", data.get("success", False)))
+                platform_e2e_cleanup_success = bool(data.get("cleanup_success", True))
+                update_failure_streaks("platform_e2e", platform_e2e_results, platform_e2e_last_run_timestamp)
+                error_obj = data.get("error")
+                if error_obj:
+                    platform_e2e_last_error = error_obj.get("message")
+                else:
+                    platform_e2e_last_error = None
+            log_check_results("platform-e2e", platform_e2e_results, platform_e2e_last_error, default_api_base=default_url)
+        except json.JSONDecodeError:
+            with data_lock:
+                platform_e2e_results = []
+                platform_e2e_last_run_timestamp = time.time()
+                platform_e2e_total_duration_seconds = None
+                platform_e2e_core_success = False
+                platform_e2e_cleanup_success = False
+                platform_e2e_last_error = (
+                    f"Invalid JSON output from platform_e2e.py. "
+                    f"Stdout: {stdout_data[:400]} Stderr: {stderr_data[:400]}"
+                )
+            log_check_results("platform-e2e", [], platform_e2e_last_error, default_api_base=default_url)
+    except subprocess.TimeoutExpired:
+        if proc is not None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except Exception:
+                proc.kill()
+            proc.communicate()
+        with data_lock:
+            platform_e2e_results = []
+            platform_e2e_last_run_timestamp = time.time()
+            platform_e2e_total_duration_seconds = float(PLATFORM_E2E_TIMEOUT_SECONDS)
+            platform_e2e_core_success = False
+            platform_e2e_cleanup_success = False
+            platform_e2e_last_error = f"Platform E2E health check timed out after {PLATFORM_E2E_TIMEOUT_SECONDS}s"
+        log_check_results("platform-e2e", [], platform_e2e_last_error, default_api_base=default_url)
+    except Exception as e:
+        with data_lock:
+            platform_e2e_results = []
+            platform_e2e_last_run_timestamp = time.time()
+            platform_e2e_total_duration_seconds = None
+            platform_e2e_core_success = False
+            platform_e2e_cleanup_success = False
+            platform_e2e_last_error = f"Exception running platform_e2e.py: {e}"
+        log_check_results("platform-e2e", [], platform_e2e_last_error, default_api_base=default_url)
+
+
 def minutely_scheduler_loop():
     interval = MINUTELY_INTERVAL_SECONDS
     while True:
@@ -411,10 +509,18 @@ def hourly_scheduler_loop():
     while True:
         start_time = time.time()
         try:
-            logger.info("Starting hourly health checks (Zuplo)...", extra={"type": "scheduler"})
-            t_zup = threading.Thread(target=run_zuplo_check)
-            t_zup.start()
-            t_zup.join()
+            e2e_enabled = is_platform_e2e_enabled()
+            logger.info(
+                f"Starting hourly health checks (Zuplo{', Platform E2E' if e2e_enabled else ''})...",
+                extra={"type": "scheduler"},
+            )
+            threads = [threading.Thread(target=run_zuplo_check)]
+            if e2e_enabled:
+                threads.append(threading.Thread(target=run_platform_e2e_check))
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
         except Exception as e:
             logger.error(f"Error in hourly_scheduler_loop: {e}", exc_info=True, extra={"type": "scheduler"})
         elapsed = time.time() - start_time
@@ -542,6 +648,66 @@ class MetricsHandler(BaseHTTPRequestHandler):
                     else:
                         lines.append(f'zuplo_model_ttft_seconds{{model="{model}"}} NaN')
 
+                # --- Platform E2E Synthetic Metrics (when enabled) ---
+                if is_platform_e2e_enabled() or platform_e2e_last_run_timestamp > 0:
+                    lines.append("# HELP platform_e2e_last_run_timestamp_seconds Unix timestamp of the last Platform E2E check run")
+                    lines.append("# TYPE platform_e2e_last_run_timestamp_seconds gauge")
+                    lines.append(f"platform_e2e_last_run_timestamp_seconds {platform_e2e_last_run_timestamp}")
+
+                    e2e_global_ok = (
+                        1
+                        if (
+                            platform_e2e_last_run_timestamp > 0
+                            and platform_e2e_last_error is None
+                            and platform_e2e_core_success
+                            and platform_e2e_cleanup_success
+                        )
+                        else 0
+                    )
+                    lines.append("# HELP platform_e2e_test_global_success Overall status of the Platform E2E synthetic check (1 = success, 0 = failure)")
+                    lines.append("# TYPE platform_e2e_test_global_success gauge")
+                    lines.append(f"platform_e2e_test_global_success {e2e_global_ok}")
+
+                    e2e_core_val = 1 if (platform_e2e_last_run_timestamp > 0 and platform_e2e_core_success and (platform_e2e_results or platform_e2e_last_error is None)) else 0
+                    lines.append("# HELP platform_e2e_core_success Status of core new-user signup/wallet/API journey (1 = success, 0 = failure)")
+                    lines.append("# TYPE platform_e2e_core_success gauge")
+                    lines.append(f"platform_e2e_core_success {e2e_core_val}")
+
+                    e2e_cleanup_val = 1 if (platform_e2e_last_run_timestamp > 0 and platform_e2e_cleanup_success) else 0
+                    lines.append("# HELP platform_e2e_cleanup_success Status of synthetic test user cleanup across Lago/Zuplo (1 = success, 0 = failure)")
+                    lines.append("# TYPE platform_e2e_cleanup_success gauge")
+                    lines.append(f"platform_e2e_cleanup_success {e2e_cleanup_val}")
+
+                    lines.append("# HELP platform_e2e_total_duration_seconds Total wall-clock duration of the Platform E2E check in seconds")
+                    lines.append("# TYPE platform_e2e_total_duration_seconds gauge")
+                    if platform_e2e_total_duration_seconds is not None:
+                        lines.append(f"platform_e2e_total_duration_seconds {platform_e2e_total_duration_seconds}")
+                    else:
+                        lines.append("platform_e2e_total_duration_seconds NaN")
+
+                    lines.append("# HELP platform_e2e_step_success Success status of individual Platform E2E step (1 = success, 0 = failure)")
+                    lines.append("# TYPE platform_e2e_step_success gauge")
+                    for r in platform_e2e_results:
+                        if r.get("skipped", False):
+                            continue
+                        step_name = r.get("step") or r.get("model", "")
+                        success_val = 1 if r.get("success", False) else 0
+                        lines.append(f'platform_e2e_step_success{{step="{step_name}"}} {success_val}')
+
+                    lines.append("# HELP platform_e2e_step_duration_seconds Duration in seconds of individual Platform E2E step")
+                    lines.append("# TYPE platform_e2e_step_duration_seconds gauge")
+                    for r in platform_e2e_results:
+                        if r.get("skipped", False):
+                            continue
+                        step_name = r.get("step") or r.get("model", "")
+                        dur = r.get("duration_seconds")
+                        if dur is None:
+                            dur = r.get("ttft")
+                        if dur is not None:
+                            lines.append(f'platform_e2e_step_duration_seconds{{step="{step_name}"}} {dur}')
+                        else:
+                            lines.append(f'platform_e2e_step_duration_seconds{{step="{step_name}"}} NaN')
+
             self.wfile.write(("\n".join(lines) + "\n").encode("utf-8"))
 
         elif self.path == "/results":
@@ -550,31 +716,45 @@ class MetricsHandler(BaseHTTPRequestHandler):
             self.end_headers()
             now_ts = time.time()
             with data_lock:
+                layers_payload = {
+                    "suppliers": format_layer_results(
+                        "suppliers",
+                        suppliers_results,
+                        suppliers_last_run_timestamp,
+                        suppliers_last_error,
+                        MINUTELY_INTERVAL_SECONDS,
+                    ),
+                    "publicai_router": format_layer_results(
+                        "publicai_router",
+                        publicai_results,
+                        publicai_last_run_timestamp,
+                        publicai_last_error,
+                        MINUTELY_INTERVAL_SECONDS,
+                    ),
+                    "zuplo": format_layer_results(
+                        "zuplo",
+                        zuplo_results,
+                        zuplo_last_run_timestamp,
+                        zuplo_last_error,
+                        HOURLY_INTERVAL_SECONDS,
+                    ),
+                }
+                if is_platform_e2e_enabled() or platform_e2e_last_run_timestamp > 0:
+                    layers_payload["platform_e2e"] = format_layer_results(
+                        "platform_e2e",
+                        platform_e2e_results,
+                        platform_e2e_last_run_timestamp,
+                        platform_e2e_last_error,
+                        HOURLY_INTERVAL_SECONDS,
+                        extra_fields={
+                            "total_duration_seconds": platform_e2e_total_duration_seconds,
+                            "core_success": platform_e2e_core_success,
+                            "cleanup_success": platform_e2e_cleanup_success,
+                        },
+                    )
                 payload = {
                     "generated_at": _ts_to_iso(now_ts),
-                    "layers": {
-                        "suppliers": format_layer_results(
-                            "suppliers",
-                            suppliers_results,
-                            suppliers_last_run_timestamp,
-                            suppliers_last_error,
-                            MINUTELY_INTERVAL_SECONDS,
-                        ),
-                        "publicai_router": format_layer_results(
-                            "publicai_router",
-                            publicai_results,
-                            publicai_last_run_timestamp,
-                            publicai_last_error,
-                            MINUTELY_INTERVAL_SECONDS,
-                        ),
-                        "zuplo": format_layer_results(
-                            "zuplo",
-                            zuplo_results,
-                            zuplo_last_run_timestamp,
-                            zuplo_last_error,
-                            HOURLY_INTERVAL_SECONDS,
-                        ),
-                    },
+                    "layers": layers_payload,
                 }
             self.wfile.write(json.dumps(payload).encode("utf-8"))
 
@@ -583,10 +763,26 @@ class MetricsHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             with data_lock:
+                e2e_active = is_platform_e2e_enabled() or platform_e2e_last_run_timestamp > 0
+                all_ts = [
+                    suppliers_last_run_timestamp,
+                    publicai_last_run_timestamp,
+                    currentai_last_run_timestamp,
+                    zuplo_last_run_timestamp,
+                ]
+                if e2e_active:
+                    all_ts.append(platform_e2e_last_run_timestamp)
+                combined_err = (
+                    suppliers_last_error
+                    or publicai_last_error
+                    or currentai_last_error
+                    or zuplo_last_error
+                    or (platform_e2e_last_error if e2e_active else None)
+                )
                 status = {
-                    "last_run_timestamp": max(suppliers_last_run_timestamp, publicai_last_run_timestamp, currentai_last_run_timestamp, zuplo_last_run_timestamp),
-                    "last_error": suppliers_last_error or publicai_last_error or currentai_last_error or zuplo_last_error,
-                    "success": suppliers_last_error is None and publicai_last_error is None and currentai_last_error is None and zuplo_last_error is None,
+                    "last_run_timestamp": max(all_ts),
+                    "last_error": combined_err,
+                    "success": combined_err is None,
                     "suppliers": {
                         "last_run_timestamp": suppliers_last_run_timestamp,
                         "last_error": suppliers_last_error,
@@ -608,6 +804,15 @@ class MetricsHandler(BaseHTTPRequestHandler):
                         "success": zuplo_last_error is None
                     }
                 }
+                if e2e_active:
+                    status["platform_e2e"] = {
+                        "last_run_timestamp": platform_e2e_last_run_timestamp,
+                        "last_error": platform_e2e_last_error,
+                        "total_duration_seconds": platform_e2e_total_duration_seconds,
+                        "core_success": platform_e2e_core_success,
+                        "cleanup_success": platform_e2e_cleanup_success,
+                        "success": platform_e2e_last_error is None,
+                    }
             self.wfile.write(json.dumps(status, indent=2).encode("utf-8"))
         else:
             self.send_response(404)

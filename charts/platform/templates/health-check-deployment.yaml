@@ -20,6 +20,11 @@ spec:
       labels:
         app: health-check
     spec:
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
       containers:
         - name: health-check
           image: "{{ .Values.healthcheck.image.repository }}:{{ .Values.healthcheck.image.tag | default "latest" }}"
@@ -27,6 +32,9 @@ spec:
           ports:
             - containerPort: {{ .Values.healthcheck.port | default 8000 }}
               name: http
+          volumeMounts:
+            - name: dshm
+              mountPath: /dev/shm
           env:
             - name: PORT
               value: {{ .Values.healthcheck.port | default 8000 | quote }}
@@ -46,10 +54,34 @@ spec:
               value: {{ .Values.healthcheck.extraModelsRepoBranch | default "dev" | quote }}
             - name: CURRENTAI_ROUTER_URL
               value: {{ .Values.healthcheck.currentaiRouterUrl | default "https://router.stg.aipotluck.org" | quote }}
+            {{- $e2e := .Values.healthcheck.platformE2E | default dict }}
+            - name: PLATFORM_E2E_ENABLED
+              value: {{ $e2e.enabled | default false | quote }}
+            - name: PLATFORM_E2E_BASE_URL
+              value: {{ $e2e.baseUrl | default "https://platform.publicai.co" | quote }}
+            - name: PLATFORM_E2E_API_URL
+              value: {{ $e2e.apiUrl | default "https://api.publicai.co" | quote }}
+            - name: PLATFORM_E2E_EMAIL_INBOX
+              value: {{ $e2e.emailInbox | default "publicaitests@agentmail.to" | quote }}
+            - name: PLATFORM_E2E_TEST_MODEL
+              value: {{ $e2e.testModel | default "swiss-ai/apertus-v1.5-8b" | quote }}
+            - name: PLATFORM_E2E_TIMEOUT_SECONDS
+              value: {{ $e2e.timeoutSeconds | default 240 | quote }}
+            - name: LAGO_API_URL
+              value: {{ $e2e.lagoApiUrl | default "https://lago-api.publicai.co" | quote }}
+            - name: ZUPLO_ACCOUNT_NAME
+              value: {{ $e2e.zuploAccountName | default "maroon_confused_gopher" | quote }}
+            - name: ZUPLO_PROJECT_NAME
+              value: {{ $e2e.zuploProjectName | default "dev-portal-with-api-keys" | quote }}
+            {{- if $e2e.zuploBucketName }}
+            - name: ZUPLO_BUCKET_NAME
+              value: {{ $e2e.zuploBucketName | quote }}
+            {{- end }}
+            - name: AUTH0_DOMAIN
+              value: {{ $e2e.auth0Domain | default "login.publicai.co" | quote }}
           envFrom:
             - secretRef:
                 name: {{ .Values.healthcheck.secrets.name | default "health-check-secrets" }}
           resources:
             {{- toYaml .Values.healthcheck.resources | nindent 12 }}
 {{- end }}
-

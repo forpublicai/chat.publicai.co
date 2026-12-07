@@ -20,13 +20,23 @@ export function sanitizeError(rawError) {
   let text = String(rawError).replace(/\s+/g, " ").trim();
   if (!text) return null;
 
-  // Redact Bearer / Basic auth headers
+  // Redact Bearer / Basic auth headers and JWTs
   text = text.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [REDACTED]");
-
-  // Redact common API key prefixes (OpenAI/LiteLLM, Zuplo, HuggingFace, AWS, GitHub, etc.)
   text = text.replace(
-    /\b(sk|zpka|hf|ghp|gho|xoxb|xoxp|AKIA|ASIA)[-_A-Za-z0-9]{8,}\b/g,
+    /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+    "[REDACTED_JWT]"
+  );
+
+  // Redact common API key prefixes (OpenAI/LiteLLM, Zuplo, AgentMail, Stripe, HuggingFace, AWS, GitHub, etc.)
+  text = text.replace(
+    /\b(sk|rk|zpka|am|hf|ghp|gho|xoxb|xoxp|AKIA|ASIA)[-_A-Za-z0-9]{8,}\b/g,
     "[REDACTED]"
+  );
+
+  // Redact email addresses (e.g. synthetic test accounts)
+  text = text.replace(
+    /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
+    "[REDACTED_EMAIL]"
   );
 
   // Redact key=value / "key": "value" secret patterns
@@ -189,6 +199,60 @@ function buildDiagnosis(suppliersLayer, routerLayer, zuploLayer) {
     .sort((a, b) => a.model.localeCompare(b.model));
 }
 
+function buildE2ELayer(rawLayer, { nowSec }) {
+  const intervalSeconds = Number(rawLayer?.interval_seconds) || 3600;
+  const lastRunTs = Number(rawLayer?.last_run_timestamp) || 0;
+  const ageSeconds =
+    lastRunTs > 0 ? Math.max(0, Math.round(nowSec - lastRunTs)) : null;
+  // Stale if never run or older than 2x the check interval + 300s E2E execution buffer
+  const stale =
+    lastRunTs <= 0 || ageSeconds > intervalSeconds * 2 + 300;
+
+  const rawResults = Array.isArray(rawLayer?.results) ? rawLayer.results : [];
+  const steps = rawResults.map((item) => {
+    const skipped = Boolean(item.skipped);
+    const ok = !skipped && Boolean(item.success);
+    const rawDur =
+      typeof item.duration_seconds === "number" && Number.isFinite(item.duration_seconds)
+        ? item.duration_seconds
+        : typeof item.ttft === "number" && Number.isFinite(item.ttft)
+          ? item.ttft
+          : null;
+    const durationSeconds = rawDur !== null ? Number(rawDur.toFixed(3)) : null;
+
+    return {
+      step: String(item.step || item.model || ""),
+      status: skipped ? "skipped" : ok ? "ok" : "error",
+      duration_seconds: durationSeconds,
+      error: ok || skipped ? null : sanitizeError(item.error),
+      consecutive_failures:
+        ok || skipped ? 0 : Number(item.consecutive_failures) || 1,
+      failing_since: ok || skipped ? null : item.failing_since || null,
+    };
+  });
+
+  const failed = steps.filter((s) => s.status === "error").length;
+  const skipped = steps.filter((s) => s.status === "skipped").length;
+  const passed = steps.length - failed - skipped;
+
+  const rawTotalDur = rawLayer?.total_duration_seconds;
+  const totalDurationSeconds =
+    typeof rawTotalDur === "number" && Number.isFinite(rawTotalDur)
+      ? Number(rawTotalDur.toFixed(3))
+      : null;
+
+  return {
+    last_run_at: rawLayer?.last_run_at || null,
+    age_seconds: ageSeconds,
+    interval_seconds: intervalSeconds,
+    stale,
+    check_error: sanitizeCheckError(rawLayer?.check_error),
+    total_duration_seconds: totalDurationSeconds,
+    counts: { total: steps.length, passed, failed, skipped },
+    steps,
+  };
+}
+
 export function shapeHealthPayload(rawPayload, nowSec = Date.now() / 1000) {
   const rawLayers = rawPayload?.layers || {};
 
@@ -204,13 +268,30 @@ export function shapeHealthPayload(rawPayload, nowSec = Date.now() / 1000) {
     includeSupplier: false,
     nowSec,
   });
+  const hasPlatformE2e = Boolean(
+    rawLayers.platform_e2e && typeof rawLayers.platform_e2e === "object"
+  );
+  const platformE2e = hasPlatformE2e
+    ? buildE2ELayer(rawLayers.platform_e2e, { nowSec })
+    : null;
 
   const totalFailures =
-    suppliers.counts.failed + router.counts.failed + zuplo.counts.failed;
+    suppliers.counts.failed +
+    router.counts.failed +
+    zuplo.counts.failed +
+    (platformE2e ? platformE2e.counts.failed : 0);
   const anyCheckError = Boolean(
-    suppliers.check_error || router.check_error || zuplo.check_error
+    suppliers.check_error ||
+      router.check_error ||
+      zuplo.check_error ||
+      (platformE2e && platformE2e.check_error)
   );
-  const anyStale = Boolean(suppliers.stale || router.stale || zuplo.stale);
+  const anyStale = Boolean(
+    suppliers.stale ||
+      router.stale ||
+      zuplo.stale ||
+      (platformE2e && platformE2e.stale)
+  );
 
   let overallStatus = "ok";
   if (totalFailures > 0 || anyCheckError) {
@@ -223,28 +304,35 @@ export function shapeHealthPayload(rawPayload, nowSec = Date.now() / 1000) {
 
   const stripCounts = ({ counts, ...rest }) => rest;
 
+  const byLayer = {
+    suppliers: suppliers.counts,
+    router: router.counts,
+    zuplo: zuplo.counts,
+  };
+  const layersOut = {
+    suppliers: stripCounts(suppliers),
+    router: stripCounts(router),
+    zuplo: stripCounts(zuplo),
+  };
+  if (platformE2e) {
+    byLayer.platform_e2e = platformE2e.counts;
+    layersOut.platform_e2e = stripCounts(platformE2e);
+  }
+
   return {
     generated_at: new Date(nowSec * 1000).toISOString(),
     overall_status: overallStatus,
     summary: {
       total_failures: totalFailures,
-      by_layer: {
-        suppliers: suppliers.counts,
-        router: router.counts,
-        zuplo: zuplo.counts,
-      },
+      by_layer: byLayer,
     },
-    layers: {
-      suppliers: stripCounts(suppliers),
-      router: stripCounts(router),
-      zuplo: stripCounts(zuplo),
-    },
+    layers: layersOut,
     diagnosis,
   };
 }
 
 export function filterHealthPayload(payload, { failuresOnly = false, sources = null } = {}) {
-  const validSources = ["suppliers", "router", "zuplo"];
+  const validSources = ["suppliers", "router", "zuplo", "platform_e2e"];
   const selectedSources =
     sources && sources.length > 0
       ? sources.filter((s) => validSources.includes(s))
@@ -252,14 +340,23 @@ export function filterHealthPayload(payload, { failuresOnly = false, sources = n
 
   const filteredLayers = {};
   for (const key of selectedSources) {
-    const layer = payload.layers[key];
+    const layer = payload.layers?.[key];
     if (!layer) continue;
-    filteredLayers[key] = {
-      ...layer,
-      models: failuresOnly
-        ? layer.models.filter((m) => m.status === "error")
-        : layer.models,
-    };
+    if (key === "platform_e2e") {
+      filteredLayers[key] = {
+        ...layer,
+        steps: failuresOnly
+          ? (layer.steps || []).filter((s) => s.status === "error")
+          : layer.steps || [],
+      };
+    } else {
+      filteredLayers[key] = {
+        ...layer,
+        models: failuresOnly
+          ? (layer.models || []).filter((m) => m.status === "error")
+          : layer.models || [],
+      };
+    }
   }
 
   return {
