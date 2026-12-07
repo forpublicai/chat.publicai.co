@@ -243,6 +243,10 @@ prometheus:
 # Database initializer Job config
 dbInitializer:
   enabled: true
+  otel:
+    enabled: false
+    serviceName: "platform-db-initializer"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
 
 # Model list service configuration
 modellist:
@@ -275,6 +279,23 @@ billingCatalog:
   enabled: true
   apiUrl: "http://platform-api-svc:3000"
   customCatalogYaml: ""
+  otel:
+    enabled: false
+    serviceName: "lago-catalog-syncer"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+# Read-only Lago Business & Product KPI Prometheus/OTel Exporter (disabled by default)
+lagoMetricsExporter:
+  enabled: false
+  port: 8000
+  pollIntervalSeconds: 60
+  image:
+    repository: "ghcr.io/forpublicai/litellm-v2"
+    tag: "pai-v1.104.2-b23"
+  otel:
+    enabled: false
+    serviceName: "lago-business-exporter"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
 
 # Reverse proxy to Zuplo staging portal & gateway (avoids extra Zuplo custom domain slots)
 zuploProxy:

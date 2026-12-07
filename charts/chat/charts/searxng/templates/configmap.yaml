@@ -1,3 +1,4 @@
+{{- $metrics := .Values.metrics | default .Values.searxng.metrics | default dict -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -10,6 +11,10 @@ data:
     
     general:
       instance_name: "SearXNG"
+      {{- if and $metrics.enabled $metrics.password }}
+      enable_metrics: true
+      open_metrics: {{ $metrics.password | quote }}
+      {{- end }}
       
     server:
       secret_key: "{{ .Values.searxng.secretKey | default "change-this-secret-key-in-production" }}"

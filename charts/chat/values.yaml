@@ -91,6 +91,9 @@ searxng:
   service:
     name: searxng-service
     port: 8080
+  metrics:
+    enabled: false
+    password: ""
   resources:
     requests:
       memory: "512Mi"
@@ -106,6 +109,11 @@ tika:
     name: tika-service
     port: 9998
   javaOpts: "-Xms256m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+  otel:
+    enabled: false
+    serviceName: "tika"
+    endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+    agentDownloadUrl: "https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/download/v2.34.0/opentelemetry-javaagent.jar"
   resources:
     requests:
       memory: "768Mi"    # Match actual memory request
@@ -113,3 +121,9 @@ tika:
     limits:
       memory: "2Gi"      # Keep high for OCR/large PDFs!
       cpu: "1000m"
+
+# Helper Job OpenTelemetry settings (disabled by default)
+helperJobs:
+  otel:
+    enabled: false
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"

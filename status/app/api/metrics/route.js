@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 import { getCachedMetrics, METRICS_REVALIDATE_SECONDS } from "@/lib/metrics";
+import { recordApiRequest } from "@/lib/telemetry";
 
 export const revalidate = 300;
 
 export async function GET(request) {
+  const startMs = Date.now();
+  const userAgent = request.headers.get("user-agent") || "";
   const { searchParams } = new URL(request.url);
   const source = searchParams.get("source") || "all";
   const backend = searchParams.get("backend") || "prometheus";
@@ -11,6 +14,16 @@ export async function GET(request) {
 
   try {
     const data = await getCachedMetrics(refresh, backend);
+    recordApiRequest({
+      route: "/api/metrics",
+      method: "GET",
+      status: 200,
+      durationMs: Date.now() - startMs,
+      source,
+      backend: data?.backend || backend,
+      cacheStatus: refresh ? "refresh" : "cache",
+      userAgent,
+    });
 
     if (source === "publicai_router") {
       return NextResponse.json(
@@ -41,6 +54,17 @@ export async function GET(request) {
     });
   } catch (error) {
     console.error("Error in /api/metrics:", error);
+    recordApiRequest({
+      route: "/api/metrics",
+      method: "GET",
+      status: 500,
+      durationMs: Date.now() - startMs,
+      source,
+      backend,
+      cacheStatus: "error",
+      userAgent,
+      errorMessage: error.message,
+    });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

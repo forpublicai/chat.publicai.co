@@ -4,9 +4,93 @@ import sys
 import time
 import json
 import uuid
+import secrets
+import urllib.request
 import yaml
 import psycopg2
 from psycopg2.extras import Json
+
+def emit_helper_job_telemetry(span_name, start_ts, ok, attrs=None, err_msg=""):
+    end_ts = time.time()
+    dur_s = max(end_ts - start_ts, 0.001)
+    service_name = os.getenv("OTEL_SERVICE_NAME", "openwebui-config-syncer")
+    summary = {
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(end_ts)),
+        "level": "INFO" if ok else "ERROR",
+        "service": service_name,
+        "job": span_name,
+        "status": "success" if ok else "failed",
+        "duration_ms": round(dur_s * 1000, 2),
+        **(attrs or {}),
+    }
+    if err_msg:
+        summary["error"] = str(err_msg)[:300]
+    print(json.dumps(summary), flush=True)
+
+    otlp_http = (os.getenv("OTEL_EXPORTER_OTLP_HTTP_ENDPOINT") or "").strip().rstrip("/")
+    if not otlp_http:
+        return
+    otlp_attrs = []
+    for k, v in (attrs or {}).items():
+        if isinstance(v, bool):
+            otlp_attrs.append({"key": k, "value": {"boolValue": v}})
+        elif isinstance(v, int):
+            otlp_attrs.append({"key": k, "value": {"intValue": str(v)}})
+        elif isinstance(v, float):
+            otlp_attrs.append({"key": k, "value": {"doubleValue": v}})
+        else:
+            otlp_attrs.append({"key": k, "value": {"stringValue": str(v)[:256]}})
+    try:
+        trace_body = json.dumps({
+            "resourceSpans": [{
+                "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": service_name}}]},
+                "scopeSpans": [{
+                    "scope": {"name": "publicai.helper_job"},
+                    "spans": [{
+                        "traceId": secrets.token_hex(16),
+                        "spanId": secrets.token_hex(8),
+                        "name": span_name,
+                        "kind": 1,
+                        "startTimeUnixNano": str(int(start_ts * 1e9)),
+                        "endTimeUnixNano": str(int(end_ts * 1e9)),
+                        "attributes": otlp_attrs,
+                        "status": {"code": 1 if ok else 2, "message": "" if ok else str(err_msg)[:200]},
+                    }],
+                }],
+            }]
+        }).encode("utf-8")
+        urllib.request.urlopen(
+            urllib.request.Request(f"{otlp_http}/v1/traces", data=trace_body, method="POST", headers={"Content-Type": "application/json"}),
+            timeout=4,
+        ).close()
+    except Exception:
+        pass
+    try:
+        now_ns = str(int(end_ts * 1e9))
+        metrics_body = json.dumps({
+            "resourceMetrics": [{
+                "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": service_name}}]},
+                "scopeMetrics": [{
+                    "scope": {"name": "publicai.helper_job"},
+                    "metrics": [
+                        {
+                            "name": "helper_job_last_run_status",
+                            "gauge": {"dataPoints": [{"timeUnixNano": now_ns, "asInt": "1" if ok else "0", "attributes": [{"key": "job", "value": {"stringValue": service_name}}]}]},
+                        },
+                        {
+                            "name": "helper_job_last_duration_seconds",
+                            "gauge": {"dataPoints": [{"timeUnixNano": now_ns, "asDouble": dur_s, "attributes": [{"key": "job", "value": {"stringValue": service_name}}]}]},
+                        },
+                    ],
+                }],
+            }]
+        }).encode("utf-8")
+        urllib.request.urlopen(
+            urllib.request.Request(f"{otlp_http}/v1/metrics", data=metrics_body, method="POST", headers={"Content-Type": "application/json"}),
+            timeout=4,
+        ).close()
+    except Exception:
+        pass
 
 def wait_for_database_and_tables(db_url, timeout=180):
     """
@@ -213,4 +297,10 @@ def sync_config():
             print(f"Notice: Redis cache invalidation error (non-fatal): {e}")
 
 if __name__ == "__main__":
-    sync_config()
+    start_ts = time.time()
+    try:
+        sync_config()
+        emit_helper_job_telemetry("openwebui.config_sync", start_ts, True)
+    except Exception as exc:
+        emit_helper_job_telemetry("openwebui.config_sync", start_ts, False, err_msg=str(exc))
+        raise

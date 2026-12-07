@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import { recordUpstreamFetch } from "@/lib/telemetry";
 
 const PROMETHEUS_URL = process.env.PROMETHEUS_URL || "http://localhost:9090";
 const CLICKHOUSE_PROMETHEUS_URL = process.env.CLICKHOUSE_PROMETHEUS_URL || "";
@@ -433,16 +434,29 @@ export async function getCachedMetrics(forceRefresh = false, requestedBackend = 
 
   // Deduplicate concurrent fetch promises
   if (!slot.promise) {
+    const fetchStartedAt = Date.now();
     slot.promise = fetchAllMetrics(backend)
       .then((data) => {
         slot.data = data;
         slot.timestamp = Date.now();
         slot.promise = null;
+        recordUpstreamFetch({
+          backend,
+          durationMs: Date.now() - fetchStartedAt,
+          ok: true,
+          payload: data,
+        });
         return data;
       })
       .catch((err) => {
         slot.promise = null;
         console.error(`Failed to fetch ${backend} metrics:`, err);
+        recordUpstreamFetch({
+          backend,
+          durationMs: Date.now() - fetchStartedAt,
+          ok: false,
+          payload: null,
+        });
         emitStatusOtlpSpan("status.fetch_all_metrics", now, Date.now(), { "metrics.backend": backend }, false);
         // Fallback to stale data if available
         if (slot.data) {

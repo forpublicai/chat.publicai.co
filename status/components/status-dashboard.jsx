@@ -22,6 +22,38 @@ export function StatusDashboard({ initialData }) {
   );
   const [loading, setLoading] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
+  const [activeTab, setActiveTab] = useState("publicai-router");
+
+  const sendTelemetry = (event, tab, extra = {}) => {
+    try {
+      if (typeof window === "undefined") return;
+      let sid = window.sessionStorage.getItem("pai_status_sid");
+      if (!sid) {
+        sid = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        window.sessionStorage.setItem("pai_status_sid", sid);
+      }
+      const payload = JSON.stringify({
+        event,
+        tab,
+        sessionId: sid,
+        referrer: document.referrer || "",
+        ...extra,
+      });
+      if (navigator.sendBeacon) {
+        const blob = new Blob([payload], { type: "application/json" });
+        navigator.sendBeacon("/api/telemetry", blob);
+      } else {
+        fetch("/api/telemetry", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: payload,
+          keepalive: true,
+        }).catch(() => {});
+      }
+    } catch {
+      // Never block UI on telemetry
+    }
+  };
 
   useEffect(() => {
     if (initialData?.fetchedAt) {
@@ -29,6 +61,12 @@ export function StatusDashboard({ initialData }) {
     } else {
       setLastUpdated(new Date());
     }
+    const navEntry =
+      typeof performance !== "undefined" && performance.getEntriesByType
+        ? performance.getEntriesByType("navigation")[0]
+        : null;
+    const loadMs = navEntry && navEntry.duration > 0 ? Math.round(navEntry.duration) : null;
+    sendTelemetry("pageview", "publicai-router", loadMs !== null ? { loadMs } : {});
   }, [initialData]);
 
   const fetchMetrics = async () => {
@@ -258,7 +296,14 @@ export function StatusDashboard({ initialData }) {
         </header>
 
         {/* Status Category Tabs */}
-        <Tabs defaultValue="publicai-router" className="w-full">
+        <Tabs
+          value={activeTab}
+          onValueChange={(nextTab) => {
+            setActiveTab(nextTab);
+            sendTelemetry("tab_switch", nextTab);
+          }}
+          className="w-full"
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
             <TabsList className="grid w-full sm:w-auto grid-cols-1 sm:grid-cols-3 h-auto p-1 gap-1">
               <TabsTrigger value="publicai-router" className="py-2 text-xs sm:text-sm font-medium">

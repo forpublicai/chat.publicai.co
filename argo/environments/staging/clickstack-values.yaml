@@ -51,6 +51,34 @@ global:
                 scrape_interval: 30s
                 static_configs:
                   - targets: ['localhost:8888']
+              - job_name: 'lago-api'
+                scrape_interval: 30s
+                metrics_path: '/metrics'
+                static_configs:
+                  - targets: ['platform-api-svc.platform.svc.cluster.local:3000']
+              - job_name: 'lago-sidekiq'
+                scrape_interval: 30s
+                metrics_path: '/sidekiq/prometheus/metrics'
+                static_configs:
+                  - targets: ['platform-api-svc.platform.svc.cluster.local:3000']
+              - job_name: 'lago-business'
+                scrape_interval: 60s
+                metrics_path: '/metrics'
+                static_configs:
+                  - targets: ['lago-business-exporter-svc.platform.svc.cluster.local:8000']
+              - job_name: 'status-page'
+                scrape_interval: 30s
+                metrics_path: '/api/prom-metrics'
+                static_configs:
+                  - targets: ['status-service.monitoring.svc.cluster.local:3000']
+              - job_name: 'searxng'
+                scrape_interval: 30s
+                metrics_path: '/metrics'
+                basic_auth:
+                  username: 'prometheus'
+                  password: 'pai-stg-searxng-metrics-4a8c'
+                static_configs:
+                  - targets: ['searxng-service.chat.svc.cluster.local:8080']
 
       processors:
         memory_limiter/custom:
@@ -59,22 +87,23 @@ global:
           spike_limit_percentage: 20
 
         # Drop noisy Kubernetes/ALB health checks and Prometheus /metrics scrape chatter
-        # across all services (litellm, open-webui, platform-front, clickstack-app, hdx-oss-api, etc.)
-        # while ALWAYS preserving ERROR/FATAL logs (severity_number >= 17).
+        # across all services (litellm, open-webui, lago, tika, searxng, status, clickstack-app, etc.)
+        # while ALWAYS preserving ERROR/FATAL logs (severity_number >= 17) and PUT /tika extractions.
         filter/drop_health_probes:
           error_mode: ignore
           traces:
             span:
-              - 'IsMatch(name, "(?i)^(GET|HEAD)?\\s*/?(health|healthz|ready|readyz|livez|metrics|api/health|health/liveliness|health/readiness|router - /health|request handler - /health)")'
-              - 'IsMatch(attributes["http.target"], "(?i)^/(health|healthz|ready|readyz|livez|metrics|api/health|health/liveliness|health/readiness)(\\?.*)?$")'
-              - 'IsMatch(attributes["url.path"], "(?i)^/(health|healthz|ready|readyz|livez|metrics|api/health|health/liveliness|health/readiness)$")'
-              - 'IsMatch(attributes["http.route"], "(?i)^/(health|healthz|ready|readyz|livez|metrics|api/health|health/liveliness|health/readiness)$")'
-              - 'IsMatch(attributes["user_agent.original"], "(?i)(kube-probe|ELB-HealthChecker|Prometheus)")'
-              - 'IsMatch(attributes["http.user_agent"], "(?i)(kube-probe|ELB-HealthChecker|Prometheus)")'
+              - 'IsMatch(name, "(?i)^(GET|HEAD)?\\s*/?(health|healthz|ready|readyz|livez|metrics|api/health|api/prom-metrics|sidekiq/prometheus/metrics|health/liveliness|health/readiness|router - /health|request handler - /health)")'
+              - 'IsMatch(name, "(?i)^GET\\s+/tika$")'
+              - 'IsMatch(attributes["http.target"], "(?i)^/(health|healthz|ready|readyz|livez|metrics|api/health|api/prom-metrics|sidekiq/prometheus/metrics|health/liveliness|health/readiness)(\\?.*)?$")'
+              - 'IsMatch(attributes["url.path"], "(?i)^/(health|healthz|ready|readyz|livez|metrics|api/health|api/prom-metrics|sidekiq/prometheus/metrics|health/liveliness|health/readiness)$")'
+              - 'IsMatch(attributes["http.route"], "(?i)^/(health|healthz|ready|readyz|livez|metrics|api/health|api/prom-metrics|sidekiq/prometheus/metrics|health/liveliness|health/readiness)$")'
+              - 'IsMatch(attributes["user_agent.original"], "(?i)(kube-probe|ELB-HealthChecker|Prometheus|otelcontribcol|Go-http-client)")'
+              - 'IsMatch(attributes["http.user_agent"], "(?i)(kube-probe|ELB-HealthChecker|Prometheus|otelcontribcol|Go-http-client)")'
           logs:
             log_record:
-              - 'severity_number < 17 and IsString(body) and IsMatch(body, "(?i)(GET|HEAD)\\s+/(health|healthz|ready|readyz|livez|metrics|api/health|health/liveliness|health/readiness)(\\?|\\s|$)")'
-              - 'severity_number < 17 and IsString(body) and IsMatch(body, "(?i)(kube-probe/|ELB-HealthChecker/|Prometheus/)")'
+              - 'severity_number < 17 and IsString(body) and IsMatch(body, "(?i)(GET|HEAD)\\s+/(health|healthz|ready|readyz|livez|metrics|api/health|api/prom-metrics|sidekiq/prometheus/metrics|tika|health/liveliness|health/readiness)(\\?|\\s|$)")'
+              - 'severity_number < 17 and IsString(body) and IsMatch(body, "(?i)(kube-probe/|ELB-HealthChecker/|Prometheus/|otelcontribcol)")'
 
         # HARD PRIVACY GUARDRAIL: Strip any prompt, completion, or message content attributes
         # from spans and logs before export so prompt text is NEVER stored in ClickHouse.
@@ -1509,6 +1538,1554 @@ clickstack:
                 "select": "",
                 "where": "SeverityText:error OR SeverityText:fatal OR ServiceName:argocd-notifications",
                 "whereLanguage": "lucene"
+              }
+            }
+          ]
+        }
+
+      status-product-manager.json: |
+        {
+          "name": "Status Page \u2014 Product & Usage (PM)",
+          "tags": [
+            "product",
+            "pm",
+            "status-page",
+            "usage",
+            "uptime",
+            "audience"
+          ],
+          "filters": [
+            {
+              "id": "st-pm-flt-tab",
+              "name": "Status Category Tab",
+              "type": "QUERY_EXPRESSION",
+              "expression": "SpanAttributes['status.tab']",
+              "source": "6b16de762c68f6b45aadec8b"
+            },
+            {
+              "id": "st-pm-flt-device",
+              "name": "Visitor Device Type",
+              "type": "QUERY_EXPRESSION",
+              "expression": "SpanAttributes['status.device_type']",
+              "source": "6b16de762c68f6b45aadec8b"
+            },
+            {
+              "id": "st-pm-flt-ref",
+              "name": "Traffic Referrer",
+              "type": "QUERY_EXPRESSION",
+              "expression": "SpanAttributes['status.referrer']",
+              "source": "6b16de762c68f6b45aadec8b"
+            }
+          ],
+          "tiles": [
+            {
+              "id": "st-hdr-kpis",
+              "x": 0,
+              "y": 0,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Audience & Trust KPIs \u2014 Active Visitors, Page Views & Public Uptime"
+              }
+            },
+            {
+              "id": "st-kpi-active-15m",
+              "x": 0,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Active Visitors (15m)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(status_active_sessions_15m)",
+                "displayType": "number",
+                "description": "Unique anonymous Status Page visitor sessions active in the last 15 minutes",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "st-kpi-active-1h",
+              "x": 4,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Hourly Active Visitors (1h)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(status_active_sessions_1h)",
+                "displayType": "number",
+                "description": "Unique anonymous Status Page visitor sessions active in the last 1 hour",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "st-kpi-pageviews",
+              "x": 8,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Total Page Views",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(status_page_views_total)",
+                "displayType": "number",
+                "description": "Cumulative human/browser Status Page views (excludes health probes & scrapers)",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "st-kpi-tab-interactions",
+              "x": 12,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Tab & UI Interactions",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(status_ui_interactions_total) or vector(0)",
+                "displayType": "number",
+                "description": "Total interactive tab switches and user explorations on the Status Page",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "st-kpi-public-uptime",
+              "x": 16,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Displayed Public AI Uptime (30d)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "avg(status_source_avg_uptime_percent{source=\"publicai_router\"}) / 100",
+                "displayType": "number",
+                "description": "Average 30-day uptime percentage currently displayed to visitors on the Public AI API tab",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 2
+                }
+              }
+            },
+            {
+              "id": "st-kpi-op-models",
+              "x": 20,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Operational Models Displayed",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(status_monitored_targets{source=\"publicai_router\",status=\"operational\"}) or vector(0)",
+                "displayType": "number",
+                "description": "Number of Public AI models currently shown as Operational on the Status Page",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "st-hdr-traffic",
+              "x": 0,
+              "y": 6,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Visitor Traffic, Acquisition Channels & Device Breakdown"
+              }
+            },
+            {
+              "id": "st-views-by-ref",
+              "x": 0,
+              "y": 8,
+              "w": 10,
+              "h": 6,
+              "config": {
+                "name": "Page Views Rate by Acquisition Referrer (views/min)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (referrer) (rate(status_page_views_total[5m])) * 60",
+                "displayType": "stacked_bar",
+                "description": "Where Status Page visitors arrive from (direct, Public AI chat/docs, search, GitHub, external)",
+                "legendTemplate": "{{referrer}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "st-sessions-trend",
+              "x": 10,
+              "y": 8,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Active Visitor Sessions Over Time (15m vs 1h)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(status_active_sessions_15m)",
+                "displayType": "line",
+                "description": "Real-time concurrent audience trend (spikes often correlate with user-perceived incidents)",
+                "legendTemplate": "15m Active Sessions",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "st-device-mix",
+              "x": 18,
+              "y": 8,
+              "w": 6,
+              "h": 6,
+              "config": {
+                "name": "Audience Device Breakdown",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (device_type) (status_page_views_total)",
+                "displayType": "pie",
+                "description": "Desktop vs Mobile vs Tablet vs CLI/Bot visitors",
+                "legendTemplate": "{{device_type}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "st-hdr-engagement",
+              "x": 0,
+              "y": 14,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Category Tab Engagement & Incident Correlation"
+              }
+            },
+            {
+              "id": "st-tab-share",
+              "x": 0,
+              "y": 16,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Views by Status Category Tab",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (tab) (status_tab_views_total)",
+                "displayType": "bar",
+                "description": "Which tabs users care about most: Public AI API vs Suppliers by Model vs Suppliers",
+                "legendTemplate": "{{tab}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "st-tab-rate",
+              "x": 8,
+              "y": 16,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Tab Exploration Velocity Over Time (views/min)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (tab) (rate(status_tab_views_total[5m])) * 60",
+                "displayType": "stacked_bar",
+                "description": "Live rate of tab views and category switches",
+                "legendTemplate": "{{tab}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "st-displayed-health",
+              "x": 16,
+              "y": 16,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Displayed Target Health States (Operational vs Degraded/Down)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (source, status) (status_monitored_targets)",
+                "displayType": "line",
+                "description": "Compare visitor spikes against degraded/down model counts shown on the Status Page",
+                "legendTemplate": "{{source}} ({{status}})",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "st-hdr-ux",
+              "x": 0,
+              "y": 22,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Perceived Page Speed, API Cache Efficiency & Live Visitor Stream"
+              }
+            },
+            {
+              "id": "st-client-load-p95",
+              "x": 0,
+              "y": 24,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Browser-Perceived Page Load Time p50 / p95 (s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "histogram_quantile(0.95, sum by (le) (rate(status_client_load_duration_seconds_bucket[5m])))",
+                "displayType": "line",
+                "description": "95th percentile end-to-end browser navigation duration reported by real visitors",
+                "legendTemplate": "p95 Browser Load (s)",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "st-api-req-by-source",
+              "x": 8,
+              "y": 24,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Status Server Requests by Route & Cache Status (req/min)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (route, cache) (rate(status_api_requests_total[5m])) * 60",
+                "displayType": "stacked_bar",
+                "description": "SSR home renders vs 60s client background polling & ISR cache hit efficiency",
+                "legendTemplate": "{{route}} ({{cache}})",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "st-upstream-latency",
+              "x": 16,
+              "y": 24,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Upstream Metrics Backend Refresh Latency p95 (s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "histogram_quantile(0.95, sum by (le) (rate(status_upstream_fetch_duration_seconds_bucket[5m])))",
+                "displayType": "line",
+                "description": "How fast Status Page refreshes 30-day uptime slots from Prometheus / ClickStack",
+                "legendTemplate": "p95 Refresh (s)",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "st-live-ui-traces",
+              "x": 0,
+              "y": 30,
+              "w": 12,
+              "h": 7,
+              "config": {
+                "name": "Live Visitor Interaction & SSR Traces",
+                "source": "6b16de762c68f6b45aadec8b",
+                "displayType": "search",
+                "select": "",
+                "where": "ServiceName:status-dashboard",
+                "whereLanguage": "lucene",
+                "description": "Real-time OTel spans for Status Page views, tab switches, and server API calls"
+              }
+            },
+            {
+              "id": "st-live-logs",
+              "x": 12,
+              "y": 30,
+              "w": 12,
+              "h": 7,
+              "config": {
+                "name": "Status Page Structured Product & Application Logs",
+                "source": "6b16de762c68f6b45aadec89",
+                "displayType": "search",
+                "select": "",
+                "where": "ServiceName:status-dashboard OR ServiceName:status",
+                "whereLanguage": "lucene",
+                "description": "Structured JSON UI telemetry events and Next.js application logs"
+              }
+            }
+          ]
+        }
+      lago-product-manager.json: |
+        {
+          "name": "Lago Billing \u2014 Product & Revenue (PM)",
+          "tags": [
+            "product",
+            "pm",
+            "lago",
+            "billing",
+            "revenue",
+            "wallets",
+            "subscriptions"
+          ],
+          "filters": [
+            {
+              "id": "lg-pm-flt-svc",
+              "name": "Lago Service",
+              "type": "QUERY_EXPRESSION",
+              "expression": "ServiceName",
+              "source": "6b16de762c68f6b45aadec8b"
+            },
+            {
+              "id": "lg-pm-flt-span",
+              "name": "Operation / Endpoint",
+              "type": "QUERY_EXPRESSION",
+              "expression": "SpanName",
+              "source": "6b16de762c68f6b45aadec8b"
+            }
+          ],
+          "tiles": [
+            {
+              "id": "lg-pm-hdr-kpis",
+              "x": 0,
+              "y": 0,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Executive Billing KPIs \u2014 Customers, Subscriptions, Prepaid Wallets & Revenue"
+              }
+            },
+            {
+              "id": "lg-pm-kpi-customers",
+              "x": 0,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Total Active Customers",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(lago_customers_total)",
+                "displayType": "number",
+                "description": "Total non-deleted customer accounts registered in Lago",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-kpi-new-7d",
+              "x": 4,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "New Customers (Last 7d)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(lago_customers_new_7d)",
+                "displayType": "number",
+                "description": "New customer accounts onboarded into Lago over the trailing 7 days",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-kpi-active-subs",
+              "x": 8,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Active Subscriptions",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(lago_subscriptions_total{status=\"active\"}) or vector(0)",
+                "displayType": "number",
+                "description": "Currently active plan subscriptions across all tiers",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-kpi-ongoing-bal",
+              "x": 12,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Live Prepaid Wallet Balance ($)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(lago_wallets_ongoing_balance_dollars)",
+                "displayType": "number",
+                "description": "Real-time unspent credit balance remaining across all active customer wallets (USD)",
+                "numberFormat": {
+                  "output": "currency",
+                  "currencySymbol": "$",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-kpi-consumed-usd",
+              "x": 16,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Cumulative Credits Consumed ($)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(lago_wallets_consumed_dollars)",
+                "displayType": "number",
+                "description": "Cumulative USD value of inference credits consumed from prepaid wallets",
+                "numberFormat": {
+                  "output": "currency",
+                  "currencySymbol": "$",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-kpi-paid-revenue",
+              "x": 20,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Collected Invoice Revenue ($)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(lago_invoices_amount_dollars{payment_status=\"succeeded\"}) or vector(0)",
+                "displayType": "number",
+                "description": "Total finalized & paid invoice revenue collected in USD",
+                "numberFormat": {
+                  "output": "currency",
+                  "currencySymbol": "$",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-hdr-growth",
+              "x": 0,
+              "y": 6,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Customer Acquisition & Subscription Plan Tier Mix"
+              }
+            },
+            {
+              "id": "lg-pm-cust-growth",
+              "x": 0,
+              "y": 8,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Total Customers & 24h Acquisition Trend",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(lago_customers_total)",
+                "displayType": "line",
+                "description": "Growth trajectory of active Lago billing customers over time",
+                "legendTemplate": "Active Customers",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-subs-by-plan-pie",
+              "x": 8,
+              "y": 8,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Active Subscriptions by Plan Tier",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (plan_code) (lago_subscriptions_total{status=\"active\"})",
+                "displayType": "pie",
+                "description": "Distribution of active customers across billing plans (free, plus, pro, enterprise, etc.)",
+                "legendTemplate": "{{plan_code}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-subs-lifecycle-tbl",
+              "x": 16,
+              "y": 8,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Subscription Lifecycle Breakdown (Plan x Status)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (plan_code, status) (lago_subscriptions_total)",
+                "displayType": "table",
+                "description": "Active, pending, canceled, and terminated subscriptions per plan code",
+                "legendTemplate": "{{plan_code}} ({{status}})",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-hdr-wallets",
+              "x": 0,
+              "y": 14,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Prepaid Wallet Economy \u2014 Purchased Top-Ups vs Granted Promotional Credits"
+              }
+            },
+            {
+              "id": "lg-pm-wt-funding-mix",
+              "x": 0,
+              "y": 16,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Settled Wallet Funding Mix: Purchased vs Granted ($)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (transaction_status, transaction_type) (lago_wallet_transactions_amount_dollars{status=\"settled\"})",
+                "displayType": "bar",
+                "description": "Separates real customer-paid top-ups (purchased) from promotional/admin gifted credits (granted)",
+                "legendTemplate": "{{transaction_type}} / {{transaction_status}}",
+                "numberFormat": {
+                  "output": "currency",
+                  "currencySymbol": "$",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-wallet-balances-trend",
+              "x": 8,
+              "y": 16,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Ledger Balance vs Real-Time Ongoing Balance ($)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(lago_wallets_ongoing_balance_dollars)",
+                "displayType": "line",
+                "description": "Real-time remaining customer credit liability across active prepaid wallets",
+                "legendTemplate": "Ongoing Balance ($)",
+                "numberFormat": {
+                  "output": "currency",
+                  "currencySymbol": "$",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-wt-24h-flow",
+              "x": 16,
+              "y": 16,
+              "w": 4,
+              "h": 6,
+              "config": {
+                "name": "24h Credits Added ($)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(lago_wallet_transactions_24h_amount_dollars{transaction_type=\"inbound\"}) or vector(0)",
+                "displayType": "number",
+                "description": "Total inbound credits (purchased + granted) settled in the last 24 hours",
+                "numberFormat": {
+                  "output": "currency",
+                  "currencySymbol": "$",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-depleted-wallets",
+              "x": 20,
+              "y": 16,
+              "w": 4,
+              "h": 6,
+              "config": {
+                "name": "Depleted Active Wallets",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(lago_wallets_depleted_total)",
+                "displayType": "number",
+                "description": "Active customer wallets at <= $0 ongoing balance (prime candidates for top-up prompts)",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-hdr-invoices",
+              "x": 0,
+              "y": 22,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Invoicing, Payment Conversion & Billable Usage Event Velocity"
+              }
+            },
+            {
+              "id": "lg-pm-inv-revenue-type",
+              "x": 0,
+              "y": 24,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Finalized Invoice Value by Type & Payment Status ($)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (invoice_type, payment_status) (lago_invoices_amount_dollars)",
+                "displayType": "bar",
+                "description": "Revenue breakdown across credit top-ups, subscriptions, progressive billing, and one-off charges",
+                "legendTemplate": "{{invoice_type}} ({{payment_status}})",
+                "numberFormat": {
+                  "output": "currency",
+                  "currencySymbol": "$",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-inv-status-funnel",
+              "x": 8,
+              "y": 24,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Invoice Payment & Status Funnel (Count)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (status, payment_status) (lago_invoices_total)",
+                "displayType": "table",
+                "description": "Tracks finalized/succeeded invoices vs pending, draft, failed, or voided invoices",
+                "legendTemplate": "{{status}} / pay:{{payment_status}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-events-24h",
+              "x": 16,
+              "y": 24,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Billable Usage Events Ingested (Last 24h by Metric Code)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (code) (lago_events_24h_total)",
+                "displayType": "bar",
+                "description": "Volume of billable usage events pushed from LiteLLM into Lago over the trailing 24 hours",
+                "legendTemplate": "{{code}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-hdr-activity",
+              "x": 0,
+              "y": 30,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Billing API Feature Usage & Catalog Sync Audit Stream"
+              }
+            },
+            {
+              "id": "lg-pm-api-controllers",
+              "x": 0,
+              "y": 32,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Lago Business API Traffic by Endpoint (req/min)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "topk(10, sum by (controller, action) (rate(rails_requests_total[5m])) * 60)",
+                "displayType": "stacked_bar",
+                "description": "Live API usage across wallets, events, subscriptions, customers, plans, and Stripe webhooks",
+                "legendTemplate": "{{controller}}#{{action}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-wt-triggers",
+              "x": 12,
+              "y": 32,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Wallet Top-Up Trigger Sources (Manual vs Auto-Threshold vs Interval)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (source, transaction_status) (lago_wallet_transactions_total{transaction_type=\"inbound\"})",
+                "displayType": "bar",
+                "description": "Shows how customers fund wallets: manual checkout, automatic threshold top-ups, or recurring intervals",
+                "legendTemplate": "{{source}} ({{transaction_status}})",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-pm-traces",
+              "x": 0,
+              "y": 38,
+              "w": 12,
+              "h": 7,
+              "config": {
+                "name": "Live Lago Billing & Catalog Sync Traces",
+                "source": "6b16de762c68f6b45aadec8b",
+                "displayType": "search",
+                "select": "",
+                "where": "ServiceName:lago-api OR ServiceName:lago-catalog-syncer OR ServiceName:lago-payment-worker",
+                "whereLanguage": "lucene",
+                "description": "Inspect end-to-end traces for plan catalog updates, checkout payments, and wallet top-ups"
+              }
+            },
+            {
+              "id": "lg-pm-logs",
+              "x": 12,
+              "y": 38,
+              "w": 12,
+              "h": 7,
+              "config": {
+                "name": "Lago Billing & Catalog Activity Logs",
+                "source": "6b16de762c68f6b45aadec89",
+                "displayType": "search",
+                "select": "",
+                "where": "ServiceName:lago-api OR ServiceName:platform-api OR ServiceName:lago-catalog-syncer OR ServiceName:catalog-syncer",
+                "whereLanguage": "lucene",
+                "description": "Structured JSON Lograge API logs (with trace_id) and GitOps billing catalog sync logs"
+              }
+            }
+          ]
+        }
+      lago-sre.json: |
+        {
+          "name": "Lago Billing \u2014 SRE Performance & Queue Health",
+          "tags": [
+            "sre",
+            "lago",
+            "oncall",
+            "sidekiq",
+            "rails",
+            "puma",
+            "billing",
+            "queues"
+          ],
+          "filters": [
+            {
+              "id": "lg-sre-flt-svc",
+              "name": "Lago Component",
+              "type": "QUERY_EXPRESSION",
+              "expression": "ServiceName",
+              "source": "6b16de762c68f6b45aadec8b"
+            },
+            {
+              "id": "lg-sre-flt-span",
+              "name": "Span / Job / SQL",
+              "type": "QUERY_EXPRESSION",
+              "expression": "SpanName",
+              "source": "6b16de762c68f6b45aadec8b"
+            },
+            {
+              "id": "lg-sre-flt-status",
+              "name": "Trace Status",
+              "type": "QUERY_EXPRESSION",
+              "expression": "StatusCode",
+              "source": "6b16de762c68f6b45aadec8b"
+            }
+          ],
+          "tiles": [
+            {
+              "id": "lg-sre-hdr-golden",
+              "x": 0,
+              "y": 0,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Golden Signals & Billing Pipeline SLOs \u2014 Rails API & Sidekiq Fleet"
+              }
+            },
+            {
+              "id": "lg-sre-kpi-avail",
+              "x": 0,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Lago API Availability (5m)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "1 - ((sum(rate(rails_requests_total{status=~\"5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(rails_requests_total[5m])), 1e-9))",
+                "displayType": "number",
+                "description": "Percentage of non-5xx Rails HTTP responses on platform-api",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 2
+                }
+              }
+            },
+            {
+              "id": "lg-sre-kpi-rps",
+              "x": 4,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Lago API Throughput (req/s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(rate(rails_requests_total[5m])) or vector(0)",
+                "displayType": "number",
+                "description": "Current HTTP request rate handled by Lago Rails API",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-kpi-p95",
+              "x": 8,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Rails API p95 Latency (s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "histogram_quantile(0.95, sum by (le) (rate(rails_request_duration_seconds_bucket[5m])))",
+                "displayType": "number",
+                "description": "95th percentile HTTP response latency across Lago Rails controllers",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-kpi-sk-procs",
+              "x": 12,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Live Sidekiq Worker Processes",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(sidekiq_processes)",
+                "displayType": "number",
+                "description": "Connected Sidekiq worker processes (expected: 6 \u2014 worker, billing, clock, events, payment, webhook)",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-kpi-sk-enqueued",
+              "x": 16,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Sidekiq Enqueued Backlog",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(sidekiq_enqueued_jobs)",
+                "displayType": "number",
+                "description": "Total jobs currently waiting across all Sidekiq Redis queues",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-kpi-sk-dead-retry",
+              "x": 20,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Retry + Dead Sidekiq Jobs",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(sidekiq_retry_jobs) + max(sidekiq_dead_jobs)",
+                "displayType": "number",
+                "description": "Jobs currently stuck in Sidekiq retry or dead queues requiring SRE attention",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-hdr-rails",
+              "x": 0,
+              "y": 6,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Rails API Traffic, HTTP Faults, PostgreSQL Runtime & Puma Thread Pool"
+              }
+            },
+            {
+              "id": "lg-sre-rps-status",
+              "x": 0,
+              "y": 8,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Rails API Request Rate by HTTP Status (req/s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (status) (rate(rails_requests_total[5m]))",
+                "displayType": "stacked_bar",
+                "description": "2xx vs 4xx client errors vs 5xx server faults on Lago API",
+                "legendTemplate": "HTTP {{status}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-latency-anatomy",
+              "x": 8,
+              "y": 8,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Rails p95 Total Duration vs PostgreSQL DB Runtime (s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "histogram_quantile(0.95, sum by (le) (rate(rails_request_duration_seconds_bucket[5m])))",
+                "displayType": "line",
+                "description": "Total controller p95 latency (compare alongside DB runtime tile to isolate SQL bottlenecks)",
+                "legendTemplate": "Total Request p95 (s)",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-db-p95",
+              "x": 16,
+              "y": 8,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "ActiveRecord PostgreSQL DB Runtime p95 by Controller (s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "topk(8, histogram_quantile(0.95, sum by (le, controller) (rate(rails_db_runtime_seconds_bucket[5m]))))",
+                "displayType": "line",
+                "description": "Isolates slow RDS PostgreSQL queries per Lago API controller",
+                "legendTemplate": "{{controller}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-puma-threads",
+              "x": 0,
+              "y": 14,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Puma Busy Threads vs Pool Capacity",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(puma_busy_threads) / clamp_min(sum(puma_max_threads), 1)",
+                "displayType": "line",
+                "description": "Puma thread saturation ratio across booted workers (approaching 100% causes request queueing)",
+                "legendTemplate": "Thread Pool Utilization",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "lg-sre-puma-backlog",
+              "x": 8,
+              "y": 14,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Puma Socket Backlog & Booted Workers",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(puma_backlog)",
+                "displayType": "line",
+                "description": "Requests queued in Puma socket backlog waiting for a free Ruby thread",
+                "legendTemplate": "Puma Socket Backlog",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-rails-errors",
+              "x": 16,
+              "y": 14,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "HTTP 4xx / 5xx Errors by Controller & Action (req/min)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (controller, action, status) (rate(rails_requests_total{status=~\"[45]..\"}[5m])) * 60",
+                "displayType": "bar",
+                "description": "Pinpoints failing Lago API endpoints (auth errors, validation 422s, or 500 crashes)",
+                "legendTemplate": "{{controller}}#{{action}} ({{status}})",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-hdr-sidekiq",
+              "x": 0,
+              "y": 20,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Sidekiq Async Billing Queues \u2014 Throughput, Queue Lag, Retries & Wallet Refresh"
+              }
+            },
+            {
+              "id": "lg-sre-sk-throughput",
+              "x": 0,
+              "y": 22,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Sidekiq Job Processing Rate (jobs/s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "rate(sidekiq_processed_jobs_total[5m])",
+                "displayType": "line",
+                "description": "Rate of background jobs completed across events, billing, payments, webhooks, and clock workers",
+                "legendTemplate": "Processed (jobs/s)",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-sk-queue-latency",
+              "x": 8,
+              "y": 22,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Sidekiq Queue Wait Latency by Queue (s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max by (name) (sidekiq_queue_latency_seconds)",
+                "displayType": "line",
+                "description": "Age of the oldest unworked job per queue (events, billing, payments, invoices, webhook)",
+                "legendTemplate": "{{name}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-sk-queue-depth",
+              "x": 16,
+              "y": 22,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Enqueued Jobs by Sidekiq Queue",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max by (name) (sidekiq_queue_enqueued_jobs)",
+                "displayType": "stacked_bar",
+                "description": "Per-queue backlog breakdown to spot event ingestion vs invoice/webhook bottlenecks",
+                "legendTemplate": "{{name}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-sk-busy-workers",
+              "x": 0,
+              "y": 28,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Active Busy Threads by Sidekiq Queue",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max by (name) (sidekiq_queue_busy_workers)",
+                "displayType": "stacked_bar",
+                "description": "Concurrent Sidekiq worker threads actively executing jobs per queue",
+                "legendTemplate": "{{name}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-sk-failures",
+              "x": 8,
+              "y": 28,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Sidekiq Failed, Retry & Dead Jobs Trend",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(sidekiq_retry_jobs)",
+                "displayType": "line",
+                "description": "Tracks retrying jobs (Stripe/webhook timeouts or DB deadlocks) before exhaustion",
+                "legendTemplate": "Retry Queue Depth",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-wallet-refresh-lag",
+              "x": 16,
+              "y": 28,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Customers Awaiting Wallet Refresh & Overdue Invoices",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(lago_customers_awaiting_wallet_refresh)",
+                "displayType": "line",
+                "description": "Backlog of customers flagged awaiting_wallet_refresh (rising count indicates stuck wallet refresh pipeline)",
+                "legendTemplate": "Awaiting Wallet Refresh",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-hdr-infra",
+              "x": 0,
+              "y": 34,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Worker Memory Saturation, Helper Jobs & Auxiliary Services (Tika / SearXNG)"
+              }
+            },
+            {
+              "id": "lg-sre-worker-rss",
+              "x": 0,
+              "y": 36,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Sidekiq Worker Resident Memory RSS by Pod (MB)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max by (host) (sidekiq_host_processes_memory_usage_bytes) / 1048576",
+                "displayType": "line",
+                "description": "Tracks Ruby RSS memory per worker pod (watch billing-worker against 2048 MB OOMKill limit)",
+                "legendTemplate": "{{host}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-helper-jobs",
+              "x": 8,
+              "y": 36,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "GitOps Sync & DB Initializer Helper Job Health (1=OK, 0=Fail)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "min by (job) (helper_job_last_run_status)",
+                "displayType": "bar",
+                "description": "Last execution outcome of lago-catalog-syncer, openwebui-config-syncer, and DB initializer hooks",
+                "legendTemplate": "{{job}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-pod-restarts",
+              "x": 16,
+              "y": 36,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Platform & Chat Pod Restarts (15m delta \u2014 Lago, Tika, SearXNG)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (k8s_pod_name) (increase(k8s_container_restarts{k8s_namespace_name=~\"platform|chat|monitoring\"}[15m]))",
+                "displayType": "bar",
+                "description": "Detects OOMKills or liveness probe restarts across Lago workers, Tika, SearXNG, and Status Page",
+                "legendTemplate": "{{k8s_pod_name}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "lg-sre-hdr-drill",
+              "x": 0,
+              "y": 42,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Root-Cause Correlation \u2014 Distributed SQL/Sidekiq Traces & Clustered Error Logs"
+              }
+            },
+            {
+              "id": "lg-sre-event-patterns",
+              "x": 0,
+              "y": 44,
+              "w": 24,
+              "h": 7,
+              "config": {
+                "name": "Clustered Error & Warning Patterns Across Lago API, Workers & Helper Jobs",
+                "source": "6b16de762c68f6b45aadec89",
+                "displayType": "event_patterns",
+                "select": "",
+                "where": "(ServiceName:platform-* OR ServiceName:lago-* OR ServiceName:tika OR ServiceName:searxng OR ServiceName:status*) (SeverityText:error OR SeverityText:fatal OR SeverityText:warn OR Body:*ERROR* OR Body:*Exception*)",
+                "whereLanguage": "lucene",
+                "description": "Drain3 automated clustering of Ruby/Sidekiq/Postgres/Tika/SearXNG exceptions"
+              }
+            },
+            {
+              "id": "lg-sre-slow-error-traces",
+              "x": 0,
+              "y": 51,
+              "w": 12,
+              "h": 8,
+              "config": {
+                "name": "Failed or Slow (>2s) Lago, Helper Job & Tika Distributed Traces",
+                "source": "6b16de762c68f6b45aadec8b",
+                "displayType": "search",
+                "select": "",
+                "where": "(ServiceName:lago-* OR ServiceName:tika OR ServiceName:openwebui-config-syncer OR ServiceName:platform-db-initializer OR ServiceName:chat-db-initializer) (StatusCode:Error OR StatusCode:STATUS_CODE_ERROR OR Duration:>2000000000)",
+                "whereLanguage": "lucene",
+                "description": "Click any span to inspect Rails controller -> ActiveRecord SQL -> Redis/Sidekiq -> Stripe HTTP trace waterfalls"
+              }
+            },
+            {
+              "id": "lg-sre-live-error-logs",
+              "x": 12,
+              "y": 51,
+              "w": 12,
+              "h": 8,
+              "config": {
+                "name": "Live Lago, Helper Jobs, Tika & SearXNG Error / Audit Stream",
+                "source": "6b16de762c68f6b45aadec89",
+                "displayType": "search",
+                "select": "",
+                "where": "(ServiceName:platform-* OR ServiceName:lago-* OR ServiceName:catalog-syncer OR ServiceName:config-syncer OR ServiceName:db-initializer OR ServiceName:tika OR ServiceName:searxng)",
+                "whereLanguage": "lucene",
+                "description": "Correlated JSON logs (with trace_id & span_id injected by Lograge) across all newly connected services"
               }
             }
           ]

@@ -26,8 +26,15 @@ metadata:
   annotations:
     "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-weight": "20"
+    {{- if and .Values.billingCatalog.otel .Values.billingCatalog.otel.enabled }}
+    "helm.sh/hook-delete-policy": before-hook-creation
+    {{- else }}
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+    {{- end }}
 spec:
+  {{- if and .Values.billingCatalog.otel .Values.billingCatalog.otel.enabled }}
+  ttlSecondsAfterFinished: 600
+  {{- end }}
   template:
     spec:
       restartPolicy: OnFailure
@@ -52,6 +59,12 @@ spec:
             secretKeyRef:
               name: {{ .Values.litellm.secrets.name | default "litellm-secrets" }}
               key: lago_api_key
+        {{- if and .Values.billingCatalog.otel .Values.billingCatalog.otel.enabled }}
+        - name: OTEL_SERVICE_NAME
+          value: {{ .Values.billingCatalog.otel.serviceName | default "lago-catalog-syncer" | quote }}
+        - name: OTEL_EXPORTER_OTLP_HTTP_ENDPOINT
+          value: {{ .Values.billingCatalog.otel.httpEndpoint | default "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318" | quote }}
+        {{- end }}
         volumeMounts:
         - name: config-volume
           mountPath: /config

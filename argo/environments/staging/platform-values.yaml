@@ -60,11 +60,17 @@ lago:
   api:
     extraEnv:
       LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "0"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-api"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     livenessProbe:
       initialDelaySeconds: 90
   worker:
     extraEnv:
       LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "0"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-worker"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     livenessProbe:
       initialDelaySeconds: 90
     affinity:
@@ -83,6 +89,9 @@ lago:
       LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "0"
       MALLOC_CONF: "dirty_decay_ms:1000,muzzy_decay_ms:1000,background_thread:true,narenas:2"
       RUBY_GC_HEAP_GROWTH_FACTOR: "1.1"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-billing-worker"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     rails:
       sidekiqConcurrency: 3
     resources:
@@ -108,7 +117,14 @@ lago:
   clock:
     extraEnv:
       SIDEKIQ_CLOCK: "true"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-clock"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
   clockWorker:
+    extraEnv:
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-clock-worker"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     livenessProbe:
       initialDelaySeconds: 90
     affinity:
@@ -123,6 +139,10 @@ lago:
                 - chat
               topologyKey: kubernetes.io/hostname
   eventsWorker:
+    extraEnv:
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-events-worker"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     livenessProbe:
       initialDelaySeconds: 90
     affinity:
@@ -139,6 +159,9 @@ lago:
   paymentWorker:
     extraEnv:
       LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "0"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-payment-worker"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     livenessProbe:
       initialDelaySeconds: 90
     affinity:
@@ -159,6 +182,10 @@ lago:
     livenessProbe:
       initialDelaySeconds: 90
   webhookWorker:
+    extraEnv:
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-webhook-worker"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     livenessProbe:
       initialDelaySeconds: 90
     affinity:
@@ -172,6 +199,12 @@ lago:
               namespaces:
                 - chat
               topologyKey: kubernetes.io/hostname
+  job:
+    migrate:
+      extraEnv:
+        OTEL_EXPORTER: "otlp"
+        OTEL_SERVICE_NAME: "lago-db-migrate"
+        OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
 
 grafana:
   secretsName: "staging/aichat/grafana/secrets"
@@ -211,3 +244,22 @@ zuploProxy:
   # Replace with your staging Zuplo Developer Portal & API Gateway hostnames (no https://)
   zuploPortalUpstream: "dev-portal-with-api-keys-staging-9e9bc97.zuplo.site"
   zuploGatewayUpstream: "dev-portal-with-api-keys-staging-9e9bc97.zuplo.app"
+
+dbInitializer:
+  otel:
+    enabled: true
+    serviceName: "platform-db-initializer"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+billingCatalog:
+  otel:
+    enabled: true
+    serviceName: "lago-catalog-syncer"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+lagoMetricsExporter:
+  enabled: true
+  otel:
+    enabled: true
+    serviceName: "lago-business-exporter"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"

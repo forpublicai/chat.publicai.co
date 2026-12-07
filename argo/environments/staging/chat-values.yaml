@@ -60,3 +60,25 @@ open-webui:
     manualSecretsName: "staging/aichat/open-webui/manual-secrets"
     managedSecretsName: "staging/aichat/open-webui/managed-secrets"
     dbPasswordArn: "staging/aichat/database/password"
+
+tika:
+  enabled: true
+  otel:
+    enabled: true
+    serviceName: "tika"
+    endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+searxng:
+  enabled: true
+  metrics:
+    enabled: true
+    password: "pai-stg-searxng-metrics-4a8c"
+  otel:
+    enabled: true
+    serviceName: "searxng"
+    endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+helperJobs:
+  otel:
+    enabled: true
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"

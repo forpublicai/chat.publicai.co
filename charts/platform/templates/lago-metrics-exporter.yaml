@@ -1,0 +1,98 @@
+{{- if and .Values.lago.enabled .Values.lagoMetricsExporter.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lago-business-exporter-script
+  namespace: {{ .Values.global.namespace | default .Release.Namespace }}
+data:
+  exporter.py: |
+{{ .Files.Get "scripts/lago-business-exporter.py" | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lago-business-exporter
+  namespace: {{ .Values.global.namespace | default .Release.Namespace }}
+  labels:
+    app: lago-business-exporter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lago-business-exporter
+  template:
+    metadata:
+      labels:
+        app: lago-business-exporter
+      annotations:
+        checksum/script: {{ .Files.Get "scripts/lago-business-exporter.py" | sha256sum }}
+    spec:
+      containers:
+        - name: exporter
+          image: "{{ .Values.lagoMetricsExporter.image.repository | default "ghcr.io/forpublicai/litellm-v2" }}:{{ .Values.lagoMetricsExporter.image.tag | default "pai-v1.104.2-b23" }}"
+          imagePullPolicy: IfNotPresent
+          command: ["python3", "-u", "/exporter/exporter.py"]
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.lagoMetricsExporter.port | default 8000 }}
+          env:
+            - name: PORT
+              value: {{ .Values.lagoMetricsExporter.port | default 8000 | quote }}
+            - name: POLL_INTERVAL_SECONDS
+              value: {{ .Values.lagoMetricsExporter.pollIntervalSeconds | default 60 | quote }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: lago-db-secrets
+                  key: databaseUrl
+            {{- if .Values.lagoMetricsExporter.otel.enabled }}
+            - name: OTEL_SERVICE_NAME
+              value: {{ .Values.lagoMetricsExporter.otel.serviceName | default "lago-business-exporter" | quote }}
+            - name: OTEL_EXPORTER_OTLP_HTTP_ENDPOINT
+              value: {{ .Values.lagoMetricsExporter.otel.httpEndpoint | default "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318" | quote }}
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.lagoMetricsExporter.port | default 8000 }}
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: {{ .Values.lagoMetricsExporter.port | default 8000 }}
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "25m"
+              memory: "128Mi"
+            limits:
+              cpu: "200m"
+              memory: "256Mi"
+          volumeMounts:
+            - name: exporter-script
+              mountPath: /exporter
+              readOnly: true
+      volumes:
+        - name: exporter-script
+          configMap:
+            name: lago-business-exporter-script
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lago-business-exporter-svc
+  namespace: {{ .Values.global.namespace | default .Release.Namespace }}
+  labels:
+    app: lago-business-exporter
+spec:
+  type: ClusterIP
+  selector:
+    app: lago-business-exporter
+  ports:
+    - name: metrics
+      port: {{ .Values.lagoMetricsExporter.port | default 8000 }}
+      targetPort: {{ .Values.lagoMetricsExporter.port | default 8000 }}
+      protocol: TCP
+{{- end }}

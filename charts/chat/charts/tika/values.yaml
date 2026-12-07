@@ -18,6 +18,12 @@ tika:
   
   # Java heap size configuration - optimized for autoscaling
   javaOpts: "-Xms512m -Xmx1536m"
+
+  otel:
+    enabled: false
+    serviceName: "tika"
+    endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+    agentDownloadUrl: "https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/download/v2.34.0/opentelemetry-javaagent.jar"
   
   resources:
     requests:

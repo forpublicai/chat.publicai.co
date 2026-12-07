@@ -22,8 +22,15 @@ metadata:
   annotations:
     "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-weight": "20"
+    {{- if and .Values.helperJobs .Values.helperJobs.otel .Values.helperJobs.otel.enabled }}
+    "helm.sh/hook-delete-policy": before-hook-creation
+    {{- else }}
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+    {{- end }}
 spec:
+  {{- if and .Values.helperJobs .Values.helperJobs.otel .Values.helperJobs.otel.enabled }}
+  ttlSecondsAfterFinished: 600
+  {{- end }}
   template:
     spec:
       restartPolicy: OnFailure
@@ -64,6 +71,12 @@ spec:
           value: {{ if and (hasKey (index .Values "open-webui") "app") (hasKey (index .Values "open-webui").app "contentExtraction") (index .Values "open-webui").app.contentExtraction.tikaServerVersion }}{{ (index .Values "open-webui").app.contentExtraction.tikaServerVersion | quote }}{{ else }}"4"{{ end }}
         - name: MODELS_CONFIG_FILE
           value: "/config/models.yaml"
+        {{- if and .Values.helperJobs .Values.helperJobs.otel .Values.helperJobs.otel.enabled }}
+        - name: OTEL_SERVICE_NAME
+          value: "openwebui-config-syncer"
+        - name: OTEL_EXPORTER_OTLP_HTTP_ENDPOINT
+          value: {{ .Values.helperJobs.otel.httpEndpoint | default "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318" | quote }}
+        {{- end }}
         volumeMounts:
         - name: config-volume
           mountPath: /config

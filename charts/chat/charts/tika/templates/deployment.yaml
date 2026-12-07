@@ -1,3 +1,4 @@
+{{- $otel := .Values.otel | default .Values.tika.otel | default dict -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,6 +20,24 @@ spec:
       labels:
         app: {{ .Values.tika.name }}
     spec:
+      {{- if $otel.enabled }}
+      initContainers:
+      - name: otel-javaagent
+        image: curlimages/curl:8.12.1
+        command:
+        - /bin/sh
+        - -c
+        - |
+          echo "Downloading OpenTelemetry Java Agent for Apache Tika..."
+          if curl -fsSL --retry 3 --max-time 45 -o /otel/opentelemetry-javaagent.jar "{{ $otel.agentDownloadUrl | default "https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/download/v2.34.0/opentelemetry-javaagent.jar" }}"; then
+            echo "OpenTelemetry Java Agent ready."
+          else
+            echo "Warning: Failed to download OTel Java Agent; Tika will start without agent."
+          fi
+        volumeMounts:
+        - name: otel-agent
+          mountPath: /otel
+      {{- end }}
       containers:
       - name: {{ .Values.tika.name }}
         image: {{ .Values.tika.image.repository }}:{{ .Values.tika.image.tag }}
@@ -26,14 +45,34 @@ spec:
         - containerPort: {{ .Values.tika.port }}
         env:
         - name: JAVA_OPTS
-          value: "{{ .Values.tika.javaOpts }}"
+          value: "{{ .Values.javaOpts | default .Values.tika.javaOpts }}"
+        {{- if $otel.enabled }}
+        - name: JAVA_TOOL_OPTIONS
+          value: "-javaagent:/otel/opentelemetry-javaagent.jar"
+        - name: OTEL_SERVICE_NAME
+          value: {{ $otel.serviceName | default "tika" | quote }}
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: {{ $otel.endpoint | default "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318" | quote }}
+        - name: OTEL_EXPORTER_OTLP_PROTOCOL
+          value: "http/protobuf"
+        - name: OTEL_METRICS_EXPORTER
+          value: "otlp"
+        - name: OTEL_LOGS_EXPORTER
+          value: "none"
+        {{- end }}
+        {{- if $otel.enabled }}
+        volumeMounts:
+        - name: otel-agent
+          mountPath: /otel
+          readOnly: true
+        {{- end }}
         resources:
           requests:
-            memory: "{{ .Values.tika.resources.requests.memory }}"
-            cpu: "{{ .Values.tika.resources.requests.cpu }}"
+            memory: "{{ (.Values.resources | default .Values.tika.resources).requests.memory }}"
+            cpu: "{{ (.Values.resources | default .Values.tika.resources).requests.cpu }}"
           limits:
-            memory: "{{ .Values.tika.resources.limits.memory }}"
-            cpu: "{{ .Values.tika.resources.limits.cpu }}"
+            memory: "{{ (.Values.resources | default .Values.tika.resources).limits.memory }}"
+            cpu: "{{ (.Values.resources | default .Values.tika.resources).limits.cpu }}"
         livenessProbe:
           httpGet:
             path: /tika
@@ -46,3 +85,8 @@ spec:
             port: {{ .Values.tika.port }}
           initialDelaySeconds: 30
           periodSeconds: 10
+      {{- if $otel.enabled }}
+      volumes:
+      - name: otel-agent
+        emptyDir: {}
+      {{- end }}

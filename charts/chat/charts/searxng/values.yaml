@@ -21,6 +21,15 @@ searxng:
   
   storage:
     size: 1Gi
+
+  metrics:
+    enabled: false
+    password: ""
+
+  otel:
+    enabled: false
+    serviceName: "searxng"
+    endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
   
   resources:
     requests:
