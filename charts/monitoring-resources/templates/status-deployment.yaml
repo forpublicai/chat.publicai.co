@@ -38,7 +38,7 @@ spec:
               value: {{ .Values.status.prometheusUrl | default "http://prometheus-server.monitoring.svc.cluster.local:80" | quote }}
             {{- if .Values.status.healthCheckUrl }}
             - name: HEALTH_CHECK_URL
-              value: {{ .Values.status.healthCheckUrl | quote }}
+              value: {{ .Values.status.healthCheckUrl | default "http://health-check-service.platform.svc.cluster.local:8000" | quote }}
             {{- end }}
             {{- if .Values.status.clickhousePrometheusUrl }}
             - name: CLICKHOUSE_PROMETHEUS_URL

@@ -17,8 +17,8 @@ Helm charts under `charts/`) plus the Zuplo gateway (`platform.publicai.co`, dep
    dashboards, in particular the `health-check-dashboard` configmap
    (`charts/monitoring-resources/templates/health-check-dashboard-configmap.yaml`).
 2. Check the `health-check` service's own probe output — it runs scheduled checks against
-   LiteLLM, Zuplo, HuggingFace, and each model supplier (`health-check/litellm.py`,
-   `health-check/zuplo.py`, `health-check/huggingface.py`, `health-check/suppliers.py`).
+   LiteLLM, Zuplo, and each model supplier (`health-check/litellm.py`,
+   `health-check/zuplo.py`, `health-check/suppliers.py`).
 3. Check ArgoCD for out-of-sync or failed apps (`argo/apps/{staging,production}`, `argo/environments/prod`).
 4. Post in the incident Slack channel and note start time; LiteLLM/ArgoCD alerts route via the
    `SLACK_WEBHOOK_URL` (LiteLLM) and ArgoCD notifications chart (`charts/monitoring-resources/templates/argocd-notifications-secret.yaml`).

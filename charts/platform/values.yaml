@@ -197,7 +197,7 @@ healthcheck:
   replicaCount: 1
   image:
     repository: "ghcr.io/forpublicai/chat.publicai.co/health-check"
-    tag: "build-11"
+    tag: "build-15"
     pullPolicy: "Always"
   port: 8000
   modelsDir: ""
@@ -221,6 +221,19 @@ healthcheck:
     enabled: false
     serviceName: "health-check"
     httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+  platformE2E:
+    enabled: false
+    baseUrl: "https://platform.publicai.co"
+    apiUrl: "https://api.publicai.co"
+    emailInbox: "publicaitests@agentmail.to"
+    testModel: "swiss-ai/apertus-v1.5-8b"
+    timeoutSeconds: 240
+    lagoApiUrl: "https://lago-api.publicai.co"
+    zuploAccountName: "maroon_confused_gopher"
+    zuploProjectName: "dev-portal-with-api-keys"
+    zuploBucketName: ""
+    auth0Domain: "login.publicai.co"
+
 
 # Prometheus config for web authentication
 prometheus:

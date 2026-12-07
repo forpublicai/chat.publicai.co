@@ -28,14 +28,14 @@ status:
   replicaCount: 1
   image:
     repository: "ghcr.io/forpublicai/chat.publicai.co/status"
-    tag: "build-7"
+    tag: "build-9"
     pullPolicy: "Always"
   port: 3000
   service:
     type: ClusterIP
     port: 3000
   prometheusUrl: "http://prometheus-server.monitoring.svc.cluster.local:80"
-  healthCheckUrl: ""
+  healthCheckUrl: "http://health-check-service.platform.svc.cluster.local:8000"
   clickhousePrometheusUrl: ""
   clickstackInternalUrl: ""
   otel:
