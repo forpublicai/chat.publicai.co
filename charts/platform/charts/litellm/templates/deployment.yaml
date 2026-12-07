@@ -288,11 +288,18 @@ spec:
               value: "true"
             - name: LITELLM_OTEL_INTEGRATION_ENABLE_METRICS
               value: {{ if hasKey .Values.otel "enableMetrics" }}{{ .Values.otel.enableMetrics | quote }}{{ else }}"true"{{ end }}
+            {{- if .Values.otel.captureMessageContent }}
+            - name: LITELLM_OTEL_INTEGRATION_ENABLE_EVENTS
+              value: "true"
+            - name: OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
+              value: "SPAN_AND_EVENT"
+            {{- else }}
             # Hard privacy lock: NEVER emit prompt/completion message payloads or semantic content events
             - name: LITELLM_OTEL_INTEGRATION_ENABLE_EVENTS
               value: "false"
             - name: OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
               value: "NO_CONTENT"
+            {{- end }}
             - name: USE_OTEL_LITELLM_REQUEST_SPAN
               value: "true"
             - name: OTEL_RESOURCE_ATTRIBUTES

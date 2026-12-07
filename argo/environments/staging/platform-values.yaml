@@ -29,11 +29,12 @@ litellm:
     protocol: "grpc"
     serviceName: "litellm"
     enableMetrics: true
+    captureMessageContent: true
   config:
     general_settings:
       store_prompts_in_spend_logs: false
     litellm_settings:
-      turn_off_message_logging: true
+      turn_off_message_logging: false
 
 lago:
   version: "1.55.0"

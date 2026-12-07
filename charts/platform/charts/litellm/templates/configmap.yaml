@@ -168,7 +168,9 @@ data:
       {{- else }}
       require_auth_for_metrics_endpoint: false
       {{- end }}
-      {{- if or (and .Values.otel .Values.otel.enabled) (and .Values.config.litellm_settings (hasKey .Values.config.litellm_settings "turn_off_message_logging") .Values.config.litellm_settings.turn_off_message_logging) }}
+      {{- if and .Values.otel .Values.otel.enabled .Values.otel.captureMessageContent }}
+      turn_off_message_logging: false
+      {{- else if or (and .Values.otel .Values.otel.enabled) (and .Values.config.litellm_settings (hasKey .Values.config.litellm_settings "turn_off_message_logging") .Values.config.litellm_settings.turn_off_message_logging) }}
       # Hard privacy lock: NEVER log prompt or completion message text in OTel/callbacks
       turn_off_message_logging: true
       {{- end }}

@@ -154,6 +154,7 @@ otel:
   protocol: "grpc"
   serviceName: "litellm"
   enableMetrics: true
+  captureMessageContent: false
 podDisruptionBudget:
   enabled: true
   minAvailable: 1
