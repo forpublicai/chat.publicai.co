@@ -271,6 +271,12 @@ spec:
                   name: {{ .Values.secrets.name }}
                   key: scaleway_api_key
                   optional: true
+            - name: SWISSCOM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.name }}
+                  key: swisscom_api_key
+                  optional: true
             {{- if and .Values.otel .Values.otel.enabled }}
             - name: OTEL_SDK_DISABLED
               value: "false"
