@@ -3258,7 +3258,7 @@ clickstack:
                 "name": "Failing Hook / Helper Jobs",
                 "configType": "promql",
                 "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": "(count(helper_job_last_run_status == 0) or vector(0)) + (count(k8s_job_failed_pods > 0) or vector(0))",
+                "promqlExpression": "(sum(1 - helper_job_last_run_status) or vector(0)) + (sum(clamp_max(k8s_job_failed_pods, 1)) or vector(0))",
                 "displayType": "number",
                 "description": "Failing Helm hook syncers (db-initializer, catalog-syncer, config-syncer) or K8s batch jobs",
                 "numberFormat": {
@@ -3703,7 +3703,7 @@ clickstack:
                 "name": "Nodes NotReady / Under Pressure",
                 "configType": "promql",
                 "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": "(count(k8s_node_condition_ready == 0) or vector(0)) + (sum(k8s_node_condition_memory_pressure) or vector(0)) + (sum(k8s_node_condition_disk_pressure) or vector(0)) + (sum(k8s_node_condition_pid_pressure) or vector(0))",
+                "promqlExpression": "(sum(1 - k8s_node_condition_ready) + sum(k8s_node_condition_memory_pressure) + sum(k8s_node_condition_disk_pressure) + sum(k8s_node_condition_pid_pressure)) or vector(0)",
                 "displayType": "number",
                 "description": "Any non-zero value indicates an unhealthy node or kernel eviction pressure",
                 "numberFormat": {
