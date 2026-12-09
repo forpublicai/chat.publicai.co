@@ -44,6 +44,23 @@ resource "helm_release" "argocd" {
 
   values = [
     yamlencode({
+      configs = {
+        cm = {
+          "resource.customizations.ignoreDifferences.external-secrets.io_ExternalSecret" = <<-EOT
+            jqPathExpressions:
+              - .spec.data[]?.remoteRef.conversionStrategy
+              - .spec.data[]?.remoteRef.decodingStrategy
+              - .spec.data[]?.remoteRef.metadataPolicy
+              - .spec.data[]?.remoteRef.nullBytePolicy
+              - .spec.dataFrom[]?.extract.conversionStrategy
+              - .spec.dataFrom[]?.extract.decodingStrategy
+              - .spec.dataFrom[]?.extract.metadataPolicy
+              - .spec.dataFrom[]?.extract.nullBytePolicy
+              - .spec.target.deletionPolicy
+              - .spec.target.template.mergePolicy
+          EOT
+        }
+      }
       notifications = {
         enabled = true
         secret = {

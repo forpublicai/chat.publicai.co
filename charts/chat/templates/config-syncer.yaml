@@ -4,10 +4,6 @@ kind: ConfigMap
 metadata:
   name: {{ .Release.Name }}-config-syncer
   namespace: {{ .Values.global.namespace | default .Release.Namespace }}
-  annotations:
-    "helm.sh/hook": post-install,post-upgrade
-    "helm.sh/hook-weight": "15"
-    "helm.sh/hook-delete-policy": before-hook-creation
 data:
   models.yaml: |
 {{ .Files.Get "models.yaml" | indent 4 }}
@@ -20,13 +16,9 @@ metadata:
   name: {{ .Release.Name }}-config-syncer
   namespace: {{ .Values.global.namespace | default .Release.Namespace }}
   annotations:
-    "helm.sh/hook": post-install,post-upgrade
-    "helm.sh/hook-weight": "20"
-    {{- if and .Values.helperJobs .Values.helperJobs.otel .Values.helperJobs.otel.enabled }}
-    "helm.sh/hook-delete-policy": before-hook-creation
-    {{- else }}
-    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
-    {{- end }}
+    "argocd.argoproj.io/hook": PostSync
+    "argocd.argoproj.io/sync-wave": "1"
+    "argocd.argoproj.io/hook-delete-policy": BeforeHookCreation
 spec:
   {{- if and .Values.helperJobs .Values.helperJobs.otel .Values.helperJobs.otel.enabled }}
   ttlSecondsAfterFinished: 600

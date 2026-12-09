@@ -4,10 +4,6 @@ kind: ConfigMap
 metadata:
   name: {{ .Release.Name }}-lago-catalog-syncer
   namespace: {{ .Values.global.namespace | default .Release.Namespace }}
-  annotations:
-    "helm.sh/hook": post-install,post-upgrade
-    "helm.sh/hook-weight": "15"
-    "helm.sh/hook-delete-policy": before-hook-creation
 data:
   catalog.yaml: |
 {{- if .Values.billingCatalog.customCatalogYaml }}
@@ -24,13 +20,9 @@ metadata:
   name: {{ .Release.Name }}-lago-catalog-syncer
   namespace: {{ .Values.global.namespace | default .Release.Namespace }}
   annotations:
-    "helm.sh/hook": post-install,post-upgrade
-    "helm.sh/hook-weight": "20"
-    {{- if and .Values.billingCatalog.otel .Values.billingCatalog.otel.enabled }}
-    "helm.sh/hook-delete-policy": before-hook-creation
-    {{- else }}
-    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
-    {{- end }}
+    "argocd.argoproj.io/hook": PostSync
+    "argocd.argoproj.io/sync-wave": "1"
+    "argocd.argoproj.io/hook-delete-policy": BeforeHookCreation
 spec:
   {{- if and .Values.billingCatalog.otel .Values.billingCatalog.otel.enabled }}
   ttlSecondsAfterFinished: 600
