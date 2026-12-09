@@ -3090,6 +3090,1122 @@ clickstack:
             }
           ]
         }
+      k8s-sre.json: |
+        {
+          "name": "Public AI \u2014 Kubernetes Resources (SRE)",
+          "tags": [
+            "sre",
+            "kubernetes",
+            "k8s",
+            "pods",
+            "workloads",
+            "oom",
+            "argocd"
+          ],
+          "filters": [
+            {
+              "id": "k8s-flt-ns",
+              "name": "Namespace",
+              "type": "QUERY_EXPRESSION",
+              "expression": "ResourceAttributes['k8s.namespace.name']",
+              "source": "6b16de762c68f6b45aadec89"
+            },
+            {
+              "id": "k8s-flt-deploy",
+              "name": "Deployment",
+              "type": "QUERY_EXPRESSION",
+              "expression": "ResourceAttributes['k8s.deployment.name']",
+              "source": "6b16de762c68f6b45aadec89"
+            },
+            {
+              "id": "k8s-flt-pod",
+              "name": "Pod",
+              "type": "QUERY_EXPRESSION",
+              "expression": "ResourceAttributes['k8s.pod.name']",
+              "source": "6b16de762c68f6b45aadec89"
+            },
+            {
+              "id": "k8s-flt-node",
+              "name": "Node",
+              "type": "QUERY_EXPRESSION",
+              "expression": "ResourceAttributes['k8s.node.name']",
+              "source": "6b16de762c68f6b45aadec89"
+            }
+          ],
+          "tiles": [
+            {
+              "id": "k8s-hdr-kpis",
+              "x": 0,
+              "y": 0,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Cluster Workload Health \u2014 Pod Phases, Replica Availability, Restarts & GitOps Jobs"
+              }
+            },
+            {
+              "id": "k8s-kpi-running-pods",
+              "x": 0,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Running Pods",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "count(k8s_pod_phase == 2) or vector(0)",
+                "displayType": "number",
+                "description": "Total pods currently in Running phase (k8s.pod.phase == 2)",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "k8s-kpi-bad-pods",
+              "x": 4,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Pending / Failed Pods",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "count(k8s_pod_phase == 1 or k8s_pod_phase == 4 or k8s_pod_phase == 5) or vector(0)",
+                "displayType": "number",
+                "description": "Pods stuck in Pending (1), Failed (4), or Unknown (5) phase",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "k8s-kpi-unavail-deploy",
+              "x": 8,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Degraded Deployments",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "count((k8s_deployment_desired - k8s_deployment_available) > 0) or vector(0)",
+                "displayType": "number",
+                "description": "Deployments where available replicas are below desired replicas",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "k8s-kpi-unready-cnt",
+              "x": 12,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Unready Containers",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "count(k8s_container_ready == 0) or vector(0)",
+                "displayType": "number",
+                "description": "Containers currently failing readiness probes or starting up",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "k8s-kpi-restarts-15m",
+              "x": 16,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Container Restarts (15m)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(increase(k8s_container_restarts[15m])) or vector(0)",
+                "displayType": "number",
+                "description": "Cluster-wide container restart count over the last 15 minutes",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "k8s-kpi-failed-hooks",
+              "x": 20,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Failing Hook / Helper Jobs",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "(count(helper_job_last_run_status == 0) or vector(0)) + (count(k8s_job_failed_pods > 0) or vector(0))",
+                "displayType": "number",
+                "description": "Failing Helm hook syncers (db-initializer, catalog-syncer, config-syncer) or K8s batch jobs",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "k8s-hdr-workloads",
+              "x": 0,
+              "y": 6,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Workload Replica Health & HPA Scaling Headroom"
+              }
+            },
+            {
+              "id": "k8s-deploy-gap",
+              "x": 0,
+              "y": 8,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Deployment Missing Replicas (Desired - Available)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (k8s_namespace_name, k8s_deployment_name) (k8s_deployment_desired - k8s_deployment_available)",
+                "displayType": "line",
+                "description": "Non-zero values indicate rolling updates in progress or unavailable pods",
+                "legendTemplate": "{{k8s_namespace_name}}/{{k8s_deployment_name}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "k8s-sts-ds-gap",
+              "x": 8,
+              "y": 8,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "StatefulSet & DaemonSet Missing Pods",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "(sum by (k8s_namespace_name, k8s_statefulset_name) (k8s_statefulset_desired_pods - k8s_statefulset_ready_pods)) or (sum by (k8s_namespace_name, k8s_daemonset_name) (k8s_daemonset_desired_scheduled_nodes - k8s_daemonset_ready_nodes))",
+                "displayType": "line",
+                "description": "Tracks ClickHouse, MongoDB, Keeper StatefulSets and clickstack-log-agent / promtail DaemonSets",
+                "legendTemplate": "{{k8s_namespace_name}}/{{k8s_statefulset_name}}{{k8s_daemonset_name}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "k8s-hpa-saturation",
+              "x": 16,
+              "y": 8,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "HPA Replica Utilization (Current / Max)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max by (k8s_namespace_name, k8s_hpa_name) (k8s_hpa_current_replicas) / clamp_min(max by (k8s_namespace_name, k8s_hpa_name) (k8s_hpa_max_replicas), 1)",
+                "displayType": "line",
+                "description": "100% indicates an HPA has hit maxReplicas and cannot scale out further",
+                "legendTemplate": "{{k8s_namespace_name}}/{{k8s_hpa_name}}",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "k8s-hdr-utilization",
+              "x": 0,
+              "y": 14,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Container Resource Utilization vs Limits \u2014 OOM Proximity & CPU Throttling Risk (`kubeletstats`)"
+              }
+            },
+            {
+              "id": "k8s-mem-limit-pct",
+              "x": 0,
+              "y": 16,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Top 15 Containers \u2014 Memory Working Set % of Limit (OOM Risk)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "topk(15, max by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (container_memory_working_set_bytes) / clamp_min(max by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (k8s_container_memory_limit_bytes > 0), 1))",
+                "displayType": "line",
+                "description": "Containers approaching 85-100% of memory limit are at immediate risk of kernel OOMKill",
+                "legendTemplate": "{{k8s_namespace_name}}/{{k8s_pod_name}} ({{k8s_container_name}})",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "k8s-mem-ws-top",
+              "x": 12,
+              "y": 16,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Top 15 Pods \u2014 Live Memory Working Set",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "topk(15, sum by (k8s_namespace_name, k8s_pod_name) (container_memory_working_set_bytes))",
+                "displayType": "line",
+                "description": "Actual live memory footprint per pod reported by local kubelet",
+                "legendTemplate": "{{k8s_namespace_name}}/{{k8s_pod_name}}",
+                "numberFormat": {
+                  "output": "byte",
+                  "decimalBytes": false,
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "k8s-cpu-limit-pct",
+              "x": 0,
+              "y": 22,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Top 15 Containers \u2014 CPU Usage % of Limit",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "topk(15, max by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (container_cpu_usage) / clamp_min(max by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (k8s_container_cpu_limit > 0), 0.001))",
+                "displayType": "line",
+                "description": "Sustained ~100% indicates CFS CPU quota throttling and latency spikes",
+                "legendTemplate": "{{k8s_namespace_name}}/{{k8s_pod_name}} ({{k8s_container_name}})",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "k8s-cpu-cores-top",
+              "x": 12,
+              "y": 22,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Top 15 Pods \u2014 Live CPU Usage (Cores)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "topk(15, sum by (k8s_namespace_name, k8s_pod_name) (container_cpu_usage))",
+                "displayType": "line",
+                "description": "Live CPU cores consumed per pod from kubelet cAdvisor summary",
+                "legendTemplate": "{{k8s_namespace_name}}/{{k8s_pod_name}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2
+                }
+              }
+            },
+            {
+              "id": "k8s-hdr-stability",
+              "x": 0,
+              "y": 28,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Pod Restarts, Persistent Volume (PVC) Capacity & Namespace Resource Allocation"
+              }
+            },
+            {
+              "id": "k8s-restarts-by-pod",
+              "x": 0,
+              "y": 30,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Container Restarts by Pod (15m Delta)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (increase(k8s_container_restarts[15m])) > 0",
+                "displayType": "stacked_bar",
+                "description": "Pinpoints pods experiencing CrashLoopBackOff, liveness probe failures, or OOMKills",
+                "legendTemplate": "{{k8s_namespace_name}}/{{k8s_pod_name}} ({{k8s_container_name}})",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "k8s-pvc-usage-pct",
+              "x": 12,
+              "y": 30,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Persistent Volume (PVC) Capacity Used %",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "topk(15, 1 - (min by (k8s_namespace_name, k8s_persistentvolumeclaim_name) (k8s_volume_available_bytes{k8s_persistentvolumeclaim_name!=\"\"}) / clamp_min(max by (k8s_namespace_name, k8s_persistentvolumeclaim_name) (k8s_volume_capacity_bytes{k8s_persistentvolumeclaim_name!=\"\"}), 1)))",
+                "displayType": "line",
+                "description": "Tracks EBS PVC fullness across ClickHouse, MongoDB, Keeper, Prometheus, Grafana, and Loki",
+                "legendTemplate": "{{k8s_namespace_name}}/{{k8s_persistentvolumeclaim_name}}",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "k8s-ns-cpu-req",
+              "x": 0,
+              "y": 36,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "CPU Requested by Namespace (Cores)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (k8s_namespace_name) (k8s_container_cpu_request)",
+                "displayType": "stacked_bar",
+                "description": "Total CPU requests scheduled per Kubernetes namespace",
+                "legendTemplate": "{{k8s_namespace_name}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2
+                }
+              }
+            },
+            {
+              "id": "k8s-ns-mem-req",
+              "x": 12,
+              "y": 36,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Memory Requested by Namespace",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (k8s_namespace_name) (k8s_container_memory_request_bytes)",
+                "displayType": "stacked_bar",
+                "description": "Total memory requests scheduled per Kubernetes namespace",
+                "legendTemplate": "{{k8s_namespace_name}}",
+                "numberFormat": {
+                  "output": "byte",
+                  "decimalBytes": false,
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "k8s-hdr-gitops",
+              "x": 0,
+              "y": 42,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## GitOps Sync Health (Argo CD), Helm Hook Jobs & Crash/Error Log Triage"
+              }
+            },
+            {
+              "id": "k8s-argocd-apps",
+              "x": 0,
+              "y": 44,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Argo CD Applications by Health & Sync Status",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (name, health_status, sync_status) (argocd_app_info)",
+                "displayType": "line",
+                "description": "Tracks Healthy/Degraded/Progressing and Synced/OutOfSync state per Argo CD Application",
+                "legendTemplate": "{{name}} ({{health_status}} / {{sync_status}})",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "k8s-helper-jobs",
+              "x": 12,
+              "y": 44,
+              "w": 12,
+              "h": 6,
+              "config": {
+                "name": "Helm Hook & Syncer Job Status (1 = Pass, 0 = Fail)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "min by (job) (helper_job_last_run_status)",
+                "displayType": "line",
+                "description": "Tracks lago-catalog-syncer and openwebui-config-syncer post-upgrade runs",
+                "legendTemplate": "{{job}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "k8s-crash-oom-logs",
+              "x": 0,
+              "y": 50,
+              "w": 12,
+              "h": 8,
+              "config": {
+                "name": "Cluster Crash, OOM, BackOff & Fatal Pod Logs",
+                "source": "6b16de762c68f6b45aadec89",
+                "displayType": "search",
+                "select": "",
+                "where": "SeverityText:fatal OR SeverityText:error OR Body:*OOM* OR Body:*MemoryError* OR Body:*CrashLoop* OR Body:*Killed* OR Body:*Traceback* OR Body:*panic*",
+                "whereLanguage": "lucene",
+                "description": "Filtered high-signal fault logs across all Kubernetes namespaces"
+              }
+            },
+            {
+              "id": "k8s-hook-job-traces",
+              "x": 12,
+              "y": 50,
+              "w": 12,
+              "h": 8,
+              "config": {
+                "name": "Helm Hook, DB Initializer & Migration Spans",
+                "source": "6b16de762c68f6b45aadec8b",
+                "displayType": "search",
+                "select": "",
+                "where": "ServiceName:platform-db-initializer OR ServiceName:chat-db-initializer OR ServiceName:lago-catalog-syncer OR ServiceName:openwebui-config-syncer OR ServiceName:lago-db-migrate",
+                "whereLanguage": "lucene",
+                "description": "Execution traces and exit status spans from pre/post-upgrade Kubernetes Jobs"
+              }
+            }
+          ]
+        }
+      infra-nodes-sre.json: |
+        {
+          "name": "Public AI \u2014 Node & Infrastructure (SRE)",
+          "tags": [
+            "sre",
+            "nodes",
+            "infrastructure",
+            "eks",
+            "hostmetrics",
+            "clickhouse",
+            "otel"
+          ],
+          "filters": [
+            {
+              "id": "inf-flt-node",
+              "name": "Node",
+              "type": "QUERY_EXPRESSION",
+              "expression": "ResourceAttributes['k8s.node.name']",
+              "source": "6b16de762c68f6b45aadec89"
+            },
+            {
+              "id": "inf-flt-service",
+              "name": "Service",
+              "type": "QUERY_EXPRESSION",
+              "expression": "ServiceName",
+              "source": "6b16de762c68f6b45aadec89"
+            }
+          ],
+          "tiles": [
+            {
+              "id": "inf-hdr-kpis",
+              "x": 0,
+              "y": 0,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## EKS Node Fleet & Observability Infrastructure \u2014 USE Golden Signals (Utilization, Saturation, Errors)"
+              }
+            },
+            {
+              "id": "inf-kpi-ready-nodes",
+              "x": 0,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Ready EKS Nodes",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(k8s_node_condition_ready) or vector(0)",
+                "displayType": "number",
+                "description": "Count of worker nodes reporting Ready == True",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "inf-kpi-node-pressure",
+              "x": 4,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Nodes NotReady / Under Pressure",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "(count(k8s_node_condition_ready == 0) or vector(0)) + (sum(k8s_node_condition_memory_pressure) or vector(0)) + (sum(k8s_node_condition_disk_pressure) or vector(0)) + (sum(k8s_node_condition_pid_pressure) or vector(0))",
+                "displayType": "number",
+                "description": "Any non-zero value indicates an unhealthy node or kernel eviction pressure",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "inf-kpi-cpu-avg",
+              "x": 8,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Fleet Avg CPU Utilization",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "1 - avg(rate(system_cpu_time_seconds_total{state=\"idle\"}[5m]))",
+                "displayType": "number",
+                "description": "Average host CPU utilization across all EKS nodes (hostmetrics)",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-kpi-mem-avg",
+              "x": 12,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Fleet Avg Memory Utilization",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum(system_memory_usage_bytes{state=\"used\"}) / clamp_min(sum(system_memory_usage_bytes), 1)",
+                "displayType": "number",
+                "description": "Aggregate host RAM utilization (used / total) across all EKS nodes",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-kpi-max-disk",
+              "x": 16,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "Peak Node Filesystem Usage",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(sum by (k8s_node_name, mountpoint) (system_filesystem_usage_bytes{state=\"used\"}) / clamp_min(sum by (k8s_node_name, mountpoint) (system_filesystem_usage_bytes), 1))",
+                "displayType": "number",
+                "description": "Highest root/data EBS filesystem fullness % across any node",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-kpi-ch-disk",
+              "x": 20,
+              "y": 2,
+              "w": 4,
+              "h": 4,
+              "config": {
+                "name": "ClickHouse Volume Used %",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "1 - (min(ClickHouseAsyncMetrics_FilesystemMainPathAvailableBytes) / clamp_min(max(ClickHouseAsyncMetrics_FilesystemMainPathTotalBytes), 1))",
+                "displayType": "number",
+                "description": "ClickStack ClickHouse data volume utilization (watch 75-85% threshold)",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-hdr-cpu",
+              "x": 0,
+              "y": 6,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Host CPU Utilization, Kernel/IOWait Breakdown & Run-Queue Load"
+              }
+            },
+            {
+              "id": "inf-node-cpu-util",
+              "x": 0,
+              "y": 8,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Per-Node Host CPU Utilization %",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "1 - avg by (k8s_node_name) (rate(system_cpu_time_seconds_total{state=\"idle\"}[5m]))",
+                "displayType": "line",
+                "description": "Host-level CPU usage per EKS worker node",
+                "legendTemplate": "{{k8s_node_name}}",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-cpu-states",
+              "x": 8,
+              "y": 8,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Fleet CPU Time by Mode (User / System / Wait / Steal)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "avg by (state) (rate(system_cpu_time_seconds_total{state!=\"idle\"}[5m]))",
+                "displayType": "stacked_bar",
+                "description": "Elevated 'wait' signals EBS I/O bottlenecks; elevated 'system' signals kernel/conntrack contention",
+                "legendTemplate": "{{state}}",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-node-load5",
+              "x": 16,
+              "y": 8,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Per-Node 5m Load Average",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max by (k8s_node_name) (system_cpu_load_average_5m)",
+                "displayType": "line",
+                "description": "5-minute OS run-queue + uninterruptible I/O load average per node",
+                "legendTemplate": "{{k8s_node_name}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2
+                }
+              }
+            },
+            {
+              "id": "inf-hdr-memory",
+              "x": 0,
+              "y": 14,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Host Memory Saturation, Available Headroom & Major Page Faults"
+              }
+            },
+            {
+              "id": "inf-node-mem-pct",
+              "x": 0,
+              "y": 16,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Per-Node Memory Utilization %",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (k8s_node_name) (system_memory_usage_bytes{state=\"used\"}) / clamp_min(sum by (k8s_node_name) (system_memory_usage_bytes), 1)",
+                "displayType": "line",
+                "description": "Host RAM used % per node (excludes reclaimable page cache)",
+                "legendTemplate": "{{k8s_node_name}}",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-node-mem-avail",
+              "x": 8,
+              "y": 16,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Per-Node Available Memory",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max by (k8s_node_name) (k8s_node_memory_available_bytes) or sum by (k8s_node_name) (system_memory_usage_bytes{state=~\"free|cached|buffered|slab_reclaimable\"})",
+                "displayType": "line",
+                "description": "Reclaimable + free memory headroom before kubelet eviction thresholds trigger",
+                "legendTemplate": "{{k8s_node_name}}",
+                "numberFormat": {
+                  "output": "byte",
+                  "decimalBytes": false,
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-node-majfaults",
+              "x": 16,
+              "y": 16,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Per-Node Memory Major Page Faults",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max by (k8s_node_name) (k8s_node_memory_major_page_faults)",
+                "displayType": "line",
+                "description": "Spikes indicate disk-backed memory thrashing under heavy memory pressure",
+                "legendTemplate": "{{k8s_node_name}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "inf-hdr-disk",
+              "x": 0,
+              "y": 22,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## EBS Disk Throughput, I/O Queue Saturation, Filesystem Fullness & Inodes"
+              }
+            },
+            {
+              "id": "inf-fs-usage-pct",
+              "x": 0,
+              "y": 24,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Filesystem Usage % by Node & Mountpoint",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (k8s_node_name, mountpoint) (system_filesystem_usage_bytes{state=\"used\"}) / clamp_min(sum by (k8s_node_name, mountpoint) (system_filesystem_usage_bytes), 1)",
+                "displayType": "line",
+                "description": "Monitors root (/), container image store, and mounted EBS volumes (kubelet DiskPressure at 85%)",
+                "legendTemplate": "{{k8s_node_name}} {{mountpoint}}",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-disk-io-bps",
+              "x": 8,
+              "y": 24,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Disk Read / Write Throughput (Bytes/s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (k8s_node_name, direction) (rate(system_disk_io_bytes_total[5m]))",
+                "displayType": "line",
+                "description": "EBS gp3 block device throughput per node (watch against gp3 125 MB/s baseline)",
+                "legendTemplate": "{{k8s_node_name}} ({{direction}})",
+                "numberFormat": {
+                  "output": "byte",
+                  "decimalBytes": false,
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-disk-queue",
+              "x": 16,
+              "y": 24,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Disk Pending I/O Queue & Inode Usage %",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max by (k8s_node_name) (sum by (k8s_node_name, mountpoint) (system_filesystem_inodes_usage{state=\"used\"}) / clamp_min(sum by (k8s_node_name, mountpoint) (system_filesystem_inodes_usage), 1))",
+                "displayType": "line",
+                "description": "Peak inode table consumption per node (prevents 'No space left on device' from small files)",
+                "legendTemplate": "{{k8s_node_name}}",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-hdr-network",
+              "x": 0,
+              "y": 30,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Host Network Bandwidth, Packet Drops/Errors & TCP Socket States"
+              }
+            },
+            {
+              "id": "inf-net-bps",
+              "x": 0,
+              "y": 32,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Node Network RX / TX Throughput (Bytes/s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (k8s_node_name, direction) (rate(system_network_io_bytes_total{device!=\"lo\"}[5m]))",
+                "displayType": "line",
+                "description": "ENI network throughput per node (streaming LLM responses, S3 RAG, ClickHouse ingestion)",
+                "legendTemplate": "{{k8s_node_name}} ({{direction}})",
+                "numberFormat": {
+                  "output": "byte",
+                  "decimalBytes": false,
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-net-err-drop",
+              "x": 8,
+              "y": 32,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Network Packet Errors & Drops (/s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "(sum by (k8s_node_name, direction) (rate(system_network_errors_total{device!=\"lo\"}[5m]))) + (sum by (k8s_node_name, direction) (rate(system_network_dropped_total{device!=\"lo\"}[5m])))",
+                "displayType": "line",
+                "description": "Non-zero sustained drops indicate ENI PPS/bandwidth throttling or ring buffer exhaustion",
+                "legendTemplate": "{{k8s_node_name}} ({{direction}})",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2
+                }
+              }
+            },
+            {
+              "id": "inf-tcp-conns",
+              "x": 16,
+              "y": 32,
+              "w": 8,
+              "h": 6,
+              "config": {
+                "name": "Fleet TCP Connections by State",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "sum by (state) (system_network_connections{protocol=\"tcp\"})",
+                "displayType": "stacked_bar",
+                "description": "Watch TIME_WAIT / CLOSE_WAIT accumulation for upstream connection pool leaks",
+                "legendTemplate": "{{state}}",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 0,
+                  "thousandSeparated": true
+                }
+              }
+            },
+            {
+              "id": "inf-hdr-clickstack",
+              "x": 0,
+              "y": 38,
+              "w": 24,
+              "h": 2,
+              "config": {
+                "name": "",
+                "source": "6b16de762c68f6b45aadec89",
+                "select": "",
+                "where": "",
+                "displayType": "markdown",
+                "markdown": "## Observability Self-Monitoring \u2014 ClickHouse Storage/Memory & OTel Collector Pipeline Health"
+              }
+            },
+            {
+              "id": "inf-ch-free-bytes",
+              "x": 0,
+              "y": 40,
+              "w": 6,
+              "h": 6,
+              "config": {
+                "name": "ClickHouse Free Disk Headroom",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "min(ClickHouseAsyncMetrics_FilesystemMainPathAvailableBytes)",
+                "displayType": "line",
+                "description": "Remaining free bytes on ClickHouse data PVC",
+                "numberFormat": {
+                  "output": "byte",
+                  "decimalBytes": false,
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-ch-mem",
+              "x": 6,
+              "y": 40,
+              "w": 6,
+              "h": 6,
+              "config": {
+                "name": "ClickHouse Resident Memory Tracking",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max(ClickHouseMetrics_MemoryTracking)",
+                "displayType": "line",
+                "description": "Live ClickHouse query + merge memory usage against pod memory limit",
+                "numberFormat": {
+                  "output": "byte",
+                  "decimalBytes": false,
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-otel-drops",
+              "x": 12,
+              "y": 40,
+              "w": 6,
+              "h": 6,
+              "config": {
+                "name": "OTel Collector Failed Exports & Refused Items (/s)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "(sum(rate(otelcol_exporter_send_failed_spans_total[5m])) or vector(0)) + (sum(rate(otelcol_exporter_send_failed_log_records_total[5m])) or vector(0)) + (sum(rate(otelcol_exporter_send_failed_metric_points_total[5m])) or vector(0)) + (sum(rate(otelcol_processor_refused_spans_total[5m])) or vector(0)) + (sum(rate(otelcol_processor_refused_log_records_total[5m])) or vector(0))",
+                "displayType": "line",
+                "description": "Any value > 0 means telemetry is being dropped by memory_limiter or failing ClickHouse insert",
+                "numberFormat": {
+                  "output": "number",
+                  "mantissa": 2
+                }
+              }
+            },
+            {
+              "id": "inf-otel-queue",
+              "x": 18,
+              "y": 40,
+              "w": 6,
+              "h": 6,
+              "config": {
+                "name": "OTel Collector Exporter Queue Fill %",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "max by (exporter) (otelcol_exporter_queue_size) / clamp_min(max by (exporter) (otelcol_exporter_queue_capacity > 0), 1)",
+                "displayType": "line",
+                "description": "Exporter retry queue fill ratio (clickhouse & prometheusremotewrite)",
+                "legendTemplate": "{{exporter}}",
+                "numberFormat": {
+                  "output": "percent",
+                  "mantissa": 1
+                }
+              }
+            },
+            {
+              "id": "inf-system-logs",
+              "x": 0,
+              "y": 46,
+              "w": 24,
+              "h": 8,
+              "config": {
+                "name": "Infrastructure, Control-Plane & ClickStack Warning/Error Logs",
+                "source": "6b16de762c68f6b45aadec89",
+                "displayType": "search",
+                "select": "",
+                "where": "(ResourceAttributes.k8s.namespace.name:clickstack OR ResourceAttributes.k8s.namespace.name:kube-system OR ResourceAttributes.k8s.namespace.name:monitoring OR ResourceAttributes.k8s.namespace.name:argocd) (SeverityText:error OR SeverityText:fatal OR SeverityText:warn OR Body:*error* OR Body:*failed*)",
+                "whereLanguage": "lucene",
+                "description": "System logs across clickstack, kube-system (aws-load-balancer-controller, coredns,ebs-csi), monitoring, and argocd"
+              }
+            }
+          ]
+        }
 
 mongodb:
   enabled: true
@@ -3254,6 +4370,7 @@ additionalManifests:
       annotations:
         argocd.argoproj.io/hook: PostSync
         argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+        argocd.argoproj.io/sync-wave: "1"
     spec:
       backoffLimit: 3
       ttlSecondsAfterFinished: 600
@@ -3292,7 +4409,7 @@ additionalManifests:
                     fi
                     sleep 2
                   done
-                  BODY=$(printf '{"email":"%s","password":"%s"}' "$ADMIN_EMAIL" "$ADMIN_PASSWORD")
+                  BODY=$(printf '{"email":"%s","password":"%s","confirmPassword":"%s"}' "$ADMIN_EMAIL" "$ADMIN_PASSWORD" "$ADMIN_PASSWORD")
                   STATUS=$(curl -sS -o /tmp/resp.json -w "%{http_code}" \
                     -X POST "$API_URL/register/password" \
                     -H "Content-Type: application/json" \
@@ -3307,6 +4424,990 @@ additionalManifests:
                     echo "Unexpected HTTP $STATUS from /register/password: $(cat /tmp/resp.json)"
                     exit 1
                   fi
+
+  # Declarative GitOps SRE Alert Catalog (Categories 1-5) + Slack webhook definitions.
+  # Health-check alerts are fully implemented here and muted/disabled while
+  # ENABLE_HEALTH_CHECK_ALERTS="false" in staging; flip to "true" when moving to prod.
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: clickstack-alerts-config
+      namespace: clickstack
+    data:
+      alerts.json: |
+        {
+          "webhooks": {
+            "p1": {
+              "name": "Public AI \u2014 Slack P1 (Critical)",
+              "service": "slack",
+              "description": "Critical P1 SRE pages for Public AI (GitOps-managed via clickstack-alerts-syncer)"
+            },
+            "p2": {
+              "name": "Public AI \u2014 Slack P2 (Warning)",
+              "service": "slack",
+              "description": "Actionable P2/P3 SRE warnings for Public AI (GitOps-managed via clickstack-alerts-syncer)"
+            }
+          },
+          "alerts": [
+            {
+              "displayName": "[P1] LiteLLM \u2014 5xx Availability Below 99%",
+              "severity": "p1",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "below",
+              "threshold": 0.99,
+              "tags": [
+                "gitops-managed",
+                "p1",
+                "cat-1-ai-gateway",
+                "litellm",
+                "availability"
+              ],
+              "note": "LiteLLM proxy 5xx-free availability dropped below 99% for 10m (with >= 5 requests per 5m window). Inspect Public AI \u2014 SRE Performance & Fault Diagnosis dashboard.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT if(sum(d_total) < 5, 1.0, 1.0 - (sum(d_5xx) / sum(d_total))) AS value FROM ( SELECT greatest(max(Value) - min(Value), 0) AS d_total, if(startsWith(Attributes['status_code'], '5'), greatest(max(Value) - min(Value), 0), 0) AS d_5xx FROM default.otel_metrics_sum WHERE $__timeFilter(TimeUnix) AND MetricName IN ('litellm_proxy_total_requests_metric_total', 'litellm_proxy_total_requests_metric') GROUP BY cityHash64(ResourceAttributes, Attributes) )"
+            },
+            {
+              "displayName": "[P1] LiteLLM \u2014 Model Deployment in Outage State",
+              "severity": "p1",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "above",
+              "threshold": 1,
+              "tags": [
+                "gitops-managed",
+                "p1",
+                "cat-1-ai-gateway",
+                "litellm",
+                "models"
+              ],
+              "note": "One or more LiteLLM upstream model deployments has reported failure/outage state (litellm_deployment_state >= 2) for 10m.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT toFloat64(countIf(latest_state >= 2)) AS value FROM ( SELECT argMax(Value, TimeUnix) AS latest_state FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName = 'litellm_deployment_state' GROUP BY Attributes['litellm_model_name'], Attributes['model_id'] )"
+            },
+            {
+              "displayName": "[P2] LiteLLM \u2014 High Time-To-First-Token (Avg > 10s)",
+              "severity": "p2",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 3,
+              "thresholdType": "above_exclusive",
+              "threshold": 10,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-1-ai-gateway",
+                "litellm",
+                "latency"
+              ],
+              "note": "Average upstream LLM Time-To-First-Token exceeded 10s across 3 consecutive 5m windows (>= 5 completions/window).",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT if(sum(d_cnt) < 5, 0.0, sum(d_sum) / sum(d_cnt)) AS value FROM ( SELECT greatest(max(Sum) - min(Sum), 0) AS d_sum, greatest(toFloat64(max(Count)) - toFloat64(min(Count)), 0) AS d_cnt FROM default.otel_metrics_histogram WHERE $__timeFilter(TimeUnix) AND MetricName IN ('litellm_llm_api_time_to_first_token_metric', 'litellm_llm_api_time_to_first_token_metric_seconds') GROUP BY cityHash64(ResourceAttributes, Attributes) )"
+            },
+            {
+              "displayName": "[P2] LiteLLM \u2014 Lago Billing / Callback Logging Failures",
+              "severity": "p2",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 1,
+              "thresholdType": "above",
+              "threshold": 1,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-1-ai-gateway",
+                "litellm",
+                "billing"
+              ],
+              "note": "LiteLLM recorded >= 1 callback logging failure (litellm_callback_logging_failures_metric_total), risking missed Lago usage metering or OTel spans.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT ifNull(sum(d_fail), 0.0) AS value FROM ( SELECT greatest(max(Value) - min(Value), 0) AS d_fail FROM default.otel_metrics_sum WHERE $__timeFilter(TimeUnix) AND MetricName IN ('litellm_callback_logging_failures_metric_total', 'litellm_callback_logging_failures_metric') GROUP BY cityHash64(ResourceAttributes, Attributes) )"
+            },
+            {
+              "displayName": "[P2] LiteLLM \u2014 Provider Cooldown / Rate-Limit Spike",
+              "severity": "p2",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "above",
+              "threshold": 3,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-1-ai-gateway",
+                "litellm",
+                "ratelimit"
+              ],
+              "note": "LiteLLM placed upstream deployments into cooldown >= 3 times per 5m across 2 consecutive windows (typically HTTP 429 or upstream 5xx).",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT ifNull(sum(d_cd), 0.0) AS value FROM ( SELECT greatest(max(Value) - min(Value), 0) AS d_cd FROM default.otel_metrics_sum WHERE $__timeFilter(TimeUnix) AND MetricName IN ('litellm_deployment_cooled_down_total', 'litellm_deployment_cooled_down') GROUP BY cityHash64(ResourceAttributes, Attributes) )"
+            },
+            {
+              "displayName": "[P1] Zuplo Proxy \u2014 Gateway 5xx Error Spike",
+              "severity": "p1",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 1,
+              "thresholdType": "above",
+              "threshold": 5,
+              "tags": [
+                "gitops-managed",
+                "p1",
+                "cat-1-ai-gateway",
+                "zuplo-proxy",
+                "5xx"
+              ],
+              "note": "Zuplo nginx proxy logged >= 5 HTTP 5xx responses in 5m across api/platform/mcp endpoints.",
+              "kind": "builder_count",
+              "sourceKind": "log",
+              "where": "(ServiceName:zuplo-proxy OR ResourceAttributes.k8s.deployment.name:zuplo-proxy) AND (Body:*\"status\":500* OR Body:*\"status\":502* OR Body:*\"status\":503* OR Body:*\"status\":504*)"
+            },
+            {
+              "displayName": "[P1] Health Check \u2014 PublicAI Router Model Down",
+              "severity": "p1",
+              "enabled": false,
+              "requires_health_check": true,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "above",
+              "threshold": 1,
+              "tags": [
+                "gitops-managed",
+                "p1",
+                "cat-1-ai-gateway",
+                "health-check",
+                "router"
+              ],
+              "note": "Synthetic health-check probe failed (publicai_router_model_test_success == 0) for >= 1 model on the PublicAI LiteLLM Router for 10m.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT toFloat64(countIf(latest_ok < 1)) AS value FROM ( SELECT argMax(Value, TimeUnix) AS latest_ok FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName = 'publicai_router_model_test_success' GROUP BY Attributes['model'] )"
+            },
+            {
+              "displayName": "[P1] Health Check \u2014 Zuplo Public API Model Down",
+              "severity": "p1",
+              "enabled": false,
+              "requires_health_check": true,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "above",
+              "threshold": 1,
+              "tags": [
+                "gitops-managed",
+                "p1",
+                "cat-1-ai-gateway",
+                "health-check",
+                "zuplo"
+              ],
+              "note": "End-to-end synthetic probe through Zuplo API Gateway failed (zuplo_model_test_success == 0) for >= 1 model for 10m.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT toFloat64(countIf(latest_ok < 1)) AS value FROM ( SELECT argMax(Value, TimeUnix) AS latest_ok FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName = 'zuplo_model_test_success' GROUP BY Attributes['model'] )"
+            },
+            {
+              "displayName": "[P2] Health Check \u2014 Upstream Supplier Model Failing",
+              "severity": "p2",
+              "enabled": false,
+              "requires_health_check": true,
+              "interval": "5m",
+              "numConsecutiveWindows": 3,
+              "thresholdType": "above",
+              "threshold": 1,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-1-ai-gateway",
+                "health-check",
+                "suppliers"
+              ],
+              "note": "Direct upstream supplier probe failed (suppliers_model_test_success == 0) for >= 1 supplier endpoint across 3 consecutive 5m windows.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT toFloat64(countIf(latest_ok < 1)) AS value FROM ( SELECT argMax(Value, TimeUnix) AS latest_ok FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName = 'suppliers_model_test_success' GROUP BY Attributes['supplier'], Attributes['model'] )"
+            },
+            {
+              "displayName": "[P1] Lago API \u2014 5xx Availability Below 99%",
+              "severity": "p1",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "below",
+              "threshold": 0.99,
+              "tags": [
+                "gitops-managed",
+                "p1",
+                "cat-2-billing",
+                "lago",
+                "availability"
+              ],
+              "note": "Lago Billing Rails API 5xx-free availability dropped below 99% for 10m (with >= 5 requests/window). Check Lago SRE dashboard.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT if(sum(d_total) < 5, 1.0, 1.0 - (sum(d_5xx) / sum(d_total))) AS value FROM ( SELECT greatest(max(Value) - min(Value), 0) AS d_total, if(startsWith(Attributes['status'], '5'), greatest(max(Value) - min(Value), 0), 0) AS d_5xx FROM default.otel_metrics_sum WHERE $__timeFilter(TimeUnix) AND MetricName IN ('rails_requests_total', 'rails_requests') GROUP BY cityHash64(ResourceAttributes, Attributes) )"
+            },
+            {
+              "displayName": "[P1] Lago Sidekiq \u2014 Worker Process Missing (< 6)",
+              "severity": "p1",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "below",
+              "threshold": 6,
+              "tags": [
+                "gitops-managed",
+                "p1",
+                "cat-2-billing",
+                "lago",
+                "sidekiq"
+              ],
+              "note": "Connected Lago Sidekiq worker processes dropped below the expected 6 (worker, billing, clock, events, payment, webhook) for 10m.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT if(count() = 0, 6.0, max(Value)) AS value FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName = 'sidekiq_processes'"
+            },
+            {
+              "displayName": "[P2] Lago Sidekiq \u2014 Queue Backlog Latency > 5m",
+              "severity": "p2",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "above_exclusive",
+              "threshold": 300,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-2-billing",
+                "lago",
+                "sidekiq"
+              ],
+              "note": "Oldest unworked Lago Sidekiq job (sidekiq_queue_latency_seconds) has been queued > 300s (5 minutes) for 10m.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT ifNull(max(Value), 0.0) AS value FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName = 'sidekiq_queue_latency_seconds'"
+            },
+            {
+              "displayName": "[P2] Lago Sidekiq \u2014 Retry or Dead Jobs Spike (> 10)",
+              "severity": "p2",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "above_exclusive",
+              "threshold": 10,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-2-billing",
+                "lago",
+                "sidekiq"
+              ],
+              "note": "Combined Sidekiq retry + dead-letter queue size exceeded 10 jobs for 10m (check Stripe webhook/payment errors or Postgres deadlocks).",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT ifNull(sum(latest_val), 0.0) AS value FROM ( SELECT argMax(Value, TimeUnix) AS latest_val FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName IN ('sidekiq_retry_jobs', 'sidekiq_dead_jobs') GROUP BY MetricName )"
+            },
+            {
+              "displayName": "[P1] Lago \u2014 Payment or Webhook Worker Error Spike",
+              "severity": "p1",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 1,
+              "thresholdType": "above",
+              "threshold": 3,
+              "tags": [
+                "gitops-managed",
+                "p1",
+                "cat-2-billing",
+                "lago",
+                "payments"
+              ],
+              "note": "Lago payment-worker or webhook-worker emitted >= 3 error logs in 5m (investigate Stripe checkout/top-up settlement or Zuplo webhook delivery).",
+              "kind": "builder_count",
+              "sourceKind": "log",
+              "where": "(ServiceName:lago-payment-worker OR ServiceName:lago-webhook-worker OR ServiceName:platform-payment-worker OR ServiceName:platform-webhook-worker) AND (SeverityText:error OR SeverityText:fatal OR Body:*ERROR*)"
+            },
+            {
+              "displayName": "[P1] OpenWebUI \u2014 Server Error Traces Spike",
+              "severity": "p1",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 1,
+              "thresholdType": "above",
+              "threshold": 5,
+              "tags": [
+                "gitops-managed",
+                "p1",
+                "cat-3-chat",
+                "open-webui",
+                "5xx"
+              ],
+              "note": "OpenWebUI recorded >= 5 failed OTel server/DB/upstream spans in 5m. Inspect OpenWebUI dashboard traces.",
+              "kind": "builder_count",
+              "sourceKind": "trace",
+              "where": "ServiceName:open-webui AND (StatusCode:Error OR StatusCode:STATUS_CODE_ERROR)"
+            },
+            {
+              "displayName": "[P2] OpenWebUI \u2014 High HTTP Latency (Avg > 5s)",
+              "severity": "p2",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "above_exclusive",
+              "threshold": 5000,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-3-chat",
+                "open-webui",
+                "latency"
+              ],
+              "note": "OpenWebUI FastAPI average HTTP server duration exceeded 5000ms for 10m (with >= 5 requests/window).",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT if(sum(d_cnt) < 5, 0.0, sum(d_sum) / sum(d_cnt)) AS value FROM ( SELECT greatest(max(Sum) - min(Sum), 0) AS d_sum, greatest(toFloat64(max(Count)) - toFloat64(min(Count)), 0) AS d_cnt FROM default.otel_metrics_histogram WHERE $__timeFilter(TimeUnix) AND ServiceName = 'open-webui' AND MetricName IN ('http.server.duration', 'http_server_duration_milliseconds') GROUP BY cityHash64(ResourceAttributes, Attributes) )"
+            },
+            {
+              "displayName": "[P2] OpenWebUI \u2014 Auth / OAuth Login Failure Spike",
+              "severity": "p2",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 1,
+              "thresholdType": "above",
+              "threshold": 15,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-3-chat",
+                "open-webui",
+                "auth"
+              ],
+              "note": "Spike in OpenWebUI OAuth / OIDC authentication errors (>= 15 in 5m). Check Cognito / Auth0 OIDC client configuration.",
+              "kind": "builder_count",
+              "sourceKind": "log",
+              "where": "(ServiceName:open-webui OR ServiceName:openwebui) AND (Body:*oauth* OR Body:*OAuth* OR Body:*OIDC* OR Body:*Invalid token*) AND (SeverityText:error OR SeverityText:warn OR Body:*ERROR*)"
+            },
+            {
+              "displayName": "[P2] Apache Tika \u2014 Document Extraction Error Spike",
+              "severity": "p2",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "15m",
+              "numConsecutiveWindows": 1,
+              "thresholdType": "above",
+              "threshold": 5,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-3-chat",
+                "tika",
+                "rag"
+              ],
+              "note": "Apache Tika document parser recorded >= 5 failed extraction traces in 15m (check Tika JVM heap / malformed PDF uploads).",
+              "kind": "builder_count",
+              "sourceKind": "trace",
+              "where": "ServiceName:tika AND (StatusCode:Error OR StatusCode:STATUS_CODE_ERROR)"
+            },
+            {
+              "displayName": "[P2] Status Page \u2014 Unhandled Server Request Errors",
+              "severity": "p2",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 1,
+              "thresholdType": "above",
+              "threshold": 3,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-3-chat",
+                "status-page",
+                "errors"
+              ],
+              "note": "Public AI Status Page Next.js server emitted >= 3 unhandled request error spans in 5m.",
+              "kind": "builder_count",
+              "sourceKind": "trace",
+              "where": "ServiceName:status-dashboard AND (StatusCode:Error OR StatusCode:STATUS_CODE_ERROR)"
+            },
+            {
+              "displayName": "[P2] SearXNG \u2014 Web Search Engine Failure Spike",
+              "severity": "p2",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "15m",
+              "numConsecutiveWindows": 1,
+              "thresholdType": "above",
+              "threshold": 20,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-3-chat",
+                "searxng",
+                "search"
+              ],
+              "note": "SearXNG metasearch logged >= 20 upstream search engine errors/suspensions in 15m.",
+              "kind": "builder_count",
+              "sourceKind": "log",
+              "where": "ServiceName:searxng AND (SeverityText:error OR Body:*CAPTCHA* OR Body:*TooManyRequests* OR Body:* suspended*)"
+            },
+            {
+              "displayName": "[P1] Kubernetes \u2014 Pod CrashLoop / Frequent Restarts (>= 3 in 15m)",
+              "severity": "p1",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "15m",
+              "numConsecutiveWindows": 1,
+              "thresholdType": "above",
+              "threshold": 3,
+              "tags": [
+                "gitops-managed",
+                "p1",
+                "cat-4-k8s-infra",
+                "kubernetes",
+                "crashloop"
+              ],
+              "note": "A container restarted >= 3 times within 15 minutes. Open Kubernetes Resources (SRE) dashboard to inspect the crashing pod & OOM/error logs.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT ifNull(max(restarts_delta), 0.0) AS value FROM ( SELECT greatest(max(Value) - min(Value), 0) AS restarts_delta FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName IN ('k8s.container.restarts', 'k8s_container_restarts') GROUP BY ResourceAttributes['k8s.namespace.name'], ResourceAttributes['k8s.pod.name'], ResourceAttributes['k8s.container.name'] )"
+            },
+            {
+              "displayName": "[P1] Kubernetes \u2014 Deployment Below Desired Replicas",
+              "severity": "p1",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "above",
+              "threshold": 1,
+              "tags": [
+                "gitops-managed",
+                "p1",
+                "cat-4-k8s-infra",
+                "kubernetes",
+                "availability"
+              ],
+              "note": "One or more Kubernetes Deployments has had fewer available replicas than desired for >= 10 minutes (excludes brief normal rolling deploys).",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT toFloat64(countIf(desired > available)) AS value FROM ( SELECT maxIf(latest_v, m_type = 'desired') AS desired, maxIf(latest_v, m_type = 'available') AS available FROM ( SELECT ResourceAttributes['k8s.namespace.name'] AS ns, ResourceAttributes['k8s.deployment.name'] AS dep, if(MetricName IN ('k8s.deployment.desired', 'k8s_deployment_desired'), 'desired', 'available') AS m_type, argMax(Value, TimeUnix) AS latest_v FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName IN ('k8s.deployment.desired', 'k8s_deployment_desired', 'k8s.deployment.available', 'k8s_deployment_available') GROUP BY ns, dep, m_type ) GROUP BY ns, dep )"
+            },
+            {
+              "displayName": "[P2] Kubernetes \u2014 Container Memory > 88% of Limit (OOM Risk)",
+              "severity": "p2",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "above_exclusive",
+              "threshold": 0.88,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-4-k8s-infra",
+                "kubernetes",
+                "oom-risk"
+              ],
+              "note": "A container has sustained memory working set above 88% of its Kubernetes memory limit for 10m. Check Top 15 Containers Memory % of Limit on Kubernetes Resources (SRE).",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT ifNull(max(if(mem_limit > 0, mem_ws / mem_limit, 0.0)), 0.0) AS value FROM ( SELECT maxIf(latest_v, m_type = 'ws') AS mem_ws, maxIf(latest_v, m_type = 'lim') AS mem_limit FROM ( SELECT ResourceAttributes['k8s.namespace.name'] AS ns, ResourceAttributes['k8s.pod.name'] AS pod, ResourceAttributes['k8s.container.name'] AS cnt, if(MetricName IN ('container.memory.working_set', 'container_memory_working_set_bytes'), 'ws', 'lim') AS m_type, argMax(Value, TimeUnix) AS latest_v FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName IN ('container.memory.working_set', 'container_memory_working_set_bytes', 'k8s.container.memory_limit', 'k8s_container_memory_limit_bytes') GROUP BY ns, pod, cnt, m_type ) GROUP BY ns, pod, cnt )"
+            },
+            {
+              "displayName": "[P1] EKS Nodes \u2014 Node NotReady or Under Kernel Pressure",
+              "severity": "p1",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "above",
+              "threshold": 1,
+              "tags": [
+                "gitops-managed",
+                "p1",
+                "cat-4-k8s-infra",
+                "nodes",
+                "eks"
+              ],
+              "note": "An EKS worker node is NotReady or reporting MemoryPressure, DiskPressure, PIDPressure, or NetworkUnavailable for 10m.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT toFloat64(countIf( (m_name IN ('k8s.node.condition_ready', 'k8s_node_condition_ready') AND latest_v < 1) OR (m_name NOT IN ('k8s.node.condition_ready', 'k8s_node_condition_ready') AND latest_v >= 1) )) AS value FROM ( SELECT ResourceAttributes['k8s.node.name'] AS node, MetricName AS m_name, argMax(Value, TimeUnix) AS latest_v FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName IN ( 'k8s.node.condition_ready', 'k8s_node_condition_ready', 'k8s.node.condition_memory_pressure', 'k8s_node_condition_memory_pressure', 'k8s.node.condition_disk_pressure', 'k8s_node_condition_disk_pressure', 'k8s.node.condition_pid_pressure', 'k8s_node_condition_pid_pressure', 'k8s.node.condition_network_unavailable', 'k8s_node_condition_network_unavailable' ) GROUP BY node, m_name )"
+            },
+            {
+              "displayName": "[P2] EKS Nodes \u2014 Host Filesystem Disk Usage > 85%",
+              "severity": "p2",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "above_exclusive",
+              "threshold": 0.85,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-4-k8s-infra",
+                "nodes",
+                "disk"
+              ],
+              "note": "An EKS node filesystem exceeded 85% disk usage for 10m (kubelet image GC / pod eviction threshold). Inspect Node & Infrastructure (SRE) dashboard.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT ifNull(max(if((u + f) > 0, u / (u + f), 0.0)), 0.0) AS value FROM ( SELECT sumIf(latest_v, st = 'used') AS u, sumIf(latest_v, st = 'free') AS f FROM ( SELECT coalesce(nullIf(ResourceAttributes['k8s.node.name'], ''), ResourceAttributes['host.name']) AS node, Attributes['mountpoint'] AS mp, Attributes['state'] AS st, argMax(Value, TimeUnix) AS latest_v FROM default.otel_metrics_sum WHERE $__timeFilter(TimeUnix) AND MetricName IN ('system.filesystem.usage', 'system_filesystem_usage_bytes') AND Attributes['state'] IN ('used', 'free') GROUP BY node, mp, st ) GROUP BY node, mp )"
+            },
+            {
+              "displayName": "[P2] GitOps & Hooks \u2014 Argo CD App Degraded or Helper Job Failed",
+              "severity": "p2",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "above",
+              "threshold": 1,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-4-k8s-infra",
+                "argocd",
+                "gitops"
+              ],
+              "note": "An Argo CD Application is Degraded or a post-upgrade helper Job (lago-catalog-syncer / openwebui-config-syncer) failed its last run.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT toFloat64( countIf(m_name = 'helper_job_last_run_status' AND latest_v < 1) + countIf(m_name = 'argocd_app_info' AND health = 'Degraded' AND latest_v >= 1) ) AS value FROM ( SELECT MetricName AS m_name, Attributes['job'] AS job_name, Attributes['name'] AS app_name, Attributes['health_status'] AS health, argMax(Value, TimeUnix) AS latest_v FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName IN ('helper_job_last_run_status', 'argocd_app_info') GROUP BY m_name, job_name, app_name, health )"
+            },
+            {
+              "displayName": "[P1] ClickStack \u2014 ClickHouse Data Volume > 80% Full",
+              "severity": "p1",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "above_exclusive",
+              "threshold": 0.8,
+              "tags": [
+                "gitops-managed",
+                "p1",
+                "cat-5-observability",
+                "clickhouse",
+                "disk"
+              ],
+              "note": "ClickHouse data volume exceeded 80% utilization for 10m. Expand ClickHouse PVC or lower retention TTLs in clickstack-values.yaml before writes halt.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT if(tot <= 0, 0.0, 1.0 - (avail / tot)) AS value FROM ( SELECT minIf(Value, MetricName = 'ClickHouseAsyncMetrics_FilesystemMainPathAvailableBytes') AS avail, maxIf(Value, MetricName = 'ClickHouseAsyncMetrics_FilesystemMainPathTotalBytes') AS tot FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName IN ( 'ClickHouseAsyncMetrics_FilesystemMainPathAvailableBytes', 'ClickHouseAsyncMetrics_FilesystemMainPathTotalBytes' ) )"
+            },
+            {
+              "displayName": "[P2] ClickStack \u2014 OTel Collector Export Failures or Dropped Telemetry",
+              "severity": "p2",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "5m",
+              "numConsecutiveWindows": 2,
+              "thresholdType": "above_exclusive",
+              "threshold": 0,
+              "tags": [
+                "gitops-managed",
+                "p2",
+                "cat-5-observability",
+                "otel-collector",
+                "drops"
+              ],
+              "note": "ClickStack OTel Collector reported failed ClickHouse/PromQL exports or memory_limiter refused spans/logs/metrics across 2 consecutive 5m windows.",
+              "kind": "sql_number",
+              "sqlTemplate": "SELECT ifNull(sum(d_drop), 0.0) AS value FROM ( SELECT greatest(max(Value) - min(Value), 0) AS d_drop FROM default.otel_metrics_sum WHERE $__timeFilter(TimeUnix) AND ( startsWith(MetricName, 'otelcol_exporter_send_failed_') OR startsWith(MetricName, 'otelcol_processor_refused_') ) GROUP BY MetricName, cityHash64(ResourceAttributes, Attributes) )"
+            }
+          ]
+        }
+      sync_alerts.py: |
+        #!/usr/bin/env python3
+        """
+        Idempotent GitOps reconciler for ClickStack (HyperDX v2) Slack webhooks and SRE alerts.
+        Authenticates via HYPERDX_PERSONAL_API_KEY or ADMIN_EMAIL/ADMIN_PASSWORD session login,
+        dynamically resolves team connection/source IDs, upserts Slack webhooks and alerts,
+        and mutes/unmutes health-check alerts according to ENABLE_HEALTH_CHECK_ALERTS.
+        """
+
+        import http.cookiejar
+        import json
+        import os
+        import sys
+        import time
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+
+        API_BASE = os.environ.get("CLICKSTACK_API_URL", "http://clickstack-app.clickstack.svc.cluster.local:8000").rstrip("/")
+        FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://clickstack.ai-staging.chat").strip()
+        CONFIG_PATH = os.environ.get("ALERTS_CONFIG_PATH", "/etc/clickstack-alerts/alerts.json")
+        ENABLE_HEALTH_CHECK = os.environ.get("ENABLE_HEALTH_CHECK_ALERTS", "false").strip().lower() in ("1", "true", "yes", "on")
+        SILENCE_UNTIL = "2099-01-01T00:00:00.000Z"
+        PLACEHOLDER = "placeholder-replace-in-console"
+
+
+        def is_valid_secret(val):
+            v = (val or "").strip()
+            return bool(v) and v != PLACEHOLDER
+
+
+        def wait_for_ready(timeout_s=90):
+            deadline = time.time() + timeout_s
+            while time.time() < deadline:
+                try:
+                    with urllib.request.urlopen(f"{API_BASE}/ready", timeout=5) as resp:
+                        if resp.status == 200:
+                            return True
+                except Exception:
+                    pass
+                time.sleep(2)
+            return False
+
+
+        class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+            def http_error_302(self, req, fp, code, msg, headers):
+                return fp
+
+            http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+        def obtain_api_key():
+            explicit_key = os.environ.get("HYPERDX_PERSONAL_API_KEY", "").strip()
+            if is_valid_secret(explicit_key):
+                print("Using explicit HYPERDX_PERSONAL_API_KEY from secret.")
+                return explicit_key
+
+            email = os.environ.get("ADMIN_EMAIL", "").strip()
+            password = os.environ.get("ADMIN_PASSWORD", "").strip()
+            if not (is_valid_secret(email) and is_valid_secret(password)):
+                print("Neither HYPERDX_PERSONAL_API_KEY nor valid ADMIN_EMAIL/ADMIN_PASSWORD configured; skipping alert sync.")
+                return None
+
+            fe_parsed = urllib.parse.urlparse(FRONTEND_URL)
+            fe_host = fe_parsed.netloc or "localhost:3000"
+            fe_proto = (fe_parsed.scheme or "https").rstrip(":")
+
+            # Express sets Secure + Domain=<FRONTEND_URL host> on connect.sid when FRONTEND_URL is https://.
+            # Extract the Set-Cookie header directly on internal cluster HTTP using X-Forwarded-Proto.
+            opener = urllib.request.build_opener(NoRedirectHandler())
+            login_body = json.dumps({"email": email, "password": password}).encode("utf-8")
+            login_req = urllib.request.Request(
+                f"{API_BASE}/login/password",
+                data=login_body,
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "Host": fe_host,
+                    "X-Forwarded-Proto": fe_proto,
+                },
+            )
+            resp = opener.open(login_req, timeout=15)
+            raw_cookies = resp.headers.get_all("Set-Cookie") or []
+            cookie_pairs = [c.split(";", 1)[0].strip() for c in raw_cookies if "=" in c.split(";", 1)[0]]
+            if not cookie_pairs:
+                raise RuntimeError(f"Login succeeded with HTTP {resp.status} but no session cookie was returned.")
+
+            me_req = urllib.request.Request(
+                f"{API_BASE}/me",
+                method="GET",
+                headers={
+                    "Accept": "application/json",
+                    "Host": fe_host,
+                    "X-Forwarded-Proto": fe_proto,
+                    "Cookie": "; ".join(cookie_pairs),
+                },
+            )
+            with opener.open(me_req, timeout=15) as me_resp:
+                me_data = json.loads(me_resp.read().decode("utf-8"))
+                access_key = (me_data.get("accessKey") or "").strip()
+                if not access_key:
+                    raise RuntimeError("Authenticated /me response did not include an accessKey.")
+                print(f"Authenticated via admin session ({email}) and retrieved Personal API Access Key.")
+                return access_key
+
+
+        def api_v2(method, path, api_key, payload=None):
+            url = f"{API_BASE}/api/v2{path}"
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Accept": "application/json",
+            }
+            data = None
+            if payload is not None:
+                data = json.dumps(payload).encode("utf-8")
+                headers["Content-Type"] = "application/json"
+            for attempt in range(4):
+                req = urllib.request.Request(url, data=data, method=method, headers=headers)
+                try:
+                    with urllib.request.urlopen(req, timeout=20) as resp:
+                        raw = resp.read().decode("utf-8")
+                        return resp.status, (json.loads(raw) if raw.strip() else {})
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 429 and attempt < 3:
+                        retry_s = int(exc.headers.get("Retry-After", "5"))
+                        time.sleep(max(retry_s, 2))
+                        continue
+                    err_body = exc.read().decode("utf-8", errors="replace")
+                    raise RuntimeError(f"{method} /api/v2{path} failed with HTTP {exc.code}: {err_body}") from exc
+
+
+        def resolve_webhooks(api_key, webhook_defs):
+            fallback_url = os.environ.get("ALERT_SLACK_WEBHOOK_URL", "").strip()
+            p1_url = os.environ.get("ALERT_SLACK_WEBHOOK_P1_URL", "").strip() or fallback_url
+            p2_url = os.environ.get("ALERT_SLACK_WEBHOOK_P2_URL", "").strip() or fallback_url or p1_url
+
+            if not is_valid_secret(p1_url):
+                print(
+                    "No Slack webhook URL configured yet in clickstack-eso-secrets "
+                    "(set ALERT_SLACK_WEBHOOK_URL, or ALERT_SLACK_WEBHOOK_P1_URL + ALERT_SLACK_WEBHOOK_P2_URL "
+                    "in AWS Secrets Manager secret staging/aichat/clickstack/secrets). Exiting cleanly."
+                )
+                return None
+
+            if not is_valid_secret(p2_url):
+                p2_url = p1_url
+
+            _, existing_resp = api_v2("GET", "/webhooks", api_key)
+            existing_by_name = {
+                (w.get("service"), w.get("name")): w
+                for w in (existing_resp.get("data") or [])
+            }
+
+            urls_by_tier = {"p1": p1_url, "p2": p2_url}
+            ids_by_tier = {}
+
+            for tier, wdef in webhook_defs.items():
+                body = {
+                    "name": wdef["name"],
+                    "service": "slack",
+                    "url": urls_by_tier[tier],
+                    "description": wdef["description"],
+                }
+                key = ("slack", wdef["name"])
+                if key in existing_by_name:
+                    wid = existing_by_name[key]["id"]
+                    api_v2("PUT", f"/webhooks/{wid}", api_key, body)
+                    print(f"Updated Slack webhook [{tier.upper()}]: {wdef['name']} (id={wid})")
+                    ids_by_tier[tier] = wid
+                else:
+                    _, created = api_v2("POST", "/webhooks", api_key, body)
+                    wid = created["data"]["id"]
+                    print(f"Created Slack webhook [{tier.upper()}]: {wdef['name']} (id={wid})")
+                    ids_by_tier[tier] = wid
+
+            return ids_by_tier
+
+
+        def build_alert_payload(rule, webhook_ids, connection_id, sources_by_kind):
+            sev = rule["severity"]
+            webhook_id = webhook_ids.get(sev) or webhook_ids["p2"]
+
+            if rule["kind"] == "sql_number":
+                chart_config = {
+                    "name": rule["displayName"],
+                    "configType": "sql",
+                    "displayType": "number",
+                    "connectionId": connection_id,
+                    "sourceId": sources_by_kind["metric"],
+                    "sqlTemplate": rule["sqlTemplate"],
+                }
+            elif rule["kind"] == "builder_count":
+                src_id = sources_by_kind[rule["sourceKind"]]
+                chart_config = {
+                    "name": rule["displayName"],
+                    "displayType": "line",
+                    "sourceId": src_id,
+                    "select": [
+                        {
+                            "aggFn": "count",
+                            "where": rule["where"],
+                            "whereLanguage": "lucene",
+                        }
+                    ],
+                }
+            else:
+                raise ValueError(f"Unsupported rule kind: {rule['kind']}")
+
+            return {
+                "displayName": rule["displayName"],
+                "name": rule["displayName"],
+                "source": "inline",
+                "chartConfig": chart_config,
+                "interval": rule["interval"],
+                "thresholdType": rule["thresholdType"],
+                "threshold": rule["threshold"],
+                "numConsecutiveWindows": rule.get("numConsecutiveWindows", 1),
+                "tags": rule["tags"],
+                "note": rule["note"],
+                "channels": [{"type": "webhook", "webhookId": webhook_id}],
+            }
+
+
+        def main():
+            with open(CONFIG_PATH, "r", encoding="utf-8") as fh:
+                catalog = json.load(fh)
+
+            if not wait_for_ready():
+                print("ClickStack API did not become /ready within timeout.", file=sys.stderr)
+                sys.exit(1)
+
+            api_key = obtain_api_key()
+            if not api_key:
+                sys.exit(0)
+
+            webhook_ids = resolve_webhooks(api_key, catalog["webhooks"])
+            if not webhook_ids:
+                sys.exit(0)
+
+            _, conns_resp = api_v2("GET", "/connections", api_key)
+            conns = conns_resp.get("data") or []
+            if not conns:
+                raise RuntimeError("No ClickHouse connections found in /api/v2/connections.")
+            connection_id = next((c["id"] for c in conns if c.get("name") == "Local ClickHouse"), conns[0]["id"])
+
+            _, srcs_resp = api_v2("GET", "/sources", api_key)
+            sources_by_kind = {}
+            for s in (srcs_resp.get("data") or []):
+                k = s.get("kind")
+                if k and k not in sources_by_kind:
+                    sources_by_kind[k] = s["id"]
+
+            for req_kind in ("log", "trace", "metric"):
+                if req_kind not in sources_by_kind:
+                    raise RuntimeError(f"Required source kind '{req_kind}' missing from /api/v2/sources: {sources_by_kind}")
+
+            _, alerts_resp = api_v2("GET", "/alerts?limit=1000", api_key)
+            existing_by_name = {
+                a.get("displayName"): a
+                for a in (alerts_resp.get("data") or [])
+                if a.get("displayName")
+            }
+
+            created_cnt = 0
+            updated_cnt = 0
+            muted_cnt = 0
+            active_cnt = 0
+
+            for rule in catalog["alerts"]:
+                is_active = bool(rule.get("enabled", True))
+                if rule.get("requires_health_check"):
+                    is_active = ENABLE_HEALTH_CHECK
+
+                payload = build_alert_payload(rule, webhook_ids, connection_id, sources_by_kind)
+                dname = rule["displayName"]
+
+                if dname in existing_by_name:
+                    aid = existing_by_name[dname]["id"]
+                    _, updated_resp = api_v2("PUT", f"/alerts/{aid}", api_key, payload)
+                    current_doc = updated_resp.get("data") or existing_by_name[dname]
+                    updated_cnt += 1
+                else:
+                    _, created_alert = api_v2("POST", "/alerts", api_key, payload)
+                    current_doc = created_alert["data"]
+                    aid = current_doc["id"]
+                    created_cnt += 1
+
+                cur_silenced = current_doc.get("silenced")
+                if not is_active:
+                    if not (isinstance(cur_silenced, dict) and cur_silenced.get("until") == SILENCE_UNTIL):
+                        api_v2("POST", f"/alerts/{aid}/silenced", api_key, {"mutedUntil": SILENCE_UNTIL})
+                    muted_cnt += 1
+                    print(f"  [MUTED/DISABLED] {dname} (id={aid})")
+                else:
+                    if cur_silenced:
+                        api_v2("DELETE", f"/alerts/{aid}/silenced", api_key)
+                    active_cnt += 1
+                    print(f"  [ACTIVE]         {dname} (id={aid})")
+
+            print(
+                f"ClickStack alert sync complete: created={created_cnt}, updated={updated_cnt}, "
+                f"active={active_cnt}, muted_disabled={muted_cnt} (ENABLE_HEALTH_CHECK_ALERTS={ENABLE_HEALTH_CHECK})."
+            )
+
+
+        if __name__ == "__main__":
+            main()
+
+  # Idempotent Argo CD PostSync Job reconciling Slack webhooks and all 28 ClickStack native
+  # SRE alerts via HyperDX /api/v2. Safe no-op until ALERT_SLACK_WEBHOOK_URL (or P1/P2 URLs)
+  # is added to staging/aichat/clickstack/secrets in AWS Secrets Manager.
+  - apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: clickstack-alerts-syncer
+      namespace: clickstack
+      annotations:
+        argocd.argoproj.io/hook: PostSync
+        argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+        argocd.argoproj.io/sync-wave: "2"
+    spec:
+      backoffLimit: 3
+      ttlSecondsAfterFinished: 600
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: sync-alerts
+              image: python:3.12-alpine
+              command: ["python3", "-u", "/etc/clickstack-alerts/sync_alerts.py"]
+              env:
+                - name: CLICKSTACK_API_URL
+                  value: "http://clickstack-app.clickstack.svc.cluster.local:8000"
+                - name: FRONTEND_URL
+                  value: "https://clickstack.ai-staging.chat"
+                - name: ALERTS_CONFIG_PATH
+                  value: "/etc/clickstack-alerts/alerts.json"
+                - name: ENABLE_HEALTH_CHECK_ALERTS
+                  value: "false"
+                - name: ADMIN_EMAIL
+                  valueFrom:
+                    secretKeyRef:
+                      name: clickstack-eso-secrets
+                      key: ADMIN_EMAIL
+                      optional: true
+                - name: ADMIN_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: clickstack-eso-secrets
+                      key: ADMIN_PASSWORD
+                      optional: true
+                - name: HYPERDX_PERSONAL_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: clickstack-eso-secrets
+                      key: HYPERDX_PERSONAL_API_KEY
+                      optional: true
+                - name: ALERT_SLACK_WEBHOOK_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: clickstack-eso-secrets
+                      key: ALERT_SLACK_WEBHOOK_URL
+                      optional: true
+                - name: ALERT_SLACK_WEBHOOK_P1_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: clickstack-eso-secrets
+                      key: ALERT_SLACK_WEBHOOK_P1_URL
+                      optional: true
+                - name: ALERT_SLACK_WEBHOOK_P2_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: clickstack-eso-secrets
+                      key: ALERT_SLACK_WEBHOOK_P2_URL
+                      optional: true
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  cpu: 200m
+                  memory: 192Mi
+              volumeMounts:
+                - name: alerts-config
+                  mountPath: /etc/clickstack-alerts
+                  readOnly: true
+          volumes:
+            - name: alerts-config
+              configMap:
+                name: clickstack-alerts-config
 
   # Enforce 30-day retention TTL on ClickHouse PromQL TimeSeries inner samples table
   # (metrics_ts .inner_id.samples.* has no built-in TTL by default).
@@ -3367,6 +5468,7 @@ additionalManifests:
           - namespaces
           - namespaces/status
           - nodes
+          - nodes/proxy
           - nodes/spec
           - nodes/stats
           - pods
@@ -3376,6 +5478,11 @@ additionalManifests:
           - resourcequotas
           - services
         verbs: ["get", "list", "watch"]
+      - apiGroups: [""]
+        resources:
+          - nodes/proxy
+          - nodes/stats
+        verbs: ["get", "create"]
       - apiGroups: ["apps"]
         resources:
           - daemonsets
@@ -3450,11 +5557,34 @@ additionalManifests:
                   match_type: regexp
               network: {}
 
+          kubeletstats:
+            collection_interval: 30s
+            auth_type: serviceAccount
+            endpoint: "https://${env:K8S_NODE_IP}:10250"
+            insecure_skip_verify: true
+            metric_groups:
+              - node
+              - pod
+              - container
+              - volume
+            extra_metadata_labels:
+              - container.id
+              - k8s.volume.type
+
         processors:
           memory_limiter:
             check_interval: 5s
             limit_percentage: 75
             spike_limit_percentage: 20
+
+          resource/node:
+            attributes:
+              - key: k8s.node.name
+                value: "${env:K8S_NODE_NAME}"
+                action: upsert
+              - key: host.name
+                value: "${env:K8S_NODE_NAME}"
+                action: upsert
 
           k8sattributes:
             auth_type: serviceAccount
@@ -3521,9 +5651,13 @@ additionalManifests:
               receivers: [filelog]
               processors: [memory_limiter, k8sattributes, transform/service_name, batch]
               exporters: [otlp]
-            metrics:
+            metrics/host:
               receivers: [hostmetrics]
-              processors: [memory_limiter, batch]
+              processors: [memory_limiter, resource/node, batch]
+              exporters: [otlp]
+            metrics/kubelet:
+              receivers: [kubeletstats]
+              processors: [memory_limiter, k8sattributes, resource/node, batch]
               exporters: [otlp]
 
   - apiVersion: apps/v1
@@ -3541,6 +5675,8 @@ additionalManifests:
         metadata:
           labels:
             app.kubernetes.io/name: clickstack-log-agent
+          annotations:
+            clickstack.publicai.co/agent-config-rev: "2"
         spec:
           serviceAccountName: clickstack-log-agent
           tolerations:
@@ -3560,6 +5696,10 @@ additionalManifests:
                   valueFrom:
                     fieldRef:
                       fieldPath: spec.nodeName
+                - name: K8S_NODE_IP
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: status.hostIP
               ports:
                 - name: health
                   containerPort: 13133
