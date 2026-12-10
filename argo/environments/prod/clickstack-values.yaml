@@ -5767,6 +5767,7 @@ additionalManifests:
               # Prevent self-ingestion feedback loops on collector pods
               - /var/log/pods/clickstack_*otel-collector*/*/*.log
               - /var/log/pods/clickstack_clickstack-log-agent*/*/*.log
+              - /var/log/pods/clickstack_clickstack-k8s-events*/*/*.log
             start_at: end
             include_file_path: true
             include_file_name: false
@@ -5981,3 +5982,131 @@ additionalManifests:
             - name: hostfs
               hostPath:
                 path: /
+
+  # Single-replica Kubernetes Warning Events collector (`k8sobjects` receiver -> `ServiceName="k8s-events"` in `otel_logs`).
+  # Uses upstream otel/opentelemetry-collector-contrib (since ClickStack's custom otelcol-hyperdx binary omits k8sobjects)
+  # and reuses `clickstack-otel-collector` ServiceAccount (`clickstack-k8s-telemetry-reader` RBAC already grants events.k8s.io watch).
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: clickstack-k8s-events-config
+      namespace: clickstack
+    data:
+      events.yaml: |
+        receivers:
+          k8sobjects:
+            auth_type: serviceAccount
+            objects:
+              - name: events
+                mode: watch
+                group: events.k8s.io
+                exclude_watch_type:
+                  - DELETED
+
+        processors:
+          memory_limiter:
+            check_interval: 5s
+            limit_percentage: 75
+            spike_limit_percentage: 20
+
+          filter/warnings_only:
+            error_mode: ignore
+            logs:
+              log_record:
+                - 'IsMap(body) and IsMap(body["object"]) and body["object"]["type"] != "Warning"'
+
+          transform/k8s_events:
+            error_mode: ignore
+            log_statements:
+              - context: resource
+                statements:
+                  - set(attributes["service.name"], "k8s-events")
+              - context: log
+                statements:
+                  - set(attributes["k8s.event.type"], body["object"]["type"]) where IsMap(body) and IsMap(body["object"]) and body["object"]["type"] != nil
+                  - set(attributes["k8s.event.reason"], body["object"]["reason"]) where IsMap(body) and IsMap(body["object"]) and body["object"]["reason"] != nil
+                  - set(attributes["k8s.namespace.name"], body["object"]["regarding"]["namespace"]) where IsMap(body) and IsMap(body["object"]) and IsMap(body["object"]["regarding"]) and body["object"]["regarding"]["namespace"] != nil
+                  - set(attributes["k8s.object.kind"], body["object"]["regarding"]["kind"]) where IsMap(body) and IsMap(body["object"]) and IsMap(body["object"]["regarding"]) and body["object"]["regarding"]["kind"] != nil
+                  - set(attributes["k8s.object.name"], body["object"]["regarding"]["name"]) where IsMap(body) and IsMap(body["object"]) and IsMap(body["object"]["regarding"]) and body["object"]["regarding"]["name"] != nil
+                  - set(severity_text, "warn")
+                  - set(severity_number, 13)
+                  - set(severity_text, "error") where attributes["k8s.event.reason"] != nil and IsMatch(attributes["k8s.event.reason"], "^(OOMKilling|OOMKilled|Evicted|BackOff|FailedScheduling|FailedMount)$")
+                  - set(severity_number, 17) where severity_text == "error"
+                  - set(body, Concat([body["object"]["reason"], ": ", body["object"]["note"]], "")) where IsMap(body) and IsMap(body["object"]) and body["object"]["reason"] != nil and body["object"]["note"] != nil
+
+          batch:
+            send_batch_size: 256
+            timeout: 3s
+
+        exporters:
+          otlp:
+            endpoint: clickstack-otel-collector.clickstack.svc.cluster.local:4317
+            tls:
+              insecure: true
+
+        extensions:
+          health_check:
+            endpoint: 0.0.0.0:13133
+
+        service:
+          extensions: [health_check]
+          pipelines:
+            logs/k8s_events:
+              receivers: [k8sobjects]
+              processors: [memory_limiter, filter/warnings_only, transform/k8s_events, batch]
+              exporters: [otlp]
+
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: clickstack-k8s-events
+      namespace: clickstack
+      labels:
+        app.kubernetes.io/name: clickstack-k8s-events
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: clickstack-k8s-events
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: clickstack-k8s-events
+          annotations:
+            clickstack.publicai.co/events-config-rev: "1"
+        spec:
+          serviceAccountName: clickstack-otel-collector
+          containers:
+            - name: otel-k8s-events
+              image: otel/opentelemetry-collector-contrib:0.121.0
+              args: ["--config=/etc/otel-events/events.yaml"]
+              ports:
+                - name: health
+                  containerPort: 13133
+              livenessProbe:
+                httpGet:
+                  path: /
+                  port: 13133
+                initialDelaySeconds: 15
+                periodSeconds: 20
+              readinessProbe:
+                httpGet:
+                  path: /
+                  port: 13133
+                initialDelaySeconds: 5
+                periodSeconds: 10
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  cpu: 150m
+                  memory: 192Mi
+              volumeMounts:
+                - name: events-config
+                  mountPath: /etc/otel-events
+                  readOnly: true
+          volumes:
+            - name: events-config
+              configMap:
+                name: clickstack-k8s-events-config
