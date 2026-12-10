@@ -38,7 +38,7 @@ userSync:
   serviceAccount:
     name: listmonk-sync-sa
     roleArn: "arn:aws:iam::901779868336:role/prod-ListmonkSync-IRSA-Role"
-  auth0Domain: "login.publicai.co"
+  auth0Domain: "dev-jyeiymyqbfr1xz21.us.auth0.com"
   cognitoListName: "Chat Users (Cognito)"
   auth0ListName: "API Developers (Auth0)"
   verifiedOnly: true
