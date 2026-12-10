@@ -45,6 +45,26 @@ open-webui:
       limits:
         memory: "6Gi"
         cpu: "1500m"
+    otel:
+      enabled: true
+      tracesEnabled: true
+      metricsEnabled: true
+      logsEnabled: true
+      insecure: true
+      protocol: "grpc"
+      endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4317"
+      serviceName: "open-webui"
+    extraEnv:
+      # Structured user audit logs to stdout (metadata only — no prompt bodies)
+      - name: AUDIT_LOG_LEVEL
+        value: "METADATA"
+      - name: ENABLE_AUDIT_STDOUT
+        value: "true"
+      - name: ENABLE_AUDIT_LOGS_FILE
+        value: "false"
+      # Exclude Kubernetes/ALB health probes from OpenWebUI FastAPI OTel traces
+      - name: OTEL_PYTHON_FASTAPI_EXCLUDED_URLS
+        value: "health,healthz,ready,metrics"
     affinity:
       enabled: true
       hard: false
@@ -71,6 +91,10 @@ open-webui:
     dbPasswordArn: "prod/publicai/database/password"
 
 tika:
+  otel:
+    enabled: true
+    serviceName: "tika"
+    endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
   tika:
     javaOpts: "-Xms256m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
     resources:
@@ -80,3 +104,17 @@ tika:
       limits:
         memory: "2Gi"
         cpu: "1000m"
+
+searxng:
+  metrics:
+    enabled: true
+    password: "pai-prod-searxng-metrics-4a8c"
+  otel:
+    enabled: true
+    serviceName: "searxng"
+    endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+helperJobs:
+  otel:
+    enabled: true
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"

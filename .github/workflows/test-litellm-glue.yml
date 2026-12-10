@@ -1,0 +1,22 @@
+name: LiteLLM glue tests
+
+on:
+  pull_request:
+    paths:
+      - "charts/platform/charts/litellm/custom_auth.py"
+      - "charts/platform/charts/litellm/custom_lago_callback.py"
+      - "charts/platform/charts/litellm/tests/**"
+      - ".github/workflows/test-litellm-glue.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install minimal test dependencies
+        run: pip install pyyaml httpx
+      - name: Run LiteLLM glue unit tests
+        run: python -m unittest discover -s charts/platform/charts/litellm/tests -v

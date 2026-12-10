@@ -38,11 +38,20 @@ litellm:
     redisHostProperty: "LITELLM_REDIS_HOST"
   prometheus:
     enabled: true
+  otel:
+    enabled: true
+    endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4317"
+    protocol: "grpc"
+    serviceName: "litellm"
+    enableMetrics: true
+    captureMessageContent: false
   config:
     general_settings:
       store_prompts_in_spend_logs: false
       maximum_spend_logs_retention_period: "7d"
       maximum_spend_logs_retention_interval: "1d"
+    litellm_settings:
+      turn_off_message_logging: true
 
 lago:
   version: "1.55.0"
@@ -80,11 +89,17 @@ lago:
   api:
     extraEnv:
       LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "10"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-api"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     livenessProbe:
       initialDelaySeconds: 90
   worker:
     extraEnv:
       LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "10"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-worker"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     resources:
       requests:
         memory: "512Mi"
@@ -110,6 +125,9 @@ lago:
       LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "0"
       MALLOC_CONF: "dirty_decay_ms:1000,muzzy_decay_ms:1000,background_thread:true,narenas:2"
       RUBY_GC_HEAP_GROWTH_FACTOR: "1.1"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-billing-worker"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     rails:
       sidekiqConcurrency: 2
     resources:
@@ -137,6 +155,9 @@ lago:
   clock:
     extraEnv:
       SIDEKIQ_CLOCK: "true"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-clock"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     resources:
       requests:
         memory: "384Mi"
@@ -145,6 +166,10 @@ lago:
         memory: "512Mi"
         cpu: "250m"
   clockWorker:
+    extraEnv:
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-clock-worker"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     resources:
       requests:
         memory: "512Mi"
@@ -166,6 +191,10 @@ lago:
                 - chat
               topologyKey: kubernetes.io/hostname
   eventsWorker:
+    extraEnv:
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-events-worker"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     resources:
       requests:
         memory: "512Mi"
@@ -189,6 +218,9 @@ lago:
   paymentWorker:
     extraEnv:
       LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "0"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-payment-worker"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     resources:
       requests:
         memory: "512Mi"
@@ -216,6 +248,10 @@ lago:
     livenessProbe:
       initialDelaySeconds: 90
   webhookWorker:
+    extraEnv:
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-webhook-worker"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     resources:
       requests:
         memory: "512Mi"
@@ -242,6 +278,10 @@ grafana:
 
 healthcheck:
   enabled: true
+  otel:
+    enabled: true
+    serviceName: "health-check"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
   resources:
     requests:
       memory: "256Mi"
@@ -260,6 +300,10 @@ dbInitializer:
 
 modellist:
   enabled: true
+  otel:
+    enabled: true
+    serviceName: "model-list"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
   image:
     repository: "ghcr.io/forpublicai/chat.publicai.co/model-list"
     tag: "sha-4f8522c"
@@ -267,4 +311,17 @@ modellist:
   excludeModels: "cohere,mock"
   secrets:
     manualSecretsName: "prod/publicai/litellm/manual-secrets"
+
+billingCatalog:
+  otel:
+    enabled: true
+    serviceName: "lago-catalog-syncer"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+lagoMetricsExporter:
+  enabled: true
+  otel:
+    enabled: true
+    serviceName: "lago-business-exporter"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
 

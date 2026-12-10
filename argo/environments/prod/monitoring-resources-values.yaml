@@ -11,8 +11,18 @@ argocdNotifications:
 argocdControllerService:
   enabled: true
 
+argocdMetricsServices:
+  enabled: true
+
 healthcheck:
   enabled: true
 
 awsRegion: "eu-central-2"
+
+status:
+  clickstackInternalUrl: "http://clickstack-app.clickstack.svc.cluster.local:3000"
+  otel:
+    enabled: true
+    serviceName: "status-dashboard"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
 
