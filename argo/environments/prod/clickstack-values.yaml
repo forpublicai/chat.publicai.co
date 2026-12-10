@@ -6143,7 +6143,7 @@ additionalManifests:
                   - set(severity_number, 13)
                   - set(severity_text, "error") where attributes["k8s.event.reason"] != nil and IsMatch(attributes["k8s.event.reason"], "^(OOMKilling|OOMKilled|Evicted|BackOff|FailedScheduling|FailedMount)$")
                   - set(severity_number, 17) where severity_text == "error"
-                  - set(body, Concat([body["object"]["reason"], ": ", body["object"]["note"]], "")) where IsMap(body) and IsMap(body["object"]) and body["object"]["reason"] != nil and body["object"]["note"] != nil
+                  - 'set(body, Concat([body["object"]["reason"], ": ", body["object"]["note"]], "")) where IsMap(body) and IsMap(body["object"]) and body["object"]["reason"] != nil and body["object"]["note"] != nil'
 
           batch:
             send_batch_size: 256
@@ -6184,7 +6184,7 @@ additionalManifests:
           labels:
             app.kubernetes.io/name: clickstack-k8s-events
           annotations:
-            clickstack.publicai.co/events-config-rev: "1"
+            clickstack.publicai.co/events-config-rev: "2"
         spec:
           serviceAccountName: clickstack-otel-collector
           containers:
