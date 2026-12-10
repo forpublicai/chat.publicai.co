@@ -261,7 +261,7 @@ clickstack:
                 "select": "",
                 "where": "",
                 "displayType": "markdown",
-                "markdown": "## Model Status Timelines & Live Health\nSeries timelines list every model down the Y-axis (`1` = Operational, `0` = Failing); live status tables & KPIs highlight Green (Operational) vs Red (Failing)."
+                "markdown": "## Model Status & Time to First Token (TTFT)\nEach row pairs the model health timeline (left, Y-axis) with its TTFT line chart (right)."
               }
             },
             {
@@ -329,7 +329,7 @@ clickstack:
               "id": "hc-publicai-router-status",
               "x": 0,
               "y": 6,
-              "w": 24,
+              "w": 12,
               "h": 16,
               "config": {
                 "name": "PublicAI Router Status (Models on Y-Axis)",
@@ -343,52 +343,27 @@ clickstack:
               }
             },
             {
-              "id": "hc-publicai-router-table",
-              "x": 0,
-              "y": 22,
-              "w": 12,
-              "h": 12,
-              "config": {
-                "name": "PublicAI Router — Current Status (Green = OK, Red = Fail)",
-                "description": "Live per-model health status with Green/Red conditional coloring",
-                "configType": "promql",
-                "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": [{ "expression": "min by (model) (publicai_router_model_test_success)", "queryType": "instant" }],
-                "legendTemplate": "{{model}}",
-                "displayType": "table",
-                "colorRules": [
-                  { "operator": "lt", "value": 1, "color": "chart-error", "label": "Failing" },
-                  { "operator": "gte", "value": 1, "color": "chart-success", "label": "Operational" }
-                ],
-                "numberFormat": { "output": "number", "mantissa": 0 }
-              }
-            },
-            {
-              "id": "hc-suppliers-table",
+              "id": "hc-publicai-router-ttft",
               "x": 12,
-              "y": 22,
+              "y": 6,
               "w": 12,
-              "h": 12,
+              "h": 16,
               "config": {
-                "name": "Suppliers — Current Status (Green = OK, Red = Fail)",
-                "description": "Live per-supplier model health status with Green/Red conditional coloring",
+                "name": "PublicAI Router TTFT (s)",
+                "description": "Time to First Token in seconds through PublicAI LiteLLM router",
                 "configType": "promql",
                 "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": [{ "expression": "min by (model) (suppliers_model_test_success)", "queryType": "instant" }],
+                "promqlExpression": "avg by (model) (publicai_router_model_ttft_seconds)",
                 "legendTemplate": "{{model}}",
-                "displayType": "table",
-                "colorRules": [
-                  { "operator": "lt", "value": 1, "color": "chart-error", "label": "Failing" },
-                  { "operator": "gte", "value": 1, "color": "chart-success", "label": "Operational" }
-                ],
-                "numberFormat": { "output": "number", "mantissa": 0 }
+                "displayType": "line",
+                "numberFormat": { "output": "number", "mantissa": 2 }
               }
             },
             {
               "id": "hc-suppliers-status",
               "x": 0,
-              "y": 34,
-              "w": 24,
+              "y": 22,
+              "w": 12,
               "h": 16,
               "config": {
                 "name": "Suppliers Status (Models on Y-Axis)",
@@ -402,10 +377,27 @@ clickstack:
               }
             },
             {
+              "id": "hc-suppliers-ttft",
+              "x": 12,
+              "y": 22,
+              "w": 12,
+              "h": 16,
+              "config": {
+                "name": "Suppliers TTFT (s)",
+                "description": "Direct upstream supplier Time to First Token in seconds",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "avg by (model) (suppliers_model_ttft_seconds)",
+                "legendTemplate": "{{model}}",
+                "displayType": "line",
+                "numberFormat": { "output": "number", "mantissa": 2 }
+              }
+            },
+            {
               "id": "hc-zuplo-status",
               "x": 0,
-              "y": 50,
-              "w": 24,
+              "y": 38,
+              "w": 12,
               "h": 14,
               "config": {
                 "name": "Zuplo Gateway Status (Models on Y-Axis)",
@@ -419,60 +411,11 @@ clickstack:
               }
             },
             {
-              "id": "hc-currentai-router-status",
-              "x": 0,
-              "y": 64,
-              "w": 24,
-              "h": 14,
-              "config": {
-                "name": "CurrentAI Router Status (Models on Y-Axis)",
-                "description": "CurrentAI router model health timeline (1 = Operational, 0 = Failing)",
-                "configType": "promql",
-                "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": "min by (model) (currentai_router_model_test_success)",
-                "legendTemplate": "{{model}}",
-                "displayType": "heatmap",
-                "heatmap": { "mode": "series", "scaleType": "linear" }
-              }
-            },
-            {
-              "id": "hc-row-ttft",
-              "x": 0,
-              "y": 78,
-              "w": 24,
-              "h": 2,
-              "config": {
-                "name": "",
-                "source": "6b16de762c68f6b45aadec89",
-                "select": "",
-                "where": "",
-                "displayType": "markdown",
-                "markdown": "## Time to First Token (TTFT)"
-              }
-            },
-            {
-              "id": "hc-publicai-router-ttft",
-              "x": 0,
-              "y": 80,
-              "w": 12,
-              "h": 12,
-              "config": {
-                "name": "PublicAI Router TTFT (s)",
-                "description": "Time to First Token in seconds through PublicAI LiteLLM router",
-                "configType": "promql",
-                "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": "avg by (model) (publicai_router_model_ttft_seconds)",
-                "legendTemplate": "{{model}}",
-                "displayType": "stacked_bar",
-                "numberFormat": { "output": "number", "mantissa": 2 }
-              }
-            },
-            {
               "id": "hc-zuplo-ttft",
               "x": 12,
-              "y": 80,
+              "y": 38,
               "w": 12,
-              "h": 12,
+              "h": 14,
               "config": {
                 "name": "Zuplo TTFT (s)",
                 "description": "Time to First Token in seconds through Zuplo API gateway",
@@ -480,48 +423,14 @@ clickstack:
                 "source": "6b16de762c68f6b45aadec91",
                 "promqlExpression": "avg by (model) (zuplo_model_ttft_seconds)",
                 "legendTemplate": "{{model}}",
-                "displayType": "stacked_bar",
-                "numberFormat": { "output": "number", "mantissa": 2 }
-              }
-            },
-            {
-              "id": "hc-suppliers-ttft",
-              "x": 0,
-              "y": 92,
-              "w": 12,
-              "h": 12,
-              "config": {
-                "name": "Suppliers TTFT (s)",
-                "description": "Direct upstream supplier Time to First Token in seconds",
-                "configType": "promql",
-                "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": "avg by (model) (suppliers_model_ttft_seconds)",
-                "legendTemplate": "{{model}}",
-                "displayType": "stacked_bar",
-                "numberFormat": { "output": "number", "mantissa": 2 }
-              }
-            },
-            {
-              "id": "hc-currentai-router-ttft",
-              "x": 12,
-              "y": 92,
-              "w": 12,
-              "h": 12,
-              "config": {
-                "name": "CurrentAI Router TTFT (s)",
-                "description": "Time to First Token in seconds through CurrentAI router",
-                "configType": "promql",
-                "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": "avg by (model) (currentai_router_model_ttft_seconds)",
-                "legendTemplate": "{{model}}",
-                "displayType": "stacked_bar",
+                "displayType": "line",
                 "numberFormat": { "output": "number", "mantissa": 2 }
               }
             },
             {
               "id": "hc-failure-logs",
               "x": 0,
-              "y": 104,
+              "y": 52,
               "w": 24,
               "h": 10,
               "config": {
