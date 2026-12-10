@@ -210,34 +210,62 @@ data "aws_secretsmanager_secret" "agent_service" {
   name = "/agent-service"
 }
 
-# AWS Secrets Manager Secret for ClickStack / HyperDX Configuration
-resource "aws_secretsmanager_secret" "clickstack" {
-  name                    = "${local.env}/${local.org}/clickstack/secrets"
-  description             = "Secrets for ClickStack and HyperDX observability stack"
+# AWS Secrets Manager Secret for ClickStack / HyperDX Configuration (pre-existing in AWS)
+data "aws_secretsmanager_secret" "clickstack" {
+  name = "${local.env}/${local.org}/clickstack/secrets"
+}
+
+# AWS Secrets Manager Secret for Listmonk Manual Configuration
+resource "aws_secretsmanager_secret" "listmonk_manual" {
+  name                    = "${local.env}/${local.org}/listmonk/manual-secrets"
+  description             = "Manually managed secrets for Listmonk (admin credentials, API token, Auth0 M2M, AWS SES SMTP)"
   recovery_window_in_days = 0
 
   tags = {
-    Name        = "${local.env}-${local.org}-clickstack-secrets"
+    Name        = "${local.env}-${local.org}-listmonk-manual-secrets"
     Environment = local.env
   }
 }
 
-resource "aws_secretsmanager_secret_version" "clickstack" {
-  secret_id = aws_secretsmanager_secret.clickstack.id
+resource "aws_secretsmanager_secret_version" "listmonk_manual" {
+  secret_id = aws_secretsmanager_secret.listmonk_manual.id
   secret_string = jsonencode({
-    ADMIN_EMAIL             = "placeholder-replace-in-console"
-    ADMIN_PASSWORD          = "placeholder-replace-in-console"
-    EXPRESS_SESSION_SECRET  = "placeholder-replace-in-console"
-    TOKEN_ENCRYPTION_KEY    = "placeholder-replace-in-console"
-    HYPERDX_API_KEY         = "placeholder-replace-in-console"
-    CLICKHOUSE_PASSWORD     = "placeholder-replace-in-console"
-    CLICKHOUSE_APP_PASSWORD = "placeholder-replace-in-console"
-    MONGODB_PASSWORD        = "placeholder-replace-in-console"
+    LISTMONK_ADMIN_USER     = "admin"
+    LISTMONK_ADMIN_PASSWORD = "placeholder-replace-in-console"
+    LISTMONK_API_USER       = "listmonk-sync"
+    LISTMONK_API_TOKEN      = "placeholder-replace-in-console"
+    AUTH0_CLIENT_ID         = "placeholder-replace-in-console"
+    AUTH0_CLIENT_SECRET     = "placeholder-replace-in-console"
+    SMTP_USERNAME           = "placeholder-replace-in-console"
+    SMTP_PASSWORD           = "placeholder-replace-in-console"
   })
 
   lifecycle {
     ignore_changes = [secret_string]
   }
+}
+
+# AWS Secrets Manager Secret for Listmonk Terraform-Managed Configuration
+resource "aws_secretsmanager_secret" "listmonk_managed" {
+  name                    = "${local.env}/${local.org}/listmonk/managed-secrets"
+  description             = "Terraform managed secrets for Listmonk (RDS endpoint, Cognito User Pool ID)"
+  recovery_window_in_days = 0
+
+  tags = {
+    Name        = "${local.env}-${local.org}-listmonk-managed-secrets"
+    Environment = local.env
+  }
+}
+
+resource "aws_secretsmanager_secret_version" "listmonk_managed" {
+  secret_id = aws_secretsmanager_secret.listmonk_managed.id
+  secret_string = jsonencode({
+    DB_HOST              = aws_rds_cluster.this.endpoint
+    DB_PORT              = "5432"
+    DB_USER              = "postgres"
+    COGNITO_USER_POOL_ID = aws_cognito_user_pool.this.id
+    COGNITO_REGION       = local.region
+  })
 }
 
 data "aws_secretsmanager_secret" "router_aipotluck_org" {
@@ -269,7 +297,9 @@ resource "aws_iam_policy" "external_secrets_secretsmanager_access" {
           aws_secretsmanager_secret.prometheus.arn,
           aws_secretsmanager_secret.rds_password.arn,
           aws_secretsmanager_secret.argocd_notifications.arn,
-          aws_secretsmanager_secret.clickstack.arn,
+          data.aws_secretsmanager_secret.clickstack.arn,
+          aws_secretsmanager_secret.listmonk_manual.arn,
+          aws_secretsmanager_secret.listmonk_managed.arn,
           data.aws_secretsmanager_secret.agent_service.arn,
           data.aws_secretsmanager_secret.router_aipotluck_org.arn,
           data.aws_secretsmanager_secret.pangolin.arn

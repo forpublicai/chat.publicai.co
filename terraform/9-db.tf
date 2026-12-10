@@ -83,7 +83,7 @@ resource "aws_iam_role_policy_attachment" "rds_monitoring" {
 resource "aws_rds_cluster" "this" {
   cluster_identifier                  = "${local.env}-${local.org}-db"
   engine                              = "aurora-postgresql"
-  engine_version                      = "16.11"
+  engine_version                      = "16.13"
   engine_mode                         = "provisioned"
   database_name                       = null
   master_username                     = "postgres"
@@ -112,6 +112,10 @@ resource "aws_rds_cluster" "this" {
   serverlessv2_scaling_configuration {
     min_capacity = 0.5
     max_capacity = 64
+  }
+
+  lifecycle {
+    ignore_changes = [engine_version]
   }
 }
 

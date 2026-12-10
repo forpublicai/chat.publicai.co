@@ -216,3 +216,45 @@ ingresses:
     targetService:
       name: zuplo-proxy-service
       port: 80
+
+  - enabled: true
+    name: listmonk-admin-ingress
+    namespace: listmonk
+    ingressClassName: alb
+    host: listmonk.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /health
+      alb.ingress.kubernetes.io/group.name: admin-group
+    targetService:
+      name: listmonk-service
+      port: 9000
+
+  - enabled: true
+    name: listmonk-public-ingress
+    namespace: listmonk
+    ingressClassName: alb
+    host: mail.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /health
+      alb.ingress.kubernetes.io/group.name: public-group
+    paths:
+      - path: /subscription
+      - path: /link
+      - path: /campaign
+      - path: /public
+      - path: /webhooks/service
+      - path: /uploads
+      - path: /api/public
+    targetService:
+      name: listmonk-service
+      port: 9000

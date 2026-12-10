@@ -1,0 +1,71 @@
+{{- if .Values.userSync.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: listmonk-user-sync-script
+  namespace: {{ .Values.global.namespace | default .Release.Namespace }}
+data:
+  sync-users.py: |
+{{ .Files.Get "scripts/sync-users.py" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: listmonk-user-sync
+  namespace: {{ .Values.global.namespace | default .Release.Namespace }}
+spec:
+  schedule: {{ .Values.userSync.schedule | default "0 * * * *" | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: {{ .Values.userSync.activeDeadlineSeconds | default 2700 }}
+      template:
+        metadata:
+          labels:
+            app: listmonk-user-sync
+        spec:
+          serviceAccountName: {{ .Values.userSync.serviceAccount.name | default "listmonk-sync-sa" }}
+          restartPolicy: OnFailure
+          containers:
+          - name: user-sync
+            image: "{{ .Values.userSync.image.repository }}:{{ .Values.userSync.image.tag }}"
+            imagePullPolicy: {{ .Values.userSync.image.pullPolicy | default "IfNotPresent" }}
+            command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              pip install --no-cache-dir --quiet boto3
+              python3 /scripts/sync-users.py
+            env:
+            - name: LISTMONK_URL
+              value: "http://listmonk-service.{{ .Values.global.namespace | default .Release.Namespace }}.svc.cluster.local:{{ .Values.app.port | default 9000 }}"
+            - name: AUTH0_DOMAIN
+              value: {{ .Values.userSync.auth0Domain | quote }}
+            - name: COGNITO_LIST_NAME
+              value: {{ .Values.userSync.cognitoListName | default "Chat Users (Cognito)" | quote }}
+            - name: AUTH0_LIST_NAME
+              value: {{ .Values.userSync.auth0ListName | default "API Developers (Auth0)" | quote }}
+            - name: VERIFIED_ONLY
+              value: {{ .Values.userSync.verifiedOnly | default true | quote }}
+            - name: DRY_RUN
+              value: {{ .Values.userSync.dryRun | default false | quote }}
+            - name: SYNC_CONCURRENCY
+              value: {{ .Values.userSync.concurrency | default 10 | quote }}
+            envFrom:
+            - secretRef:
+                name: listmonk-sync-secrets
+            volumeMounts:
+            - name: script-volume
+              mountPath: /scripts
+              readOnly: true
+            resources:
+              {{- toYaml .Values.userSync.resources | nindent 14 }}
+          volumes:
+          - name: script-volume
+            configMap:
+              name: listmonk-user-sync-script
+{{- end }}
