@@ -38,7 +38,8 @@ spec:
       - name: listmonk
         image: "{{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}"
         imagePullPolicy: {{ .Values.app.image.pullPolicy | default "IfNotPresent" }}
-        args:
+        command:
+        - "./listmonk"
         - "--config"
         - ""
         ports:
