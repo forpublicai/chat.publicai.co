@@ -1,0 +1,73 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: listmonk
+  namespace: {{ .Values.global.namespace | default .Release.Namespace }}
+  labels:
+    app: listmonk
+spec:
+  replicas: {{ .Values.app.replicas | default 1 }}
+  selector:
+    matchLabels:
+      app: listmonk
+  template:
+    metadata:
+      labels:
+        app: listmonk
+    spec:
+      initContainers:
+      - name: listmonk-db-setup
+        image: "{{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}"
+        imagePullPolicy: {{ .Values.app.image.pullPolicy | default "IfNotPresent" }}
+        command:
+        - /bin/sh
+        - -c
+        - |
+          set -e
+          ./listmonk --install --idempotent --yes --config ''
+          ./listmonk --upgrade --yes --config ''
+        env:
+        - name: LISTMONK_app__address
+          value: "0.0.0.0:{{ .Values.app.port | default 9000 }}"
+        - name: TZ
+          value: "UTC"
+        envFrom:
+        - secretRef:
+            name: listmonk-secrets
+      containers:
+      - name: listmonk
+        image: "{{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}"
+        imagePullPolicy: {{ .Values.app.image.pullPolicy | default "IfNotPresent" }}
+        args:
+        - "--config"
+        - ""
+        ports:
+        - name: http
+          containerPort: {{ .Values.app.port | default 9000 }}
+          protocol: TCP
+        env:
+        - name: LISTMONK_app__address
+          value: "0.0.0.0:{{ .Values.app.port | default 9000 }}"
+        - name: TZ
+          value: "UTC"
+        envFrom:
+        - secretRef:
+            name: listmonk-secrets
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 15
+          periodSeconds: 20
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        resources:
+          {{- toYaml .Values.app.resources | nindent 10 }}

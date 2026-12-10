@@ -1,0 +1,59 @@
+global:
+  environment: staging
+  namespace: listmonk
+  aws:
+    region: us-east-1
+
+app:
+  image:
+    repository: listmonk/listmonk
+    tag: "v6.2.0"
+    pullPolicy: IfNotPresent
+  replicas: 1
+  port: 9000
+  databaseName: listmonk
+  dbSslMode: require
+  publicUrl: "https://mail.ai-staging.chat"
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+
+secrets:
+  manualSecretsName: "staging/aichat/listmonk/manual-secrets"
+  managedSecretsName: "staging/aichat/listmonk/managed-secrets"
+  dbPasswordSecretName: "staging/aichat/database/password"
+
+dbInitializer:
+  enabled: true
+  image: postgres:16-alpine
+  otel:
+    enabled: true
+    serviceName: "listmonk-db-initializer"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+userSync:
+  enabled: true
+  schedule: "0 * * * *" # Hourly
+  image:
+    repository: python
+    tag: "3.12-slim"
+    pullPolicy: IfNotPresent
+  serviceAccount:
+    name: listmonk-sync-sa
+    roleArn: ""
+  auth0Domain: "login.publicai.co"
+  cognitoListName: "Chat Users (Cognito)"
+  auth0ListName: "API Developers (Auth0)"
+  verifiedOnly: true
+  dryRun: false
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "256Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"

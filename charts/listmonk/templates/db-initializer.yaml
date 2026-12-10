@@ -1,0 +1,57 @@
+{{- if .Values.dbInitializer.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-db-initializer
+  namespace: {{ .Values.global.namespace | default .Release.Namespace }}
+  annotations:
+    "argocd.argoproj.io/hook": Sync
+    "argocd.argoproj.io/sync-wave": "-5"
+    "argocd.argoproj.io/hook-delete-policy": BeforeHookCreation
+spec:
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: db-initializer
+        image: {{ .Values.dbInitializer.image | default "postgres:16-alpine" }}
+        env:
+        - name: MASTER_DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: listmonk-db-init-secrets
+              key: MASTER_DATABASE_URL
+        - name: TARGET_DB
+          value: {{ .Values.app.databaseName | default "listmonk" | quote }}
+        {{- if and .Values.dbInitializer.otel .Values.dbInitializer.otel.enabled }}
+        - name: OTEL_SERVICE_NAME
+          value: {{ .Values.dbInitializer.otel.serviceName | default "listmonk-db-initializer" | quote }}
+        - name: OTEL_EXPORTER_OTLP_HTTP_ENDPOINT
+          value: {{ .Values.dbInitializer.otel.httpEndpoint | default "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318" | quote }}
+        {{- end }}
+        command:
+        - /bin/sh
+        - -c
+        - |
+          START_S=$(date +%s)
+          send_otel() {
+            CODE=$1
+            END_S=$(date +%s)
+            DUR=$((END_S - START_S))
+            [ "$DUR" -lt 1 ] && DUR=1
+            if [ -n "$OTEL_EXPORTER_OTLP_HTTP_ENDPOINT" ]; then
+              TID=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+              SID=$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')
+              ST_CODE=1; [ "$CODE" -ne 0 ] && ST_CODE=2
+              PAYLOAD="{\"resourceSpans\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"${OTEL_SERVICE_NAME:-listmonk-db-initializer}\"}}]},\"scopeSpans\":[{\"scope\":{\"name\":\"publicai.helper_job\"},\"spans\":[{\"traceId\":\"${TID}\",\"spanId\":\"${SID}\",\"name\":\"listmonk.db_initializer\",\"kind\":1,\"startTimeUnixNano\":\"${START_S}000000000\",\"endTimeUnixNano\":\"$((START_S + DUR))000000000\",\"status\":{\"code\":${ST_CODE}}}]}]}]}"
+              wget -qO- --header="Content-Type: application/json" --post-data="$PAYLOAD" "${OTEL_EXPORTER_OTLP_HTTP_ENDPOINT%/}/v1/traces" >/dev/null 2>&1 || true
+              printf '{"level":"%s","service":"%s","job":"listmonk.db_initializer","exit_code":%d,"duration_s":%d}\n' "$( [ "$CODE" -eq 0 ] && echo INFO || echo ERROR )" "${OTEL_SERVICE_NAME:-listmonk-db-initializer}" "$CODE" "$DUR"
+            fi
+          }
+          trap 'send_otel $?' EXIT
+          set -e
+          echo "Initializing ${TARGET_DB} database on RDS instance..."
+          psql "$MASTER_DATABASE_URL" -tc "SELECT 1 FROM pg_database WHERE datname = '${TARGET_DB}'" | grep -q 1 || psql "$MASTER_DATABASE_URL" -c "CREATE DATABASE \"${TARGET_DB}\""
+          echo "Listmonk database initialization complete."
+{{- end }}

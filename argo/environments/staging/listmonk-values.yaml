@@ -1,0 +1,38 @@
+global:
+  environment: staging
+  namespace: listmonk
+  aws:
+    region: us-east-1
+
+app:
+  image:
+    repository: listmonk/listmonk
+    tag: "v6.2.0"
+  replicas: 1
+  port: 9000
+  databaseName: listmonk
+  dbSslMode: require
+  publicUrl: "https://mail.ai-staging.chat"
+
+secrets:
+  manualSecretsName: "staging/aichat/listmonk/manual-secrets"
+  managedSecretsName: "staging/aichat/listmonk/managed-secrets"
+  dbPasswordSecretName: "staging/aichat/database/password"
+
+dbInitializer:
+  enabled: true
+  otel:
+    enabled: true
+    serviceName: "listmonk-db-initializer"
+
+userSync:
+  enabled: true
+  schedule: "0 * * * *"
+  serviceAccount:
+    name: listmonk-sync-sa
+    roleArn: "arn:aws:iam::818561370924:role/staging-ListmonkSync-IRSA-Role"
+  auth0Domain: "login.publicai.co"
+  cognitoListName: "Chat Users (Cognito)"
+  auth0ListName: "API Developers (Auth0)"
+  verifiedOnly: true
+  dryRun: false
