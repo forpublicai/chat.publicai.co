@@ -1,0 +1,54 @@
+global:
+  environment: prod
+  namespace: listmonk
+  aws:
+    region: eu-central-2
+
+app:
+  image:
+    repository: listmonk/listmonk
+    tag: "v6.2.0"
+  replicas: 1
+  port: 9000
+  databaseName: listmonk
+  dbSslMode: require
+  publicUrl: "https://mail.publicai.co"
+  resources:
+    requests:
+      cpu: "200m"
+      memory: "256Mi"
+    limits:
+      cpu: "1000m"
+      memory: "1Gi"
+
+secrets:
+  manualSecretsName: "prod/publicai/listmonk/manual-secrets"
+  managedSecretsName: "prod/publicai/listmonk/managed-secrets"
+  dbPasswordSecretName: "prod/publicai/database/password"
+
+dbInitializer:
+  enabled: true
+  otel:
+    enabled: true
+    serviceName: "listmonk-db-initializer"
+
+userSync:
+  enabled: true
+  schedule: "0 * * * *"
+  serviceAccount:
+    name: listmonk-sync-sa
+    roleArn: "arn:aws:iam::901779868336:role/prod-ListmonkSync-IRSA-Role"
+  auth0Domain: "login.publicai.co"
+  cognitoListName: "Chat Users (Cognito)"
+  auth0ListName: "API Developers (Auth0)"
+  verifiedOnly: true
+  dryRun: false
+  concurrency: 10
+  activeDeadlineSeconds: 2700
+  resources:
+    requests:
+      cpu: "200m"
+      memory: "256Mi"
+    limits:
+      cpu: "1000m"
+      memory: "1Gi"

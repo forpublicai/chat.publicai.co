@@ -2,12 +2,17 @@
 """
 Hourly user synchronization from AWS Cognito and Auth0 into Listmonk.
 
+Scaled for large user pools (60k+ users):
+- Uses boto3 adaptive retry mode for Cognito ListUsers pagination.
+- Uses Auth0 Bulk User Export Job (no 1,000-user search cap).
+- Uses a bounded ThreadPoolExecutor with retry/backoff for Listmonk API upserts.
 - Filters for verified users only (when VERIFIED_ONLY=true, the default).
 - Deduplicates users by lowercased email across Cognito and Auth0.
 - Preserves existing subscriber opt-outs (never re-enables blocklisted users
   and never re-subscribes a user to a list they unsubscribed from).
 """
 
+import concurrent.futures
 import gzip
 import json
 import logging
@@ -17,9 +22,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import boto3
+from botocore.config import Config as BotoConfig
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,6 +49,7 @@ def http_json(
     headers: Optional[Dict[str, str]] = None,
     payload: Optional[Dict[str, Any]] = None,
     timeout: int = 30,
+    retries: int = 3,
 ) -> Dict[str, Any]:
     req_headers = {"Accept": "application/json"}
     if headers:
@@ -52,14 +59,24 @@ def http_json(
         data = json.dumps(payload).encode("utf-8")
         req_headers["Content-Type"] = "application/json"
 
-    req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            body = resp.read().decode("utf-8")
-            return json.loads(body) if body else {}
-    except urllib.error.HTTPError as exc:
-        err_body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {exc.code} {method} {url}: {err_body}") from exc
+    for attempt in range(1, retries + 1):
+        req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = resp.read().decode("utf-8")
+                return json.loads(body) if body else {}
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            if exc.code in (429, 500, 502, 503, 504) and attempt < retries:
+                time.sleep(min(2 ** attempt, 10))
+                continue
+            raise RuntimeError(f"HTTP {exc.code} {method} {url}: {err_body}") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            if attempt < retries:
+                time.sleep(min(2 ** attempt, 10))
+                continue
+            raise RuntimeError(f"Network error {method} {url}: {exc}") from exc
+    return {}
 
 
 def fetch_cognito_users(pool_id: str, region: str, verified_only: bool) -> Dict[str, Dict[str, Any]]:
@@ -68,12 +85,20 @@ def fetch_cognito_users(pool_id: str, region: str, verified_only: bool) -> Dict[
         log.warning("COGNITO_USER_POOL_ID not configured; skipping Cognito sync.")
         return {}
 
-    client = boto3.client("cognito-idp", region_name=region)
+    client = boto3.client(
+        "cognito-idp",
+        region_name=region,
+        config=BotoConfig(
+            retries={"max_attempts": 10, "mode": "adaptive"},
+            read_timeout=30,
+            connect_timeout=10,
+        ),
+    )
     paginator = client.get_paginator("list_users")
     users: Dict[str, Dict[str, Any]] = {}
     scanned = 0
 
-    for page in paginator.paginate(UserPoolId=pool_id):
+    for page in paginator.paginate(UserPoolId=pool_id, PaginationConfig={"PageSize": 60}):
         for u in page.get("Users", []):
             scanned += 1
             if not u.get("Enabled", True):
@@ -98,6 +123,9 @@ def fetch_cognito_users(pool_id: str, region: str, verified_only: bool) -> Dict[
                 "name": name,
                 "cognito_sub": attrs.get("sub") or u.get("Username", ""),
             }
+
+        if scanned and scanned % 6000 == 0:
+            log.info("Cognito: progress — scanned %d accounts (%d eligible)...", scanned, len(users))
 
     log.info("Cognito: scanned %d accounts, matched %d eligible users.", scanned, len(users))
     return users
@@ -148,7 +176,7 @@ def fetch_auth0_users(
     log.info("Auth0: started bulk user export job %s", job_id)
 
     location = None
-    for _ in range(60):
+    for _ in range(120):
         status_resp = http_json("GET", f"{base}/api/v2/jobs/{job_id}", headers=auth_headers)
         status = status_resp.get("status")
         if status == "completed":
@@ -156,12 +184,12 @@ def fetch_auth0_users(
             break
         if status == "failed":
             raise RuntimeError(f"Auth0 export job {job_id} failed: {status_resp}")
-        time.sleep(3)
+        time.sleep(5)
 
     if not location:
         raise RuntimeError(f"Auth0 export job {job_id} timed out waiting for completion.")
 
-    with urllib.request.urlopen(location, timeout=60) as resp:
+    with urllib.request.urlopen(location, timeout=120) as resp:
         raw_bytes = resp.read()
     try:
         text = gzip.decompress(raw_bytes).decode("utf-8")
@@ -221,15 +249,16 @@ class ListmonkClient:
         return list_id
 
     def fetch_all_subscribers(self) -> Dict[str, Dict[str, Any]]:
-        """Return existing subscribers keyed by lowercased email."""
+        """Return compact existing subscriber state keyed by lowercased email."""
         subscribers: Dict[str, Dict[str, Any]] = {}
         page = 1
-        per_page = 500
+        per_page = 1000
         while True:
             resp = http_json(
                 "GET",
                 f"{self.base_url}/api/subscribers?page={page}&per_page={per_page}",
                 headers=self.headers,
+                timeout=60,
             )
             results = resp.get("data", {}).get("results", [])
             if not results:
@@ -237,7 +266,17 @@ class ListmonkClient:
             for sub in results:
                 email = (sub.get("email") or "").strip().lower()
                 if email:
-                    subscribers[email] = sub
+                    # Keep only the fields we need to minimize RAM usage at 60k+ users
+                    subscribers[email] = {
+                        "id": int(sub["id"]),
+                        "name": sub.get("name") or "",
+                        "status": sub.get("status", "enabled"),
+                        "attribs": sub.get("attribs") or {},
+                        "lists": [
+                            (int(lst["id"]), lst.get("subscription_status", ""))
+                            for lst in sub.get("lists", [])
+                        ],
+                    }
             if len(results) < per_page:
                 break
             page += 1
@@ -304,13 +343,15 @@ def main() -> int:
 
     verified_only = env_bool("VERIFIED_ONLY", True)
     dry_run = env_bool("DRY_RUN", False)
+    concurrency = max(1, int(os.environ.get("SYNC_CONCURRENCY", "10")))
     cognito_list_name = os.environ.get("COGNITO_LIST_NAME", "Chat Users (Cognito)")
     auth0_list_name = os.environ.get("AUTH0_LIST_NAME", "API Developers (Auth0)")
 
     log.info(
-        "Starting Listmonk user sync (verified_only=%s, dry_run=%s)",
+        "Starting Listmonk user sync (verified_only=%s, dry_run=%s, concurrency=%d)",
         verified_only,
         dry_run,
+        concurrency,
     )
 
     cognito_users = fetch_cognito_users(
@@ -325,7 +366,6 @@ def main() -> int:
         verified_only=verified_only,
     )
 
-    # Merge by email
     all_emails: Set[str] = set(cognito_users.keys()) | set(auth0_users.keys())
     if not all_emails:
         log.warning("No users fetched from either Cognito or Auth0; nothing to sync.")
@@ -340,8 +380,8 @@ def main() -> int:
     )
     existing = lm.fetch_all_subscribers()
 
-    created_count = 0
-    updated_count = 0
+    creates: List[Tuple[str, str, List[int], Dict[str, Any]]] = []
+    updates: List[Tuple[int, str, str, str, List[int], Dict[str, Any]]] = []
     skipped_blocklisted = 0
     unchanged_count = 0
 
@@ -366,69 +406,95 @@ def main() -> int:
         name = (c_user or a_user)["name"]
 
         if email not in existing:
-            if dry_run:
-                log.info("[DRY-RUN] Would create subscriber %s -> lists=%s", email, sorted(desired_lists))
-            else:
-                lm.create_subscriber(email, name, sorted(desired_lists), attribs_update)
-            created_count += 1
+            creates.append((email, name, sorted(desired_lists), attribs_update))
             continue
 
         sub = existing[email]
         # Never touch blocklisted subscribers (respect opt-outs/bounces)
-        if sub.get("status") == "blocklisted":
+        if sub["status"] == "blocklisted":
             skipped_blocklisted += 1
             continue
 
-        current_list_statuses = {
-            int(lst["id"]): lst.get("subscription_status", "")
-            for lst in sub.get("lists", [])
-        }
-        # Preserve any list the user has explicitly unsubscribed from!
-        unsubscribed_lists = {
-            lid for lid, st in current_list_statuses.items() if st == "unsubscribed"
-        }
-        active_lists = {
-            lid for lid, st in current_list_statuses.items() if st != "unsubscribed"
-        }
+        unsubscribed_lists = {lid for lid, st in sub["lists"] if st == "unsubscribed"}
+        active_lists = {lid for lid, st in sub["lists"] if st != "unsubscribed"}
         target_lists = active_lists | (desired_lists - unsubscribed_lists)
 
-        merged_attribs = dict(sub.get("attribs") or {})
+        merged_attribs = dict(sub["attribs"])
         merged_attribs.update(attribs_update)
 
-        lists_changed = target_lists != active_lists
-        attribs_changed = merged_attribs != (sub.get("attribs") or {})
-
-        if not lists_changed and not attribs_changed:
+        if target_lists == active_lists and merged_attribs == sub["attribs"]:
             unchanged_count += 1
             continue
 
-        if dry_run:
-            log.info(
-                "[DRY-RUN] Would update subscriber %s (id=%s) -> lists=%s",
-                email,
+        updates.append(
+            (
                 sub["id"],
+                email,
+                sub["name"] or name,
+                sub["status"],
                 sorted(target_lists),
+                merged_attribs,
             )
-        else:
-            lm.update_subscriber(
-                sub_id=int(sub["id"]),
-                email=email,
-                name=sub.get("name") or name,
-                status=sub.get("status", "enabled"),
-                list_ids=sorted(target_lists),
-                attribs=merged_attribs,
-            )
-        updated_count += 1
+        )
 
     log.info(
-        "Sync complete: created=%d updated=%d unchanged=%d skipped_blocklisted=%d total_upstream=%d",
+        "Diff computed: to_create=%d to_update=%d unchanged=%d skipped_blocklisted=%d",
+        len(creates),
+        len(updates),
+        unchanged_count,
+        skipped_blocklisted,
+    )
+
+    if dry_run:
+        log.info("[DRY-RUN] Skipping %d creates and %d updates.", len(creates), len(updates))
+        return 0
+
+    created_count = 0
+    updated_count = 0
+    error_count = 0
+
+    def run_create(item: Tuple[str, str, List[int], Dict[str, Any]]) -> None:
+        lm.create_subscriber(*item)
+
+    def run_update(item: Tuple[int, str, str, str, List[int], Dict[str, Any]]) -> None:
+        lm.update_subscriber(*item)
+
+    if creates:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
+            futures = {pool.submit(run_create, item): item[0] for item in creates}
+            for fut in concurrent.futures.as_completed(futures):
+                try:
+                    fut.result()
+                    created_count += 1
+                    if created_count % 2500 == 0:
+                        log.info("Progress: created %d / %d subscribers...", created_count, len(creates))
+                except Exception as exc:
+                    error_count += 1
+                    log.error("Failed to create %s: %s", futures[fut], exc)
+
+    if updates:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
+            futures = {pool.submit(run_update, item): item[1] for item in updates}
+            for fut in concurrent.futures.as_completed(futures):
+                try:
+                    fut.result()
+                    updated_count += 1
+                    if updated_count % 2500 == 0:
+                        log.info("Progress: updated %d / %d subscribers...", updated_count, len(updates))
+                except Exception as exc:
+                    error_count += 1
+                    log.error("Failed to update %s: %s", futures[fut], exc)
+
+    log.info(
+        "Sync complete: created=%d updated=%d unchanged=%d skipped_blocklisted=%d errors=%d total_upstream=%d",
         created_count,
         updated_count,
         unchanged_count,
         skipped_blocklisted,
+        error_count,
         len(all_emails),
     )
-    return 0
+    return 1 if error_count > 0 else 0
 
 
 if __name__ == "__main__":
