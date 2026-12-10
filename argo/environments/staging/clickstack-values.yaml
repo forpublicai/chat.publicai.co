@@ -184,6 +184,9 @@ clickstack:
     FRONTEND_URL: "https://clickstack.ai-staging.chat"
     USAGE_STATS_ENABLED: "false"
     HYPERDX_LOG_LEVEL: "info"
+    # Run scheduled tasks (clickstack-check-alerts CronJob) in one-shot mode so each
+    # Job exits after evaluation instead of looping indefinitely and blocking future runs.
+    RUN_SCHEDULED_TASKS_EXTERNALLY: "true"
     # Explicit per-signal ClickHouse retention limits (TTL) sized for Staging 20Gi EBS volume.
     # RECONCILE_TABLE_TTL=true ensures existing tables are ALTERed on collector startup.
     HYPERDX_OTEL_EXPORTER_TABLES_TTL: "30d"
