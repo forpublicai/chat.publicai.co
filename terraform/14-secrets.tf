@@ -210,6 +210,18 @@ data "aws_secretsmanager_secret" "agent_service" {
   name = "/agent-service"
 }
 
+# Adopt the existing staging ClickStack secret and its AWSCURRENT version into state
+# so Terraform never attempts to recreate or overwrite the live secret.
+import {
+  to = aws_secretsmanager_secret.clickstack
+  id = "arn:aws:secretsmanager:us-east-1:818561370924:secret:staging/aichat/clickstack/secrets-z3RmgF"
+}
+
+import {
+  to = aws_secretsmanager_secret_version.clickstack
+  id = "arn:aws:secretsmanager:us-east-1:818561370924:secret:staging/aichat/clickstack/secrets-z3RmgF|83a308b0-dd06-4f83-9fb0-0f622277327e"
+}
+
 # AWS Secrets Manager Secret for ClickStack / HyperDX Configuration
 resource "aws_secretsmanager_secret" "clickstack" {
   name                    = "${local.env}/${local.org}/clickstack/secrets"

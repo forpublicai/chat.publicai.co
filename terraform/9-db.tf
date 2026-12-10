@@ -83,7 +83,7 @@ resource "aws_iam_role_policy_attachment" "rds_monitoring" {
 resource "aws_rds_cluster" "this" {
   cluster_identifier                  = "${local.env}-${local.org}-db"
   engine                              = "aurora-postgresql"
-  engine_version                      = "16.11"
+  engine_version                      = "16.13"
   engine_mode                         = "provisioned"
   database_name                       = null
   master_username                     = "postgres"
