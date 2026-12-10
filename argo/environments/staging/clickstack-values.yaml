@@ -149,11 +149,11 @@ global:
       service:
         pipelines:
           traces:
-            processors: [memory_limiter/custom, filter/drop_health_probes, transform/session_id, batch]
+            processors: [memory_limiter/custom, filter/drop_health_probes, transform/strip_prompts, transform/session_id, batch]
           metrics:
             processors: [memory_limiter/custom, batch]
           logs/out-default:
-            processors: [memory_limiter/custom, transform, filter/drop_health_probes, transform/session_id, batch]
+            processors: [memory_limiter/custom, transform, filter/drop_health_probes, transform/strip_prompts, transform/session_id, batch]
           logs/out-rrweb:
             processors: [memory_limiter/custom, batch]
           metrics/infra_and_apps:
@@ -261,77 +261,184 @@ clickstack:
                 "select": "",
                 "where": "",
                 "displayType": "markdown",
-                "markdown": "## Model Status\n`1` = Operational, `0` = Failing (replicates Grafana Health Check dashboard via ClickHouse PromQL)"
+                "markdown": "## Model Status Timelines & Live Health\nSeries timelines list every model down the Y-axis (`1` = Operational, `0` = Failing); live status tables & KPIs highlight Green (Operational) vs Red (Failing)."
+              }
+            },
+            {
+              "id": "hc-kpi-router-ok",
+              "x": 0,
+              "y": 2,
+              "w": 6,
+              "h": 4,
+              "config": {
+                "name": "PublicAI Router — Operational Models",
+                "description": "Count of PublicAI router models currently passing health checks",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "count(min by (model) (publicai_router_model_test_success) == 1) or vector(0)",
+                "displayType": "number",
+                "color": "chart-success",
+                "colorRules": [
+                  { "operator": "eq", "value": 0, "color": "chart-error", "label": "No Healthy Models" },
+                  { "operator": "gte", "value": 1, "color": "chart-success", "label": "Operational" }
+                ],
+                "numberFormat": { "output": "number", "mantissa": 0, "thousandSeparated": true }
+              }
+            },
+            {
+              "id": "hc-kpi-router-fail",
+              "x": 6,
+              "y": 2,
+              "w": 6,
+              "h": 4,
+              "config": {
+                "name": "PublicAI Router — Failing Models",
+                "description": "Count of PublicAI router models currently failing health checks",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "count(min by (model) (publicai_router_model_test_success) == 0) or vector(0)",
+                "displayType": "number",
+                "color": "chart-success",
+                "colorRules": [
+                  { "operator": "eq", "value": 0, "color": "chart-success", "label": "All Healthy" },
+                  { "operator": "gte", "value": 1, "color": "chart-error", "label": "Failing" }
+                ],
+                "numberFormat": { "output": "number", "mantissa": 0, "thousandSeparated": true }
+              }
+            },
+            {
+              "id": "hc-router-ok-vs-fail-bar",
+              "x": 12,
+              "y": 2,
+              "w": 12,
+              "h": 4,
+              "config": {
+                "name": "PublicAI Router — Healthy vs Failing Count Over Time",
+                "description": "Stacked bar summary of passing vs failing PublicAI router models per time bucket",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": [
+                  { "expression": "count(min by (model) (publicai_router_model_test_success) == 1) or vector(0)", "alias": "Operational" },
+                  { "expression": "count(min by (model) (publicai_router_model_test_success) == 0) or vector(0)", "alias": "Failing" }
+                ],
+                "displayType": "stacked_bar",
+                "numberFormat": { "output": "number", "mantissa": 0, "thousandSeparated": true }
+              }
+            },
+            {
+              "id": "hc-publicai-router-status",
+              "x": 0,
+              "y": 6,
+              "w": 24,
+              "h": 16,
+              "config": {
+                "name": "PublicAI Router Status (Models on Y-Axis)",
+                "description": "Per-model health timeline over time (1 = Operational, 0 = Failing, deduplicated by model)",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": "min by (model) (publicai_router_model_test_success)",
+                "legendTemplate": "{{model}}",
+                "displayType": "heatmap",
+                "heatmap": { "mode": "series", "scaleType": "linear" }
+              }
+            },
+            {
+              "id": "hc-publicai-router-table",
+              "x": 0,
+              "y": 22,
+              "w": 12,
+              "h": 12,
+              "config": {
+                "name": "PublicAI Router — Current Status (Green = OK, Red = Fail)",
+                "description": "Live per-model health status with Green/Red conditional coloring",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": [{ "expression": "min by (model) (publicai_router_model_test_success)", "queryType": "instant" }],
+                "legendTemplate": "{{model}}",
+                "displayType": "table",
+                "colorRules": [
+                  { "operator": "lt", "value": 1, "color": "chart-error", "label": "Failing" },
+                  { "operator": "gte", "value": 1, "color": "chart-success", "label": "Operational" }
+                ],
+                "numberFormat": { "output": "number", "mantissa": 0 }
+              }
+            },
+            {
+              "id": "hc-suppliers-table",
+              "x": 12,
+              "y": 22,
+              "w": 12,
+              "h": 12,
+              "config": {
+                "name": "Suppliers — Current Status (Green = OK, Red = Fail)",
+                "description": "Live per-supplier model health status with Green/Red conditional coloring",
+                "configType": "promql",
+                "source": "6b16de762c68f6b45aadec91",
+                "promqlExpression": [{ "expression": "min by (model) (suppliers_model_test_success)", "queryType": "instant" }],
+                "legendTemplate": "{{model}}",
+                "displayType": "table",
+                "colorRules": [
+                  { "operator": "lt", "value": 1, "color": "chart-error", "label": "Failing" },
+                  { "operator": "gte", "value": 1, "color": "chart-success", "label": "Operational" }
+                ],
+                "numberFormat": { "output": "number", "mantissa": 0 }
               }
             },
             {
               "id": "hc-suppliers-status",
               "x": 0,
-              "y": 2,
-              "w": 12,
-              "h": 6,
+              "y": 34,
+              "w": 24,
+              "h": 16,
               "config": {
-                "name": "Suppliers Status",
-                "description": "Individual supplier model health check success (1 = pass, 0 = fail)",
+                "name": "Suppliers Status (Models on Y-Axis)",
+                "description": "Individual upstream supplier model health timeline (1 = Operational, 0 = Failing)",
                 "configType": "promql",
                 "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": "suppliers_model_test_success",
+                "promqlExpression": "min by (model) (suppliers_model_test_success)",
                 "legendTemplate": "{{model}}",
-                "displayType": "line"
-              }
-            },
-            {
-              "id": "hc-publicai-router-status",
-              "x": 12,
-              "y": 2,
-              "w": 12,
-              "h": 6,
-              "config": {
-                "name": "PublicAI Router Status",
-                "description": "PublicAI LiteLLM router health check success (1 = pass, 0 = fail)",
-                "configType": "promql",
-                "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": "publicai_router_model_test_success",
-                "legendTemplate": "{{model}}",
-                "displayType": "line"
+                "displayType": "heatmap",
+                "heatmap": { "mode": "series", "scaleType": "linear" }
               }
             },
             {
               "id": "hc-zuplo-status",
               "x": 0,
-              "y": 8,
-              "w": 12,
-              "h": 6,
+              "y": 50,
+              "w": 24,
+              "h": 14,
               "config": {
-                "name": "Zuplo Status",
-                "description": "Zuplo gateway health check success (1 = pass, 0 = fail)",
+                "name": "Zuplo Gateway Status (Models on Y-Axis)",
+                "description": "Zuplo gateway model health timeline (1 = Operational, 0 = Failing)",
                 "configType": "promql",
                 "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": "zuplo_model_test_success",
+                "promqlExpression": "min by (model) (zuplo_model_test_success)",
                 "legendTemplate": "{{model}}",
-                "displayType": "line"
+                "displayType": "heatmap",
+                "heatmap": { "mode": "series", "scaleType": "linear" }
               }
             },
             {
               "id": "hc-currentai-router-status",
-              "x": 12,
-              "y": 8,
-              "w": 12,
-              "h": 6,
+              "x": 0,
+              "y": 64,
+              "w": 24,
+              "h": 14,
               "config": {
-                "name": "CurrentAI Router Status",
-                "description": "CurrentAI router health check success (1 = pass, 0 = fail)",
+                "name": "CurrentAI Router Status (Models on Y-Axis)",
+                "description": "CurrentAI router model health timeline (1 = Operational, 0 = Failing)",
                 "configType": "promql",
                 "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": "currentai_router_model_test_success",
+                "promqlExpression": "min by (model) (currentai_router_model_test_success)",
                 "legendTemplate": "{{model}}",
-                "displayType": "line"
+                "displayType": "heatmap",
+                "heatmap": { "mode": "series", "scaleType": "linear" }
               }
             },
             {
               "id": "hc-row-ttft",
               "x": 0,
-              "y": 14,
+              "y": 78,
               "w": 24,
               "h": 2,
               "config": {
@@ -346,73 +453,77 @@ clickstack:
             {
               "id": "hc-publicai-router-ttft",
               "x": 0,
-              "y": 16,
+              "y": 80,
               "w": 12,
-              "h": 6,
+              "h": 12,
               "config": {
                 "name": "PublicAI Router TTFT (s)",
                 "description": "Time to First Token in seconds through PublicAI LiteLLM router",
                 "configType": "promql",
                 "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": "publicai_router_model_ttft_seconds",
+                "promqlExpression": "avg by (model) (publicai_router_model_ttft_seconds)",
                 "legendTemplate": "{{model}}",
-                "displayType": "bar"
+                "displayType": "stacked_bar",
+                "numberFormat": { "output": "number", "mantissa": 2 }
               }
             },
             {
               "id": "hc-zuplo-ttft",
               "x": 12,
-              "y": 16,
+              "y": 80,
               "w": 12,
-              "h": 6,
+              "h": 12,
               "config": {
                 "name": "Zuplo TTFT (s)",
                 "description": "Time to First Token in seconds through Zuplo API gateway",
                 "configType": "promql",
                 "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": "zuplo_model_ttft_seconds",
+                "promqlExpression": "avg by (model) (zuplo_model_ttft_seconds)",
                 "legendTemplate": "{{model}}",
-                "displayType": "bar"
+                "displayType": "stacked_bar",
+                "numberFormat": { "output": "number", "mantissa": 2 }
               }
             },
             {
               "id": "hc-suppliers-ttft",
               "x": 0,
-              "y": 22,
+              "y": 92,
               "w": 12,
-              "h": 6,
+              "h": 12,
               "config": {
                 "name": "Suppliers TTFT (s)",
                 "description": "Direct upstream supplier Time to First Token in seconds",
                 "configType": "promql",
                 "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": "suppliers_model_ttft_seconds",
+                "promqlExpression": "avg by (model) (suppliers_model_ttft_seconds)",
                 "legendTemplate": "{{model}}",
-                "displayType": "bar"
+                "displayType": "stacked_bar",
+                "numberFormat": { "output": "number", "mantissa": 2 }
               }
             },
             {
               "id": "hc-currentai-router-ttft",
               "x": 12,
-              "y": 22,
+              "y": 92,
               "w": 12,
-              "h": 6,
+              "h": 12,
               "config": {
                 "name": "CurrentAI Router TTFT (s)",
                 "description": "Time to First Token in seconds through CurrentAI router",
                 "configType": "promql",
                 "source": "6b16de762c68f6b45aadec91",
-                "promqlExpression": "currentai_router_model_ttft_seconds",
+                "promqlExpression": "avg by (model) (currentai_router_model_ttft_seconds)",
                 "legendTemplate": "{{model}}",
-                "displayType": "bar"
+                "displayType": "stacked_bar",
+                "numberFormat": { "output": "number", "mantissa": 2 }
               }
             },
             {
               "id": "hc-failure-logs",
               "x": 0,
-              "y": 28,
+              "y": 104,
               "w": 24,
-              "h": 7,
+              "h": 10,
               "config": {
                 "name": "Recent Health Check Failures (Logs)",
                 "description": "Structured JSON error logs emitted by health-check service",
@@ -5535,6 +5646,7 @@ additionalManifests:
               # Prevent self-ingestion feedback loops on collector pods
               - /var/log/pods/clickstack_*otel-collector*/*/*.log
               - /var/log/pods/clickstack_clickstack-log-agent*/*/*.log
+              - /var/log/pods/clickstack_clickstack-k8s-events*/*/*.log
             start_at: end
             include_file_path: true
             include_file_name: false
@@ -5749,3 +5861,131 @@ additionalManifests:
             - name: hostfs
               hostPath:
                 path: /
+
+  # Single-replica Kubernetes Warning Events collector (`k8sobjects` receiver -> `ServiceName="k8s-events"` in `otel_logs`).
+  # Uses upstream otel/opentelemetry-collector-contrib (since ClickStack's custom otelcol-hyperdx binary omits k8sobjects)
+  # and reuses `clickstack-otel-collector` ServiceAccount (`clickstack-k8s-telemetry-reader` RBAC already grants events.k8s.io watch).
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: clickstack-k8s-events-config
+      namespace: clickstack
+    data:
+      events.yaml: |
+        receivers:
+          k8sobjects:
+            auth_type: serviceAccount
+            objects:
+              - name: events
+                mode: watch
+                group: events.k8s.io
+                exclude_watch_type:
+                  - DELETED
+
+        processors:
+          memory_limiter:
+            check_interval: 5s
+            limit_percentage: 75
+            spike_limit_percentage: 20
+
+          filter/warnings_only:
+            error_mode: ignore
+            logs:
+              log_record:
+                - 'IsMap(body) and IsMap(body["object"]) and body["object"]["type"] != "Warning"'
+
+          transform/k8s_events:
+            error_mode: ignore
+            log_statements:
+              - context: resource
+                statements:
+                  - set(attributes["service.name"], "k8s-events")
+              - context: log
+                statements:
+                  - set(attributes["k8s.event.type"], body["object"]["type"]) where IsMap(body) and IsMap(body["object"]) and body["object"]["type"] != nil
+                  - set(attributes["k8s.event.reason"], body["object"]["reason"]) where IsMap(body) and IsMap(body["object"]) and body["object"]["reason"] != nil
+                  - set(attributes["k8s.namespace.name"], body["object"]["regarding"]["namespace"]) where IsMap(body) and IsMap(body["object"]) and IsMap(body["object"]["regarding"]) and body["object"]["regarding"]["namespace"] != nil
+                  - set(attributes["k8s.object.kind"], body["object"]["regarding"]["kind"]) where IsMap(body) and IsMap(body["object"]) and IsMap(body["object"]["regarding"]) and body["object"]["regarding"]["kind"] != nil
+                  - set(attributes["k8s.object.name"], body["object"]["regarding"]["name"]) where IsMap(body) and IsMap(body["object"]) and IsMap(body["object"]["regarding"]) and body["object"]["regarding"]["name"] != nil
+                  - set(severity_text, "warn")
+                  - set(severity_number, 13)
+                  - set(severity_text, "error") where attributes["k8s.event.reason"] != nil and IsMatch(attributes["k8s.event.reason"], "^(OOMKilling|OOMKilled|Evicted|BackOff|FailedScheduling|FailedMount)$")
+                  - set(severity_number, 17) where severity_text == "error"
+                  - set(body, Concat([body["object"]["reason"], ": ", body["object"]["note"]], "")) where IsMap(body) and IsMap(body["object"]) and body["object"]["reason"] != nil and body["object"]["note"] != nil
+
+          batch:
+            send_batch_size: 256
+            timeout: 3s
+
+        exporters:
+          otlp:
+            endpoint: clickstack-otel-collector.clickstack.svc.cluster.local:4317
+            tls:
+              insecure: true
+
+        extensions:
+          health_check:
+            endpoint: 0.0.0.0:13133
+
+        service:
+          extensions: [health_check]
+          pipelines:
+            logs/k8s_events:
+              receivers: [k8sobjects]
+              processors: [memory_limiter, filter/warnings_only, transform/k8s_events, batch]
+              exporters: [otlp]
+
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: clickstack-k8s-events
+      namespace: clickstack
+      labels:
+        app.kubernetes.io/name: clickstack-k8s-events
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: clickstack-k8s-events
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: clickstack-k8s-events
+          annotations:
+            clickstack.publicai.co/events-config-rev: "1"
+        spec:
+          serviceAccountName: clickstack-otel-collector
+          containers:
+            - name: otel-k8s-events
+              image: otel/opentelemetry-collector-contrib:0.121.0
+              args: ["--config=/etc/otel-events/events.yaml"]
+              ports:
+                - name: health
+                  containerPort: 13133
+              livenessProbe:
+                httpGet:
+                  path: /
+                  port: 13133
+                initialDelaySeconds: 15
+                periodSeconds: 20
+              readinessProbe:
+                httpGet:
+                  path: /
+                  port: 13133
+                initialDelaySeconds: 5
+                periodSeconds: 10
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  cpu: 150m
+                  memory: 192Mi
+              volumeMounts:
+                - name: events-config
+                  mountPath: /etc/otel-events
+                  readOnly: true
+          volumes:
+            - name: events-config
+              configMap:
+                name: clickstack-k8s-events-config
