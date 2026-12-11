@@ -56,6 +56,7 @@ billable_metrics:
           - swiss-ai/apertus-v1.5-8b-thinking
           - utter-project/EuroLLM-22B-Instruct-2512
           - zai-org/GLM-5.3
+          - zai-org/GLM-5.3-fallback
           - zai-org/GLM-5.3-Flash
       - key: type
         values:
@@ -459,6 +460,18 @@ plans:
             package_size: 1000
             free_units: 0
           - model: zai-org/GLM-5.3
+            type: output
+            amount: "0.00440"
+            package_size: 1000
+            free_units: 0
+
+          # GLM 5.3 Fallback
+          - model: zai-org/GLM-5.3-fallback
+            type: input
+            amount: "0.00140"
+            package_size: 1000
+            free_units: 0
+          - model: zai-org/GLM-5.3-fallback
             type: output
             amount: "0.00440"
             package_size: 1000
