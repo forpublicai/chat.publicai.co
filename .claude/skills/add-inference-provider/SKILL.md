@@ -145,7 +145,7 @@ fallbacks:
      ```yaml
      my_provider_api_key: '{{ "{{ .MY_PROVIDER_API_KEY }}" }}'
      ```
-   - Add remote reference under `spec.data`:
+   - Add remote reference under `spec.data` (do **not** set `optional: true` on `remoteRef` — ESO `external-secrets.io/v1` strips it and causes Argo CD `OutOfSync`):
      ```yaml
      - secretKey: MY_PROVIDER_API_KEY
        remoteRef:
@@ -161,7 +161,6 @@ fallbacks:
          secretKeyRef:
            name: {{ .Values.secrets.name }}
            key: my_provider_api_key
-           optional: true
      ```
 
 ---
