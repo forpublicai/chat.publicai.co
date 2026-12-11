@@ -62,6 +62,7 @@ lago:
       LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "0"
       OTEL_EXPORTER: "otlp"
       OTEL_SERVICE_NAME: "lago-api"
+      NEW_RELIC_AGENT_ENABLED: "false"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     livenessProbe:
       initialDelaySeconds: 90
@@ -70,6 +71,7 @@ lago:
       LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "0"
       OTEL_EXPORTER: "otlp"
       OTEL_SERVICE_NAME: "lago-worker"
+      NEW_RELIC_AGENT_ENABLED: "false"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     livenessProbe:
       initialDelaySeconds: 90
@@ -91,6 +93,7 @@ lago:
       RUBY_GC_HEAP_GROWTH_FACTOR: "1.1"
       OTEL_EXPORTER: "otlp"
       OTEL_SERVICE_NAME: "lago-billing-worker"
+      NEW_RELIC_AGENT_ENABLED: "false"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     rails:
       sidekiqConcurrency: 3
@@ -119,11 +122,13 @@ lago:
       SIDEKIQ_CLOCK: "true"
       OTEL_EXPORTER: "otlp"
       OTEL_SERVICE_NAME: "lago-clock"
+      NEW_RELIC_AGENT_ENABLED: "false"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
   clockWorker:
     extraEnv:
       OTEL_EXPORTER: "otlp"
       OTEL_SERVICE_NAME: "lago-clock-worker"
+      NEW_RELIC_AGENT_ENABLED: "false"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     livenessProbe:
       initialDelaySeconds: 90
@@ -142,6 +147,7 @@ lago:
     extraEnv:
       OTEL_EXPORTER: "otlp"
       OTEL_SERVICE_NAME: "lago-events-worker"
+      NEW_RELIC_AGENT_ENABLED: "false"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     livenessProbe:
       initialDelaySeconds: 90
@@ -161,6 +167,7 @@ lago:
       LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "0"
       OTEL_EXPORTER: "otlp"
       OTEL_SERVICE_NAME: "lago-payment-worker"
+      NEW_RELIC_AGENT_ENABLED: "false"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     livenessProbe:
       initialDelaySeconds: 90
@@ -185,6 +192,7 @@ lago:
     extraEnv:
       OTEL_EXPORTER: "otlp"
       OTEL_SERVICE_NAME: "lago-webhook-worker"
+      NEW_RELIC_AGENT_ENABLED: "false"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     livenessProbe:
       initialDelaySeconds: 90
@@ -204,6 +212,7 @@ lago:
       extraEnv:
         OTEL_EXPORTER: "otlp"
         OTEL_SERVICE_NAME: "lago-db-migrate"
+        NEW_RELIC_AGENT_ENABLED: "false"
         OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
 
 grafana:
