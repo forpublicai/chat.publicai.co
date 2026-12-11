@@ -51,6 +51,8 @@ _UUID_RE = re.compile(
 )
 _ZPKA_RE = re.compile(r"\bzpka_[A-Za-z0-9_-]{12,}\b")
 _URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+")
+_WALLET_PRIMARY_USD_RE = re.compile(r"\$(-?\d+(?:\.\d{1,2})?)\s*USD\b", re.IGNORECASE)
+_WALLET_REMAINING_RE = re.compile(r"Remaining\s+balance:\s*\$(-?\d+(?:\.\d{1,2})?)", re.IGNORECASE)
 _NON_CHAT_TOKENS = ("embed", "rerank", "whisper", "tts", "moderation", "image", "audio")
 
 
@@ -252,6 +254,141 @@ def select_chat_model(model_ids: list[str], preferred_model: str) -> str:
         if not any(tok in low for tok in _NON_CHAT_TOKENS):
             return mid
     return model_ids[0]
+
+
+def extract_wallet_ui_balance_usd(main_text: str) -> float | None:
+    """Extract the primary displayed Wallet Balance from /account/billing <main> text.
+
+    Matches the primary ``$X.XX USD`` display (or ``Remaining balance: $X.XX`` fallback)
+    and deliberately avoids matching unrelated amounts such as ``Total credits: $2.00``
+    while the displayed Wallet Balance is still ``$0.00 USD``.
+    """
+    if not main_text or "loading your balance" in main_text.lower():
+        return None
+    for pattern in (_WALLET_PRIMARY_USD_RE, _WALLET_REMAINING_RE):
+        match = pattern.search(main_text)
+        if match:
+            try:
+                return float(match.group(1))
+            except ValueError:
+                return None
+    return None
+
+
+def extract_wallet_api_balance_usd(snapshot: dict[str, Any]) -> tuple[float | None, str]:
+    """Extract (balance_usd, diagnostic_detail) from a /v1/developer/wallet JSON response."""
+    wallets = snapshot.get("wallets") or []
+    if not wallets or not isinstance(wallets[0], dict):
+        return None, "/v1/developer/wallet returned empty wallets array."
+    wallet = wallets[0]
+    ongoing = wallet.get("credits_ongoing_balance")
+    total = wallet.get("credits_balance")
+    raw_bal = ongoing if ongoing not in (None, "") else total
+    if raw_bal in (None, ""):
+        return None, "/v1/developer/wallet missing credits_ongoing_balance and credits_balance."
+    try:
+        actual_bal = float(raw_bal)
+    except (TypeError, ValueError):
+        return (
+            None,
+            f"/v1/developer/wallet non-numeric balance "
+            f"(credits_ongoing_balance={ongoing!r}, credits_balance={total!r})",
+        )
+    return actual_bal, f"credits_ongoing_balance={ongoing!r}, credits_balance={total!r}"
+
+
+async def wait_for_wallet_balance(
+    page: Any,
+    wallet_api_snapshots: list[dict[str, Any]],
+    *,
+    expected_balance_usd: float,
+    timeout_seconds: float = 45.0,
+    poll_interval_ms: int = 500,
+    reload_backoff_seconds: float = 3.0,
+    min_reload_remaining_seconds: float = 2.0,
+    dlog: Any = None,
+) -> tuple[float, float | None, int]:
+    """Wait for BOTH the /account/billing UI balance and /v1/developer/wallet API balance
+    to equal ``expected_balance_usd`` within ``timeout_seconds``.
+
+    If a newly provisioned wallet initially settles at a mismatched balance (e.g. ``$0.00``
+    while Lago's ``credits_ongoing_balance`` finishes syncing after starter-credit creation),
+    reloads ``/account/billing`` with ``reload_backoff_seconds`` spacing until both UI and
+    API match or ``timeout_seconds`` elapses.
+    """
+    deadline = time.monotonic() + timeout_seconds
+    reloads = 0
+    mismatch_seen_at: float | None = None
+    last_main_text = ""
+    last_ui_bal: float | None = None
+    last_api_bal: float | None = None
+    last_api_detail = "no /v1/developer/wallet response captured"
+
+    while time.monotonic() < deadline:
+        last_main_text = await page.inner_text("main")
+        still_loading = "loading your balance" in last_main_text.lower()
+        last_ui_bal = None if still_loading else extract_wallet_ui_balance_usd(last_main_text)
+
+        if wallet_api_snapshots:
+            last_api_bal, last_api_detail = extract_wallet_api_balance_usd(wallet_api_snapshots[-1])
+        else:
+            last_api_bal, last_api_detail = None, "no /v1/developer/wallet response captured"
+
+        ui_ok = last_ui_bal is not None and abs(last_ui_bal - expected_balance_usd) <= 0.01
+        api_ok = (not wallet_api_snapshots) or (
+            last_api_bal is not None and abs(last_api_bal - expected_balance_usd) <= 0.01
+        )
+
+        if ui_ok and api_ok:
+            if not wallet_api_snapshots:
+                # Give Playwright's async response handler a brief beat to capture the wallet JSON
+                await page.wait_for_timeout(min(200, poll_interval_ms))
+                if wallet_api_snapshots:
+                    last_api_bal, last_api_detail = extract_wallet_api_balance_usd(wallet_api_snapshots[-1])
+                    if last_api_bal is None or abs(last_api_bal - expected_balance_usd) > 0.01:
+                        api_ok = False
+            if ui_ok and api_ok:
+                assert last_ui_bal is not None
+                return last_ui_bal, last_api_bal, reloads
+
+        now = time.monotonic()
+        settled_mismatch = not still_loading and (last_ui_bal is not None or bool(wallet_api_snapshots))
+        if settled_mismatch:
+            if mismatch_seen_at is None:
+                mismatch_seen_at = now
+            elif (
+                now - mismatch_seen_at >= reload_backoff_seconds
+                and deadline - now > min_reload_remaining_seconds
+            ):
+                reloads += 1
+                if dlog:
+                    dlog(
+                        f"wallet_balance_2usd transient mismatch "
+                        f"(ui={last_ui_bal}, {last_api_detail}); reloading /account/billing (attempt {reloads})"
+                    )
+                wallet_api_snapshots.clear()
+                reload_timeout_ms = max(2000, min(30000, int((deadline - now) * 1000)))
+                await page.reload(wait_until="domcontentloaded", timeout=reload_timeout_ms)
+                mismatch_seen_at = None
+                continue
+        else:
+            mismatch_seen_at = None
+
+        await page.wait_for_timeout(poll_interval_ms)
+
+    ui_str = f"${last_ui_bal:.2f}" if last_ui_bal is not None else "none"
+    if wallet_api_snapshots and last_api_bal is None:
+        raise RuntimeError(f"{last_api_detail} (ui_balance={ui_str}; reloads={reloads})")
+    if last_api_bal is not None and abs(last_api_bal - expected_balance_usd) > 0.01:
+        raise RuntimeError(
+            f"Wallet API credits_ongoing_balance={last_api_bal:.2f} USD != expected "
+            f"{expected_balance_usd:.2f} USD ({last_api_detail}; ui_balance={ui_str}; reloads={reloads})"
+        )
+    found_amounts = re.findall(r"\$\d+\.\d{2}", last_main_text)
+    raise RuntimeError(
+        f"Expected wallet UI balance ${expected_balance_usd:.2f} USD on /account/billing; "
+        f"saw ui_balance={ui_str}, amounts={found_amounts[:4]} ({last_api_detail}; reloads={reloads})"
+    )
 
 
 @dataclass
@@ -1161,10 +1298,11 @@ async def run_e2e_pipeline(cfg: E2EConfig, *, log_fn: Any = None) -> dict[str, A
 
                     async def _on_response(response: Any) -> None:
                         url_low = response.url.lower()
+                        url_path = urlparse(response.url).path.rstrip("/").lower()
                         try:
-                            if "/v1/developer/wallet" in url_low and response.status == 200:
+                            if url_path == "/v1/developer/wallet" and response.status == 200:
                                 data = await response.json()
-                                if isinstance(data, dict):
+                                if isinstance(data, dict) and "wallets" in data:
                                     wallet_api_snapshots.append(data)
                             elif any(
                                 tok in url_low
@@ -1305,41 +1443,16 @@ async def run_e2e_pipeline(cfg: E2EConfig, *, log_fn: Any = None) -> dict[str, A
                         timeout=30000,
                     )
 
-                    expected_str = f"${cfg.expected_balance_usd:.2f}"
                     # First-time billing load provisions Lago + Stripe + $2 wallet, so allow 45s
-                    deadline = time.monotonic() + 45.0
-                    last_main_text = ""
-                    ui_matched = False
-                    while time.monotonic() < deadline:
-                        last_main_text = await signin_page.inner_text("main")
-                        if (
-                            "Loading your balance" not in last_main_text
-                            and expected_str in last_main_text
-                            and "USD" in last_main_text
-                        ):
-                            ui_matched = True
-                            break
-                        await signin_page.wait_for_timeout(500)
-
+                    # and reload if Lago's credits_ongoing_balance briefly settles at $0.00.
+                    await wait_for_wallet_balance(
+                        signin_page,
+                        wallet_api_snapshots,
+                        expected_balance_usd=cfg.expected_balance_usd,
+                        timeout_seconds=45.0,
+                        dlog=_dlog,
+                    )
                     await _dump_page_debug(signin_page, "after_wallet_balance")
-                    if not ui_matched:
-                        # Extract any displayed $X.XX amount for clear diagnostics
-                        found_amounts = re.findall(r"\$\d+\.\d{2}", last_main_text)
-                        raise RuntimeError(
-                            f"Expected wallet UI balance {expected_str} USD on /account/billing; "
-                            f"saw amounts={found_amounts[:4]}"
-                        )
-
-                    if wallet_api_snapshots:
-                        wallets = wallet_api_snapshots[-1].get("wallets") or []
-                        if not wallets:
-                            raise RuntimeError("/v1/developer/wallet returned empty wallets array.")
-                        raw_bal = wallets[0].get("credits_ongoing_balance") or wallets[0].get("credits_balance")
-                        actual_bal = float(raw_bal)
-                        if abs(actual_bal - cfg.expected_balance_usd) > 0.01:
-                            raise RuntimeError(
-                                f"Wallet API credits_ongoing_balance={actual_bal:.2f} USD != expected {cfg.expected_balance_usd:.2f} USD"
-                            )
 
                     _record_step("wallet_balance_2usd", success=True, duration=time.monotonic() - t0)
                 except Exception as exc:

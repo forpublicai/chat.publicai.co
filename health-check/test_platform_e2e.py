@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 import json
 import os
@@ -284,6 +285,169 @@ class PlatformE2EUnitTests(unittest.TestCase):
         self.assertEqual(by_step["auth0_signup"]["consecutive_failures"], 1)
         self.assertTrue(by_step["wallet_balance_2usd"]["skipped"])
         self.assertEqual(by_step["wallet_balance_2usd"]["consecutive_failures"], 0)
+
+    def test_extract_wallet_ui_balance_ignores_total_credits_when_primary_is_zero(self):
+        # Reproduces the 2026-12-11T11:26:30Z race where Lago reported credits_balance=2.00
+        # ("Total credits: $2.00") while credits_ongoing_balance was still 0.00 ("$0.00 USD").
+        transient_zero_page = (
+            "Billing\nWallet Balance\nView billing portal\n"
+            "$0.00\nUSD\n"
+            "Total credits:\n$2.00\n"
+            "Current billing period usage:\n-$0.00\n"
+            "Remaining balance:\n$0.00\n"
+            "Add Payment Method"
+        )
+        self.assertEqual(e2e.extract_wallet_ui_balance_usd(transient_zero_page), 0.0)
+
+        settled_page = (
+            "Billing\nWallet Balance\nView billing portal\n"
+            "$2.00\nUSD\n"
+            "Total credits:\n$2.00\n"
+            "Current billing period usage:\n-$0.00\n"
+            "Remaining balance:\n$2.00\n"
+        )
+        self.assertEqual(e2e.extract_wallet_ui_balance_usd(settled_page), 2.0)
+
+        self.assertIsNone(e2e.extract_wallet_ui_balance_usd("Billing\nLoading your balance...\n$2.00 USD"))
+        self.assertEqual(e2e.extract_wallet_ui_balance_usd("Total credits: $5.00\nRemaining balance: $2.00"), 2.0)
+
+    def test_extract_wallet_api_balance_usd(self):
+        bal, detail = e2e.extract_wallet_api_balance_usd(
+            {"wallets": [{"credits_ongoing_balance": "0.00", "credits_balance": "2.00"}]}
+        )
+        self.assertEqual(bal, 0.0)
+        self.assertIn("credits_ongoing_balance='0.00'", detail)
+        self.assertIn("credits_balance='2.00'", detail)
+
+        bal, _ = e2e.extract_wallet_api_balance_usd(
+            {"wallets": [{"credits_ongoing_balance": "2.00", "credits_balance": "2.00"}]}
+        )
+        self.assertEqual(bal, 2.0)
+
+        bal, _ = e2e.extract_wallet_api_balance_usd({"wallets": [{"credits_balance": "2.00"}]})
+        self.assertEqual(bal, 2.0)
+
+        bal, detail = e2e.extract_wallet_api_balance_usd({"wallets": []})
+        self.assertIsNone(bal)
+        self.assertIn("empty wallets array", detail)
+
+    def test_wait_for_wallet_balance_reloads_after_transient_zero(self):
+        snapshots: list[dict] = [
+            {"wallets": [{"credits_ongoing_balance": "0.00", "credits_balance": "2.00"}]}
+        ]
+
+        class _FakePage:
+            def __init__(self) -> None:
+                self.reloads = 0
+
+            async def inner_text(self, selector: str) -> str:
+                if self.reloads == 0:
+                    return (
+                        "Billing\nWallet Balance\n$0.00\nUSD\n"
+                        "Total credits:\n$2.00\nRemaining balance:\n$0.00"
+                    )
+                return (
+                    "Billing\nWallet Balance\n$2.00\nUSD\n"
+                    "Total credits:\n$2.00\nRemaining balance:\n$2.00"
+                )
+
+            async def wait_for_timeout(self, ms: int) -> None:
+                await asyncio.sleep(ms / 1000.0)
+
+            async def reload(self, **kwargs) -> None:
+                self.reloads += 1
+                snapshots.append(
+                    {"wallets": [{"credits_ongoing_balance": "2.00", "credits_balance": "2.00"}]}
+                )
+
+        page = _FakePage()
+        ui_bal, api_bal, reloads = asyncio.run(
+            e2e.wait_for_wallet_balance(
+                page,
+                snapshots,
+                expected_balance_usd=2.0,
+                timeout_seconds=1.5,
+                poll_interval_ms=10,
+                reload_backoff_seconds=0.02,
+                min_reload_remaining_seconds=0.05,
+            )
+        )
+        self.assertEqual(ui_bal, 2.0)
+        self.assertEqual(api_bal, 2.0)
+        self.assertEqual(reloads, 1)
+        self.assertEqual(page.reloads, 1)
+
+    def test_wait_for_wallet_balance_succeeds_without_reload_when_healthy(self):
+        snapshots: list[dict] = [
+            {"wallets": [{"credits_ongoing_balance": "2.00", "credits_balance": "2.00"}]}
+        ]
+
+        class _HealthyPage:
+            def __init__(self) -> None:
+                self.reloads = 0
+
+            async def inner_text(self, selector: str) -> str:
+                return "Billing\nWallet Balance\n$2.00\nUSD\nTotal credits:\n$2.00"
+
+            async def wait_for_timeout(self, ms: int) -> None:
+                await asyncio.sleep(ms / 1000.0)
+
+            async def reload(self, **kwargs) -> None:
+                self.reloads += 1
+
+        page = _HealthyPage()
+        ui_bal, api_bal, reloads = asyncio.run(
+            e2e.wait_for_wallet_balance(
+                page,
+                snapshots,
+                expected_balance_usd=2.0,
+                timeout_seconds=1.0,
+                poll_interval_ms=10,
+                reload_backoff_seconds=0.02,
+            )
+        )
+        self.assertEqual((ui_bal, api_bal, reloads), (2.0, 2.0, 0))
+        self.assertEqual(page.reloads, 0)
+
+    def test_wait_for_wallet_balance_raises_clear_error_when_stuck_at_zero(self):
+        snapshots: list[dict] = [
+            {"wallets": [{"credits_ongoing_balance": "0.00", "credits_balance": "2.00"}]}
+        ]
+
+        class _StuckZeroPage:
+            def __init__(self) -> None:
+                self.reloads = 0
+
+            async def inner_text(self, selector: str) -> str:
+                return "Billing\nWallet Balance\n$0.00\nUSD\nTotal credits:\n$2.00"
+
+            async def wait_for_timeout(self, ms: int) -> None:
+                await asyncio.sleep(ms / 1000.0)
+
+            async def reload(self, **kwargs) -> None:
+                self.reloads += 1
+                snapshots.append(
+                    {"wallets": [{"credits_ongoing_balance": "0.00", "credits_balance": "2.00"}]}
+                )
+
+        page = _StuckZeroPage()
+        with self.assertRaises(RuntimeError) as ctx:
+            asyncio.run(
+                e2e.wait_for_wallet_balance(
+                    page,
+                    snapshots,
+                    expected_balance_usd=2.0,
+                    timeout_seconds=0.18,
+                    poll_interval_ms=10,
+                    reload_backoff_seconds=0.03,
+                    min_reload_remaining_seconds=0.03,
+                )
+            )
+        self.assertGreaterEqual(page.reloads, 1)
+        msg = str(ctx.exception)
+        self.assertIn("credits_ongoing_balance=0.00 USD != expected 2.00 USD", msg)
+        self.assertIn("ui_balance=$0.00", msg)
+        self.assertIn("reloads=", msg)
 
 
 if __name__ == "__main__":
