@@ -100,6 +100,8 @@ global:
               - 'IsMatch(attributes["http.route"], "(?i)^/(health|healthz|ready|readyz|livez|metrics|api/health|api/prom-metrics|sidekiq/prometheus/metrics|health/liveliness|health/readiness)$")'
               - 'IsMatch(attributes["user_agent.original"], "(?i)(kube-probe|ELB-HealthChecker|Prometheus|otelcontribcol|Go-http-client)")'
               - 'IsMatch(attributes["http.user_agent"], "(?i)(kube-probe|ELB-HealthChecker|Prometheus|otelcontribcol|Go-http-client)")'
+              # Drop noisy internal ASGI per-frame WebSocket spans (~8M/day from open-webui) while preserving parent HTTP /ws spans.
+              - 'IsMatch(name, "^HTTP /ws websocket (receive|send)$")'
           logs:
             log_record:
               - 'severity_number < 17 and IsString(body) and IsMatch(body, "(?i)(GET|HEAD)\\s+/(health|healthz|ready|readyz|livez|metrics|api/health|api/prom-metrics|sidekiq/prometheus/metrics|tika|health/liveliness|health/readiness)(\\?|\\s|$)")'
@@ -125,6 +127,11 @@ global:
                 - delete_key(attributes, "output.value")
                 - delete_matching_keys(attributes, "^gen_ai\\.(prompt|completion|input\\.messages|output\\.messages|content)\\..*")
                 - delete_matching_keys(attributes, "^llm\\.(prompts|completions|input_messages|output_messages)\\..*")
+                # Strip raw Redis payloads (e.g. open-webui PUBLISH socketio / SET response_streams up to 3.4 MiB)
+                # that bypass prompt-privacy guardrails and explode ClickHouse's idx_span_attr_items text index.
+                - 'delete_key(attributes, "db.statement") where attributes["db.system"] == "redis"'
+                # Global attribute safety cap (preserves <=2 KiB parameterized SQL while preventing multi-MB text-index tokens).
+                - truncate_all(attributes, 2048)
             - context: spanevent
               statements:
                 - delete_key(attributes, "gen_ai.prompt")
@@ -4344,13 +4351,16 @@ clickhouse:
               secretKeyRef:
                 name: clickstack-eso-secrets
                 key: CLICKHOUSE_PASSWORD
+        # Guaranteed QoS (requests == limits) so Karpenter schedules ClickHouse on a right-sized
+        # node (>=16Gi / 4 vCPU) instead of an m6i.large (6.89Gi allocatable) where
+        # memory_worker_dynamic_hard_limit collapses to ~4.6GiB.
         resources:
           requests:
-            cpu: 1000m
-            memory: 4Gi
+            cpu: 2000m
+            memory: 10Gi
           limits:
-            cpu: 3000m
-            memory: 8Gi
+            cpu: 2000m
+            memory: 10Gi
       replicas: 1
       shards: 1
       keeperClusterRef:
@@ -4363,6 +4373,29 @@ clickhouse:
           requests:
             storage: 50Gi
       settings:
+        extraConfig:
+          # Cap ClickHouse at 80% of container memory limit (leaving 20% for OS page cache & jemalloc)
+          # while keeping memory_worker_dynamic_hard_limit enabled (default).
+          max_server_memory_usage_to_ram_ratio: 0.8
+          # Shorten system.*_log retention (chart default 30d) and metric_log sampling (default 1s)
+          # to reduce disk and background merge pressure on the 50Gi PVC.
+          query_log:
+            ttl: event_date + INTERVAL 7 DAY DELETE
+          part_log:
+            ttl: event_date + INTERVAL 7 DAY DELETE
+          text_log:
+            ttl: event_date + INTERVAL 7 DAY DELETE
+          asynchronous_metric_log:
+            ttl: event_date + INTERVAL 7 DAY DELETE
+          metric_log:
+            collect_interval_milliseconds: 5000
+            ttl: event_date + INTERVAL 7 DAY DELETE
+          merge_tree:
+            # Cap single background merge size proportionally to the 50Gi PVC (default 150GiB).
+            max_bytes_to_merge_at_max_space_in_pool: 8589934592
+            # Lower vertical merge threshold (default 131072) so wide 2,122-column system.metric_log
+            # merges Vertically (~50-100MiB) instead of Horizontally (~1.5GiB).
+            vertical_merge_algorithm_min_rows_to_activate: 4096
         extraUsersConfig:
           users:
             app:
