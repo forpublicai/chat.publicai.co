@@ -4336,6 +4336,16 @@ clickhouse:
           requests:
             storage: 20Gi
       settings:
+        extraConfig:
+          # Cap background merge memory to fit within ClickHouse's runtime dynamic server
+          # memory limit (~1.50 GiB on staging's 3.70 GiB c6a.large node, derived via
+          # memory_worker_dynamic_hard_limit = (RSS + OSMemoryAvailable) * 0.90) without
+          # raising container requests/limits or disabling dynamic host-OOM protection.
+          merges_mutations_memory_usage_soft_limit: 536870912 # 512 MiB (auto-derived 1.85 GiB exceeded the ~1.50 GiB dynamic cap)
+          merge_tree:
+            max_bytes_to_merge_at_max_space_in_pool: 4294967296 # 4 GiB (default 150 GiB)
+            vertical_merge_algorithm_min_rows_to_activate: 4096 # default 131072; switches wide tables (e.g. 2122-col system.metric_log) from ~1.2 GiB Horizontal merges to Vertical
+            merge_max_block_size: 4096 # default 8192; halves in-memory block size for remaining small Horizontal merges
         extraUsersConfig:
           users:
             otelcollector:
