@@ -1,0 +1,99 @@
+global:
+  environment: staging
+  namespace: chatwoot
+  aws:
+    region: us-east-1
+
+image:
+  repository: chatwoot/chatwoot
+  tag: "v4.20.3"
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  create: true
+  name: chatwoot-sa
+  roleArn: ""
+
+app:
+  port: 3000
+  frontendUrl: "https://support.ai-staging.chat"
+  # Keep false behind AWS ALB (which already enforces HTTP->HTTPS via ssl-redirect: "443")
+  # so plain-HTTP ALB health checks on /api return 200 OK instead of 301.
+  forceSsl: "false"
+  enableAccountSignup: "false"
+  databaseName: chatwoot
+  dbSslMode: require
+  redisOpensslVerifyMode: "none"
+  logLevel: "info"
+  mailerSenderEmail: "Public AI Support <support@ai-staging.chat>"
+  smtp:
+    address: "email-smtp.us-east-1.amazonaws.com"
+    port: "587"
+    domain: "ai-staging.chat"
+    authentication: "login"
+    enableStarttlsAuto: "true"
+  storage:
+    service: "amazon"
+    useIrsaStorageConfig: true
+  extraEnv: {}
+
+web:
+  replicas: 1
+  concurrency: "2"
+  maxThreads: "5"
+  resources:
+    requests:
+      cpu: "200m"
+      memory: "768Mi"
+    limits:
+      cpu: "1000m"
+      memory: "1536Mi"
+  extraEnv:
+    MALLOC_CONF: "dirty_decay_ms:1000,muzzy_decay_ms:1000,background_thread:true,narenas:2"
+    RUBY_GC_HEAP_GROWTH_FACTOR: "1.1"
+  pdb:
+    enabled: false
+    minAvailable: 1
+  hpa:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 75
+
+worker:
+  replicas: 1
+  sidekiqConcurrency: "5"
+  resources:
+    requests:
+      cpu: "150m"
+      memory: "512Mi"
+    limits:
+      cpu: "1000m"
+      memory: "1536Mi"
+  extraEnv:
+    MALLOC_CONF: "dirty_decay_ms:1000,muzzy_decay_ms:1000,background_thread:true,narenas:2"
+    RUBY_GC_HEAP_GROWTH_FACTOR: "1.1"
+
+secrets:
+  manualSecretsName: "staging/aichat/chatwoot/manual-secrets"
+  managedSecretsName: "staging/aichat/chatwoot/managed-secrets"
+  dbPasswordSecretName: "staging/aichat/database/password"
+
+dbInitializer:
+  enabled: true
+  image: "postgres:16-alpine"
+  otel:
+    enabled: true
+    serviceName: "chatwoot-db-initializer"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+dbMigrate:
+  enabled: true
+  activeDeadlineSeconds: 600
+  resources:
+    requests:
+      cpu: "200m"
+      memory: "512Mi"
+    limits:
+      cpu: "1000m"
+      memory: "1536Mi"

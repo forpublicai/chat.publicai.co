@@ -258,3 +258,21 @@ ingresses:
     targetService:
       name: listmonk-service
       port: 9000
+
+  - enabled: true
+    name: chatwoot-public-ingress
+    namespace: chatwoot
+    ingressClassName: alb
+    host: support.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /api
+      alb.ingress.kubernetes.io/group.name: public-group
+      alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400
+    targetService:
+      name: chatwoot-service
+      port: 3000

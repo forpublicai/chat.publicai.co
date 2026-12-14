@@ -1,0 +1,6 @@
+apiVersion: v2
+name: chatwoot
+description: Self-hosted Chatwoot customer support platform on Amazon EKS with Aurora PostgreSQL (pgvector), non-cluster ElastiCache Redis, S3 IRSA, and AWS SES SMTP
+type: application
+version: 0.1.0
+appVersion: "v4.20.3"

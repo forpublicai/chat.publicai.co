@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chatwoot-web
+  namespace: {{ include "chatwoot.namespace" . }}
+  labels:
+    app: chatwoot
+    component: web
+spec:
+  {{- if not .Values.web.hpa.enabled }}
+  replicas: {{ .Values.web.replicas | default 1 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      app: chatwoot
+      component: web
+  template:
+    metadata:
+      labels:
+        app: chatwoot
+        component: web
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "chatwoot.serviceAccountName" . }}
+      containers:
+      - name: chatwoot-web
+        image: {{ include "chatwoot.image" . | quote }}
+        imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" }}
+        command:
+        - bundle
+        - exec
+        - rails
+        - s
+        - -p
+        - {{ .Values.app.port | default 3000 | quote }}
+        - -b
+        - 0.0.0.0
+        ports:
+        - name: http
+          containerPort: {{ .Values.app.port | default 3000 }}
+          protocol: TCP
+        env:
+        - name: WEB_CONCURRENCY
+          value: {{ .Values.web.concurrency | default "2" | quote }}
+        - name: RAILS_MAX_THREADS
+          value: {{ .Values.web.maxThreads | default "5" | quote }}
+        {{- range $k, $v := .Values.web.extraEnv }}
+        - name: {{ $k }}
+          value: {{ $v | quote }}
+        {{- end }}
+        envFrom:
+        - configMapRef:
+            name: chatwoot-config
+        - secretRef:
+            name: chatwoot-secrets
+        {{- if .Values.app.storage.useIrsaStorageConfig }}
+        volumeMounts:
+        - name: storage-config
+          mountPath: /app/config/storage.yml
+          subPath: storage.yml
+          readOnly: true
+        {{- end }}
+        startupProbe:
+          httpGet:
+            path: /api
+            port: http
+          initialDelaySeconds: 15
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 18
+        readinessProbe:
+          httpGet:
+            path: /api
+            port: http
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        livenessProbe:
+          httpGet:
+            path: /api
+            port: http
+          periodSeconds: 20
+          timeoutSeconds: 5
+          failureThreshold: 3
+        resources:
+          {{- toYaml .Values.web.resources | nindent 10 }}
+      {{- if .Values.app.storage.useIrsaStorageConfig }}
+      volumes:
+      - name: storage-config
+        configMap:
+          name: chatwoot-storage-config
+      {{- end }}

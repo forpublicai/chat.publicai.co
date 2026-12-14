@@ -370,3 +370,38 @@ resource "aws_iam_role_policy_attachment" "listmonk_cognito_readonly" {
   role       = aws_iam_role.listmonk_sync_irsa.name
   policy_arn = aws_iam_policy.listmonk_cognito_readonly.arn
 }
+
+# Chatwoot IRSA Role (dedicated ActiveStorage S3 bucket access)
+resource "aws_iam_role" "chatwoot_irsa" {
+  name = "${local.env}-Chatwoot-IRSA-Role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Principal = {
+          Federated = aws_iam_openid_connect_provider.eks.arn
+        }
+        Action = "sts:AssumeRoleWithWebIdentity"
+        Condition = {
+          StringEquals = {
+            "${replace(aws_iam_openid_connect_provider.eks.url, "https://", "")}:sub" = "system:serviceaccount:chatwoot:chatwoot-sa"
+            "${replace(aws_iam_openid_connect_provider.eks.url, "https://", "")}:aud" = "sts.amazonaws.com"
+          }
+        }
+      }
+    ]
+  })
+
+  tags = {
+    Name        = "${local.env}-${local.org}-chatwoot-irsa-role"
+    Environment = local.env
+    Application = "chatwoot"
+  }
+}
+
+resource "aws_iam_role_policy_attachment" "chatwoot_s3" {
+  role       = aws_iam_role.chatwoot_irsa.name
+  policy_arn = aws_iam_policy.chatwoot_s3_access.arn
+}

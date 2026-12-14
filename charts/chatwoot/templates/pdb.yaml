@@ -1,0 +1,13 @@
+{{- if .Values.web.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: chatwoot-web-pdb
+  namespace: {{ include "chatwoot.namespace" . }}
+spec:
+  minAvailable: {{ .Values.web.pdb.minAvailable | default 1 }}
+  selector:
+    matchLabels:
+      app: chatwoot
+      component: web
+{{- end }}
