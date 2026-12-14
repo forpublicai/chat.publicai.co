@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import json
 import time
@@ -267,6 +268,21 @@ MINUTELY_INTERVAL_SECONDS = 300.0
 HOURLY_INTERVAL_SECONDS = 3600.0
 CHECK_TIMEOUT_SECONDS = int(os.environ.get("CHECK_TIMEOUT_SECONDS", 100))
 PLATFORM_E2E_TIMEOUT_SECONDS = int(os.environ.get("PLATFORM_E2E_TIMEOUT_SECONDS", 240))
+ZUPLO_5XX_MAX_RETRIES = int(os.environ.get("ZUPLO_5XX_MAX_RETRIES", 3))
+ZUPLO_5XX_RETRY_DELAY_SECONDS = float(os.environ.get("ZUPLO_5XX_RETRY_DELAY_SECONDS", 300.0))
+_HTTP_5XX_RE = re.compile(r"\bHTTP Error 5\d{2}\b", re.IGNORECASE)
+
+
+def is_http_5xx_error(results, last_error):
+    """Return True if a check failed with an HTTP 5xx error (check-level or per-model)."""
+    if last_error and _HTTP_5XX_RE.search(str(last_error)):
+        return True
+    for item in results or []:
+        if not item.get("success", False):
+            err = item.get("error")
+            if err and _HTTP_5XX_RE.search(str(err)):
+                return True
+    return False
 
 
 def is_platform_e2e_enabled():
@@ -484,7 +500,7 @@ def run_currentai_router_check():
             currentai_last_error = f"Exception running litellm.py (currentai_router): {e}"
         log_check_results("currentai-router", [], currentai_last_error, default_api_base=default_url)
 
-def run_zuplo_check():
+def _run_zuplo_check_once():
     global zuplo_results, zuplo_last_run_timestamp, zuplo_last_error
     zuplo_script = "/app/zuplo.py"
     if not os.path.exists(zuplo_script):
@@ -500,34 +516,65 @@ def run_zuplo_check():
         )
         try:
             data = json.loads(result.stdout)
+            current_results = data.get("results", [])
+            error_obj = data.get("error")
+            current_error = error_obj.get("message") if error_obj else None
             with data_lock:
-                zuplo_results = data.get("results", [])
+                zuplo_results = current_results
                 zuplo_last_run_timestamp = time.time()
                 update_failure_streaks("zuplo", zuplo_results, zuplo_last_run_timestamp)
-                error_obj = data.get("error")
-                if error_obj:
-                    zuplo_last_error = error_obj.get("message")
-                else:
-                    zuplo_last_error = None
-            log_check_results("zuplo", zuplo_results, zuplo_last_error, default_api_base="https://api.publicai.co")
+                zuplo_last_error = current_error
+            log_check_results("zuplo", current_results, current_error, default_api_base="https://api.publicai.co")
+            return current_results, current_error
         except json.JSONDecodeError:
+            current_error = f"Invalid JSON output from zuplo.py. Stdout: {result.stdout[:500]} Stderr: {result.stderr[:500]}"
             with data_lock:
                 zuplo_results = []
                 zuplo_last_run_timestamp = time.time()
-                zuplo_last_error = f"Invalid JSON output from zuplo.py. Stdout: {result.stdout[:500]} Stderr: {result.stderr[:500]}"
-            log_check_results("zuplo", [], zuplo_last_error, default_api_base="https://api.publicai.co")
+                zuplo_last_error = current_error
+            log_check_results("zuplo", [], current_error, default_api_base="https://api.publicai.co")
+            return [], current_error
     except subprocess.TimeoutExpired:
+        current_error = f"Zuplo health check timed out after {CHECK_TIMEOUT_SECONDS}s"
         with data_lock:
             zuplo_results = []
             zuplo_last_run_timestamp = time.time()
-            zuplo_last_error = f"Zuplo health check timed out after {CHECK_TIMEOUT_SECONDS}s"
-        log_check_results("zuplo", [], zuplo_last_error, default_api_base="https://api.publicai.co")
+            zuplo_last_error = current_error
+        log_check_results("zuplo", [], current_error, default_api_base="https://api.publicai.co")
+        return [], current_error
     except Exception as e:
+        current_error = f"Exception running zuplo.py: {e}"
         with data_lock:
             zuplo_results = []
             zuplo_last_run_timestamp = time.time()
-            zuplo_last_error = f"Exception running zuplo.py: {e}"
-        log_check_results("zuplo", [], zuplo_last_error, default_api_base="https://api.publicai.co")
+            zuplo_last_error = current_error
+        log_check_results("zuplo", [], current_error, default_api_base="https://api.publicai.co")
+        return [], current_error
+
+
+def run_zuplo_check(max_retries=None, retry_delay_seconds=None, sleep_fn=time.sleep):
+    if max_retries is None:
+        max_retries = max(0, ZUPLO_5XX_MAX_RETRIES)
+    if retry_delay_seconds is None:
+        retry_delay_seconds = max(0.0, ZUPLO_5XX_RETRY_DELAY_SECONDS)
+
+    results, last_error = _run_zuplo_check_once()
+    for attempt in range(1, max_retries + 1):
+        if not is_http_5xx_error(results, last_error):
+            break
+        logger.warning(
+            f"Zuplo health check hit HTTP 5xx error; retrying in {int(retry_delay_seconds)}s "
+            f"(retry {attempt}/{max_retries})...",
+            extra={
+                "type": "zuplo",
+                "retry_attempt": attempt,
+                "max_retries": max_retries,
+                "retry_delay_seconds": retry_delay_seconds,
+                "error": last_error,
+            },
+        )
+        sleep_fn(retry_delay_seconds)
+        results, last_error = _run_zuplo_check_once()
 
 def run_platform_e2e_check():
     global platform_e2e_results, platform_e2e_last_run_timestamp, platform_e2e_last_error
