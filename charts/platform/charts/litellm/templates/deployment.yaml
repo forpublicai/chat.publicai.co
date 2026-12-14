@@ -4,7 +4,9 @@ metadata:
   name: {{ .Values.app.name }}
   namespace: {{ .Values.global.namespace | default "web-services" }}
 spec:
+  {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.app.replicas }}
+  {{- end }}
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -293,7 +295,7 @@ spec:
             - name: OTEL_EXPORTER_OTLP_INSECURE
               value: "true"
             - name: LITELLM_OTEL_INTEGRATION_ENABLE_METRICS
-              value: {{ if hasKey .Values.otel "enableMetrics" }}{{ .Values.otel.enableMetrics | quote }}{{ else }}"true"{{ end }}
+              value: {{ if hasKey .Values.otel "enableMetrics" }}{{ .Values.otel.enableMetrics | quote }}{{ else }}"false"{{ end }}
             {{- if .Values.otel.captureMessageContent }}
             - name: LITELLM_OTEL_INTEGRATION_ENABLE_EVENTS
               value: "true"

@@ -28,7 +28,11 @@ litellm:
     endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4317"
     protocol: "grpc"
     serviceName: "litellm"
-    enableMetrics: true
+    # Keep false: LiteLLM's OTel metrics attach per-request high-cardinality attributes
+    # (hidden_params, requester_metadata/trace_id/cf-ray) to cumulative histograms, causing
+    # unbounded memory growth (OOMKills) and gRPC RESOURCE_EXHAUSTED retry loops.
+    # ClickStack already scrapes LiteLLM's bounded Prometheus /metrics endpoint directly.
+    enableMetrics: false
     captureMessageContent: true
   config:
     general_settings:
