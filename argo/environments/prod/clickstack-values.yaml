@@ -4363,6 +4363,16 @@ clickhouse:
           requests:
             storage: 50Gi
       settings:
+        # ClickHouse memory_worker derives the runtime hard limit as 0.9*(RSS+OSMemoryAvailable) ~= 4.6GiB
+        # on this memory-pressured node, while max_bytes_to_merge_at_max_space_in_pool defaults to 150GiB,
+        # so one oversized background merge retries forever with Code 241 MEMORY_LIMIT_EXCEEDED and starves
+        # live otel_traces inserts.
+        extraConfig:
+          merges_mutations_memory_usage_soft_limit: 1610612736
+          merge_tree:
+            max_bytes_to_merge_at_max_space_in_pool: 4294967296
+            vertical_merge_algorithm_min_rows_to_activate: 4096
+            merge_max_block_size: 4096
         extraUsersConfig:
           users:
             app:
