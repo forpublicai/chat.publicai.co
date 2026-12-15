@@ -306,6 +306,7 @@ healthcheck:
     managedSecretsName: "prod/publicai/open-webui/managed-secrets"
   platformE2E:
     enabled: true
+    auth0MgmtDomain: "dev-jyeiymyqbfr1xz21.us.auth0.com"
 
 dbInitializer:
   enabled: false

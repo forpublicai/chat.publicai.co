@@ -410,6 +410,7 @@ class E2EConfig:
     zuplo_bucket_name: str | None = None
     zuplo_api_key: str = ""
     auth0_domain: str = "login.publicai.co"
+    auth0_mgmt_domain: str = ""
     auth0_mgmt_client_id: str = ""
     auth0_mgmt_client_secret: str = ""
     stripe_api_key: str = ""
@@ -418,6 +419,11 @@ class E2EConfig:
     keep_account: bool = False
     debug: bool = False
     chromium_executable_path: str | None = None
+
+    @property
+    def effective_auth0_mgmt_domain(self) -> str:
+        raw = self.auth0_mgmt_domain or self.auth0_domain
+        return raw.strip().replace("https://", "").replace("http://", "").rstrip("/")
 
     @classmethod
     def from_env(
@@ -459,7 +465,20 @@ class E2EConfig:
             zuplo_project_name=(os.environ.get("ZUPLO_PROJECT_NAME") or "dev-portal-with-api-keys").strip(),
             zuplo_bucket_name=bucket,
             zuplo_api_key=zuplo_key,
-            auth0_domain=(os.environ.get("AUTH0_DOMAIN") or "login.publicai.co").strip().replace("https://", "").rstrip("/"),
+            auth0_domain=(
+                (os.environ.get("AUTH0_DOMAIN") or "login.publicai.co")
+                .strip()
+                .replace("https://", "")
+                .replace("http://", "")
+                .rstrip("/")
+            ),
+            auth0_mgmt_domain=(
+                (os.environ.get("AUTH0_MGMT_DOMAIN") or "")
+                .strip()
+                .replace("https://", "")
+                .replace("http://", "")
+                .rstrip("/")
+            ),
             auth0_mgmt_client_id=(os.environ.get("AUTH0_MGMT_CLIENT_ID") or "").strip(),
             auth0_mgmt_client_secret=(os.environ.get("AUTH0_MGMT_CLIENT_SECRET") or "").strip(),
             stripe_api_key=(os.environ.get("STRIPE_API_KEY") or "").strip(),
@@ -732,6 +751,29 @@ def resolve_zuplo_bucket(client: httpx.Client, cfg: E2EConfig) -> str:
     )
 
 
+def _get_auth0_mgmt_token(
+    client: httpx.Client,
+    cfg: E2EConfig,
+) -> tuple[str | None, str | None]:
+    """Obtain an Auth0 Management API v2 access token using the canonical tenant domain."""
+    mgmt_domain = cfg.effective_auth0_mgmt_domain
+    tok_resp = client.post(
+        f"https://{mgmt_domain}/oauth/token",
+        json={
+            "client_id": cfg.auth0_mgmt_client_id,
+            "client_secret": cfg.auth0_mgmt_client_secret,
+            "audience": f"https://{mgmt_domain}/api/v2/",
+            "grant_type": "client_credentials",
+        },
+    )
+    if tok_resp.status_code != 200:
+        return None, f"Auth0 mgmt token HTTP {tok_resp.status_code}: {tok_resp.text[:160]}"
+    mgmt_token = tok_resp.json().get("access_token")
+    if not mgmt_token:
+        return None, "Auth0 mgmt token response missing access_token"
+    return str(mgmt_token), None
+
+
 def cleanup_single_account(
     client: httpx.Client,
     cfg: E2EConfig,
@@ -879,24 +921,16 @@ def cleanup_single_account(
 
     # 4. Optional Auth0 user cleanup (runs if AUTH0_MGMT_CLIENT_ID & SECRET are configured)
     if cfg.auth0_mgmt_client_id and cfg.auth0_mgmt_client_secret:
+        mgmt_domain = cfg.effective_auth0_mgmt_domain
         try:
-            tok_resp = client.post(
-                f"https://{cfg.auth0_domain}/oauth/token",
-                json={
-                    "client_id": cfg.auth0_mgmt_client_id,
-                    "client_secret": cfg.auth0_mgmt_client_secret,
-                    "audience": f"https://{cfg.auth0_domain}/api/v2/",
-                    "grant_type": "client_credentials",
-                },
-            )
-            if tok_resp.status_code == 200:
-                mgmt_token = tok_resp.json().get("access_token")
+            mgmt_token, tok_err = _get_auth0_mgmt_token(client, cfg)
+            if mgmt_token:
                 a_headers = {"Authorization": f"Bearer {mgmt_token}", "Accept": "application/json"}
                 if not resolved_subs:
                     u_resp = client.get(
-                        f"https://{cfg.auth0_domain}/api/v2/users-by-email",
+                        f"https://{mgmt_domain}/api/v2/users-by-email",
                         headers=a_headers,
-                        params={"email": target_email},
+                        params={"email": target_email.lower()},
                     )
                     if u_resp.status_code == 200 and isinstance(u_resp.json(), list):
                         for u in u_resp.json():
@@ -904,15 +938,21 @@ def cleanup_single_account(
                                 uid = str(u.get("user_id") or "").strip()
                                 if uid:
                                     resolved_subs.add(uid)
+                    else:
+                        errors.append(
+                            f"Auth0 user lookup HTTP {u_resp.status_code}: {u_resp.text[:160]}"
+                        )
                 for sub in sorted(resolved_subs):
                     a_del = client.delete(
-                        f"https://{cfg.auth0_domain}/api/v2/users/{quote(sub, safe='')}",
+                        f"https://{mgmt_domain}/api/v2/users/{quote(sub, safe='')}",
                         headers=a_headers,
                     )
                     if a_del.status_code not in (200, 202, 204, 404):
-                        errors.append(f"Auth0 user delete HTTP {a_del.status_code}")
+                        errors.append(
+                            f"Auth0 user delete HTTP {a_del.status_code}: {a_del.text[:160]}"
+                        )
             else:
-                errors.append(f"Auth0 mgmt token HTTP {tok_resp.status_code}")
+                errors.append(tok_err or "Auth0 mgmt token unavailable")
         except Exception as exc:
             errors.append(f"Auth0 cleanup error: {exc}")
 
@@ -942,7 +982,7 @@ def cleanup_single_account(
 
 def sweep_orphaned_synthetic_accounts(client: httpx.Client, cfg: E2EConfig) -> None:
     """Best-effort sweep of synthetic accounts older than `orphan_sweep_hours`."""
-    if cfg.orphan_sweep_hours <= 0 or not cfg.lago_api_key or not cfg.zuplo_api_key:
+    if cfg.orphan_sweep_hours <= 0:
         return
     if "@" not in cfg.inbox_email:
         return
@@ -951,36 +991,85 @@ def sweep_orphaned_synthetic_accounts(client: httpx.Client, cfg: E2EConfig) -> N
         return
 
     cutoff = datetime.now(timezone.utc) - timedelta(hours=cfg.orphan_sweep_hours)
-    try:
-        bucket_name = resolve_zuplo_bucket(client, cfg)
-        l_headers = {"Authorization": f"Bearer {cfg.lago_api_key}", "Accept": "application/json"}
-        resp = client.get(
-            f"{cfg.lago_api_url}/api/v1/customers",
-            headers=l_headers,
-            params={"search_term": f"{base_local}+", "per_page": 50, "page": 1},
-        )
-        if resp.status_code != 200:
-            return
-        for cust in resp.json().get("customers") or []:
-            email = str(cust.get("email") or "").strip()
-            created_dt = parse_iso_datetime(cust.get("created_at"))
-            ext_id = str(cust.get("external_id") or "").strip()
-            if (
-                email
-                and is_safe_synthetic_email(email, cfg.inbox_email)
-                and created_dt is not None
-                and created_dt < cutoff
-            ):
-                cleanup_single_account(
-                    client,
-                    cfg,
-                    target_email=email,
-                    consumer_uuid=ext_id or None,
-                    zuplo_bucket=bucket_name,
-                )
-    except Exception:
-        # Best-effort background hygiene; never fail the primary check
-        pass
+
+    # 1. Sweep orphaned Lago customers (and their Zuplo/Auth0/Stripe counterparts)
+    if cfg.lago_api_key and cfg.zuplo_api_key:
+        try:
+            bucket_name = resolve_zuplo_bucket(client, cfg)
+            l_headers = {"Authorization": f"Bearer {cfg.lago_api_key}", "Accept": "application/json"}
+            resp = client.get(
+                f"{cfg.lago_api_url}/api/v1/customers",
+                headers=l_headers,
+                params={"search_term": f"{base_local}+", "per_page": 50, "page": 1},
+            )
+            if resp.status_code == 200:
+                for cust in resp.json().get("customers") or []:
+                    email = str(cust.get("email") or "").strip()
+                    created_dt = parse_iso_datetime(cust.get("created_at"))
+                    ext_id = str(cust.get("external_id") or "").strip()
+                    if (
+                        email
+                        and is_safe_synthetic_email(email, cfg.inbox_email)
+                        and created_dt is not None
+                        and created_dt < cutoff
+                    ):
+                        cleanup_single_account(
+                            client,
+                            cfg,
+                            target_email=email,
+                            consumer_uuid=ext_id or None,
+                            zuplo_bucket=bucket_name,
+                        )
+        except Exception:
+            # Best-effort background hygiene; never fail the primary check
+            pass
+
+    # 2. Sweep orphaned Auth0 users directly (catches users whose Lago/Zuplo records were
+    #    already deleted or never created before an early failure)
+    if cfg.auth0_mgmt_client_id and cfg.auth0_mgmt_client_secret:
+        try:
+            mgmt_domain = cfg.effective_auth0_mgmt_domain
+            mgmt_token, _ = _get_auth0_mgmt_token(client, cfg)
+            if not mgmt_token:
+                return
+            a_headers = {"Authorization": f"Bearer {mgmt_token}", "Accept": "application/json"}
+            u_resp = client.get(
+                f"https://{mgmt_domain}/api/v2/users",
+                headers=a_headers,
+                params={
+                    "q": f"email:{base_local.lower()}*",
+                    "search_engine": "v3",
+                    "sort": "created_at:1",
+                    "per_page": 50,
+                    "page": 0,
+                    "fields": "user_id,email,created_at",
+                    "include_fields": "true",
+                },
+            )
+            if u_resp.status_code != 200 or not isinstance(u_resp.json(), list):
+                return
+            deleted_count = 0
+            for user in u_resp.json():
+                if deleted_count >= 25:
+                    break
+                email = str(user.get("email") or "").strip()
+                uid = str(user.get("user_id") or "").strip()
+                created_dt = parse_iso_datetime(user.get("created_at"))
+                if (
+                    uid
+                    and email
+                    and is_safe_synthetic_email(email, cfg.inbox_email)
+                    and created_dt is not None
+                    and created_dt < cutoff
+                ):
+                    client.delete(
+                        f"https://{mgmt_domain}/api/v2/users/{quote(uid, safe='')}",
+                        headers=a_headers,
+                    )
+                    deleted_count += 1
+        except Exception:
+            # Best-effort background hygiene; never fail the primary check
+            pass
 
 
 def cleanup_agentmail_messages(

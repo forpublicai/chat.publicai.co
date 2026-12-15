@@ -233,6 +233,7 @@ healthcheck:
     zuploProjectName: "dev-portal-with-api-keys"
     zuploBucketName: ""
     auth0Domain: "login.publicai.co"
+    auth0MgmtDomain: ""
 
 
 # Prometheus config for web authentication
