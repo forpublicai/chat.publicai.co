@@ -28,7 +28,7 @@ status:
   replicaCount: 1
   image:
     repository: "ghcr.io/forpublicai/chat.publicai.co/status"
-    tag: "build-11"
+    tag: "build-12"
     pullPolicy: "Always"
   port: 3000
   service:
@@ -49,14 +49,14 @@ status:
     passwordKey: "admin-password"
   livenessProbe:
     enabled: true
-    path: /
+    path: /healthz
     initialDelaySeconds: 15
     periodSeconds: 20
     timeoutSeconds: 5
     failureThreshold: 3
   readinessProbe:
     enabled: true
-    path: /
+    path: /healthz
     initialDelaySeconds: 5
     periodSeconds: 10
     timeoutSeconds: 5

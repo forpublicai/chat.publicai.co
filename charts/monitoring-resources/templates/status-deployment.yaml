@@ -72,7 +72,7 @@ spec:
           {{- if .Values.status.livenessProbe.enabled }}
           livenessProbe:
             httpGet:
-              path: {{ .Values.status.livenessProbe.path | default "/" }}
+              path: {{ .Values.status.livenessProbe.path | default "/healthz" }}
               port: http
             initialDelaySeconds: {{ .Values.status.livenessProbe.initialDelaySeconds | default 15 }}
             periodSeconds: {{ .Values.status.livenessProbe.periodSeconds | default 20 }}
@@ -82,7 +82,7 @@ spec:
           {{- if .Values.status.readinessProbe.enabled }}
           readinessProbe:
             httpGet:
-              path: {{ .Values.status.readinessProbe.path | default "/" }}
+              path: {{ .Values.status.readinessProbe.path | default "/healthz" }}
               port: http
             initialDelaySeconds: {{ .Values.status.readinessProbe.initialDelaySeconds | default 5 }}
             periodSeconds: {{ .Values.status.readinessProbe.periodSeconds | default 10 }}
