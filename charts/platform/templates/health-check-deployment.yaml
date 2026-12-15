@@ -79,6 +79,10 @@ spec:
             {{- end }}
             - name: AUTH0_DOMAIN
               value: {{ $e2e.auth0Domain | default "login.publicai.co" | quote }}
+            {{- if $e2e.auth0MgmtDomain }}
+            - name: AUTH0_MGMT_DOMAIN
+              value: {{ $e2e.auth0MgmtDomain | quote }}
+            {{- end }}
             {{- if and .Values.healthcheck.otel .Values.healthcheck.otel.enabled }}
             - name: OTEL_SERVICE_NAME
               value: {{ .Values.healthcheck.otel.serviceName | default "health-check" | quote }}

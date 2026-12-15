@@ -260,6 +260,136 @@ class PlatformE2EUnitTests(unittest.TestCase):
         self.assertIn(("DELETE", "login.publicai.co/api/v2/users/auth0%7Cuser99"), calls)
         self.assertIn(("DELETE", "api.stripe.com/v1/customers/cus_stripe123"), calls)
 
+    def test_cleanup_single_account_uses_canonical_auth0_mgmt_domain_and_reports_lookup_errors(self):
+        target = "publicaitests+68z7a45d63r7@agentmail.to"
+        token_payloads: list[dict] = []
+        calls: list[tuple[str, str]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            raw_path = request.url.raw_path.decode("utf-8").split("?", 1)[0]
+            calls.append((request.method, f"{request.url.host}{raw_path}"))
+            if request.method == "GET" and request.url.path.endswith("/consumers"):
+                return httpx.Response(200, json={"data": []})
+            if request.method == "GET" and request.url.path == "/api/v1/customers":
+                return httpx.Response(200, json={"customers": []})
+            if request.method == "POST" and request.url.path == "/oauth/token":
+                token_payloads.append(json.loads(request.content.decode("utf-8")))
+                return httpx.Response(200, json={"access_token": "mgmt_tok"})
+            if request.method == "GET" and request.url.path == "/api/v2/users-by-email":
+                self.assertEqual(request.url.params.get("email"), target)
+                return httpx.Response(
+                    200,
+                    json=[{"user_id": "auth0|earlyabort1", "email": target}],
+                )
+            if request.method == "DELETE" and request.url.path == "/api/v2/users/auth0%7Cearlyabort1":
+                return httpx.Response(204)
+            return httpx.Response(404)
+
+        cfg = e2e.E2EConfig(
+            inbox_email="publicaitests@agentmail.to",
+            lago_api_key="lago_secret",
+            zuplo_api_key="zp_secret",
+            zuplo_bucket_name="bckt_prod",
+            auth0_domain="login.publicai.co",
+            auth0_mgmt_domain="dev-jyeiymyqbfr1xz21.us.auth0.com",
+            auth0_mgmt_client_id="cid",
+            auth0_mgmt_client_secret="csec",
+        )
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            errs = e2e.cleanup_single_account(client, cfg, target_email=target)
+
+        self.assertEqual(errs, [])
+        self.assertEqual(len(token_payloads), 1)
+        self.assertEqual(
+            token_payloads[0]["audience"],
+            "https://dev-jyeiymyqbfr1xz21.us.auth0.com/api/v2/",
+        )
+        self.assertIn(("POST", "dev-jyeiymyqbfr1xz21.us.auth0.com/oauth/token"), calls)
+        self.assertIn(("GET", "dev-jyeiymyqbfr1xz21.us.auth0.com/api/v2/users-by-email"), calls)
+        self.assertIn(
+            ("DELETE", "dev-jyeiymyqbfr1xz21.us.auth0.com/api/v2/users/auth0%7Cearlyabort1"),
+            calls,
+        )
+
+        # Also verify non-200 users-by-email response is reported instead of silently skipped
+        def forbidden_handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "GET" and request.url.path.endswith("/consumers"):
+                return httpx.Response(200, json={"data": []})
+            if request.method == "GET" and request.url.path == "/api/v1/customers":
+                return httpx.Response(200, json={"customers": []})
+            if request.method == "POST" and request.url.path == "/oauth/token":
+                return httpx.Response(200, json={"access_token": "mgmt_tok"})
+            if request.method == "GET" and request.url.path == "/api/v2/users-by-email":
+                return httpx.Response(403, text="Insufficient scope: read:users")
+            return httpx.Response(404)
+
+        with httpx.Client(transport=httpx.MockTransport(forbidden_handler)) as client:
+            errs_403 = e2e.cleanup_single_account(client, cfg, target_email=target)
+        self.assertEqual(len(errs_403), 1)
+        self.assertIn("Auth0 user lookup HTTP 403", errs_403[0])
+
+    def test_sweep_orphaned_synthetic_accounts_cleans_old_auth0_users_only(self):
+        deleted_paths: list[str] = []
+        search_params: list[dict[str, str]] = []
+        recent_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            raw_path = request.url.raw_path.decode("utf-8").split("?", 1)[0]
+            if request.method == "POST" and request.url.path == "/oauth/token":
+                self.assertEqual(request.url.host, "dev-jyeiymyqbfr1xz21.us.auth0.com")
+                return httpx.Response(200, json={"access_token": "mgmt_tok"})
+            if request.method == "GET" and request.url.path == "/api/v2/users":
+                self.assertEqual(request.url.host, "dev-jyeiymyqbfr1xz21.us.auth0.com")
+                search_params.append(dict(request.url.params))
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "user_id": "auth0|old_orphan",
+                            "email": "publicaitests+abcdef123456@agentmail.to",
+                            "created_at": "2026-12-10T00:00:00.000Z",
+                        },
+                        {
+                            "user_id": "auth0|fresh_inflight",
+                            "email": "publicaitests+fedcba654321@agentmail.to",
+                            "created_at": recent_iso,
+                        },
+                        {
+                            "user_id": "auth0|base_inbox",
+                            "email": "publicaitests@agentmail.to",
+                            "created_at": "2026-12-01T00:00:00.000Z",
+                        },
+                        {
+                            "user_id": "auth0|other_domain",
+                            "email": "publicaitests+abcdef123456@example.com",
+                            "created_at": "2026-12-01T00:00:00.000Z",
+                        },
+                    ],
+                )
+            if request.method == "DELETE" and request.url.path.startswith("/api/v2/users/"):
+                deleted_paths.append(f"{request.url.host}{raw_path}")
+                return httpx.Response(204)
+            return httpx.Response(404)
+
+        cfg = e2e.E2EConfig(
+            inbox_email="publicaitests@agentmail.to",
+            auth0_domain="login.publicai.co",
+            auth0_mgmt_domain="dev-jyeiymyqbfr1xz21.us.auth0.com",
+            auth0_mgmt_client_id="cid",
+            auth0_mgmt_client_secret="csec",
+            orphan_sweep_hours=2.0,
+        )
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            e2e.sweep_orphaned_synthetic_accounts(client, cfg)
+
+        self.assertEqual(len(search_params), 1)
+        self.assertEqual(search_params[0]["q"], "email:publicaitests*")
+        self.assertEqual(search_params[0]["search_engine"], "v3")
+        self.assertEqual(
+            deleted_paths,
+            ["dev-jyeiymyqbfr1xz21.us.auth0.com/api/v2/users/auth0%7Cold_orphan"],
+        )
+
     def test_main_failure_streaks_ignore_skipped_steps(self):
         hc_main.failure_streaks["platform_e2e"] = {}
         run1 = [

@@ -1,11 +1,23 @@
 import { emitOtlpSpan, logStructuredEvent } from "@/lib/telemetry";
 
 export async function register() {
-  if (process.env.NEXT_RUNTIME === "nodejs") {
+  if (
+    process.env.NEXT_RUNTIME === "nodejs" &&
+    process.env.NEXT_PHASE !== "phase-production-build"
+  ) {
     logStructuredEvent("INFO", "Status Page server initialized", {
       otel_enabled: Boolean(process.env.OTEL_EXPORTER_OTLP_HTTP_ENDPOINT),
       clickstack_promql_configured: Boolean(process.env.CLICKHOUSE_PROMETHEUS_URL),
     });
+
+    // Fire-and-forget pre-warm so the first request to / after pod boot hits a warm cache
+    import("@/lib/metrics")
+      .then(({ getCachedMetrics }) => getCachedMetrics())
+      .catch((err) => {
+        logStructuredEvent("ERROR", "Initial metrics cache pre-warm failed", {
+          error: err?.message || String(err),
+        });
+      });
   }
 }
 
