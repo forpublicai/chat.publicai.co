@@ -64,6 +64,7 @@ services:
       # Edit either file and restart this service to pick up changes.
       - ./charts/platform/charts/litellm/custom_auth.py:/app/custom_auth.py:ro
       - ./charts/platform/charts/litellm/custom_lago_callback.py:/app/custom_lago_callback.py:ro
+      - ./charts/platform/charts/litellm/custom_error_messages.py:/app/custom_error_messages.py:ro
     working_dir: /app
     restart: unless-stopped
 

@@ -35,6 +35,7 @@ services:
       # Real custom code from Public AI's own chart.
       - ./charts/platform/charts/litellm/custom_auth.py:/app/custom_auth.py:ro
       - ./charts/platform/charts/litellm/custom_lago_callback.py:/app/custom_lago_callback.py:ro
+      - ./charts/platform/charts/litellm/custom_error_messages.py:/app/custom_error_messages.py:ro
     restart: unless-stopped
 
   openwebui:

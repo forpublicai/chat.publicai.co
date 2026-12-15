@@ -51,14 +51,50 @@ def patch_for_local_use(config: dict, api_key):
     equivalent on api.publicai.co and must be left alone."""
     if not api_key or not api_key.strip():
         return config
+    served = fetch_served_models(api_key)
+    patched, seen = [], set()
     for entry in config.get("model_list", []):
         params = entry["litellm_params"]
-        if not str(params.get("model", "")).startswith("openai/"):
-            continue
-        params["api_base"] = "https://api.publicai.co/v1"
-        params["api_key"] = "os.environ/PUBLICAI_API_KEY"
-        params.setdefault("extra_headers", {})["User-Agent"] = "public-ai-local/0.1"
+        if str(params.get("model", "")).startswith("openai/"):
+            name = entry["model_name"]
+            # Production routes one model group to several suppliers, each with its
+            # own upstream ID (e.g. `openai/swiss-ai/Apertus-v1.5-70B`,
+            # `openai/inference-apertus-v15-70b`). api.publicai.co only knows the
+            # public name, so send that instead.
+            if served is not None and name not in served:
+                continue  # not available to this key; don't offer a dead model
+            params["model"] = f"openai/{name}"
+            params["api_base"] = "https://api.publicai.co/v1"
+            params["api_key"] = "os.environ/PUBLICAI_API_KEY"
+            params.pop("ssl_verify", None)  # supplier-specific; public API has a valid cert
+            params.setdefault("extra_headers", {})["User-Agent"] = "public-ai-local/0.1"
+            key = (name, params["model"])
+            if key in seen:
+                continue  # supplier variants collapse to the same local deployment
+            seen.add(key)
+        patched.append(entry)
+    config["model_list"] = patched
     return config
+
+
+def fetch_served_models(api_key):
+    """Model IDs api.publicai.co serves to this key, or None if the lookup fails
+    (then every model is kept and an unavailable one fails at call time)."""
+    import json
+    import urllib.request
+
+    req = urllib.request.Request(
+        "https://api.publicai.co/v1/models",
+        headers={"Authorization": f"Bearer {api_key.strip()}",
+                 "User-Agent": "public-ai-local/0.1"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return {m["id"] for m in json.load(resp)["data"]}
+    except Exception as e:
+        print(f"WARNING: could not list models from api.publicai.co ({e}); "
+              "keeping every model from the chart.")
+        return None
 
 
 def main():
