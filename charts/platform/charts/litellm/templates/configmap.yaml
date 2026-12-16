@@ -29,6 +29,20 @@ data:
       {{- if and .Values.config (hasKey .Values.config "general_settings") .Values.config.general_settings.maximum_spend_logs_retention_interval }}
       maximum_spend_logs_retention_interval: {{ .Values.config.general_settings.maximum_spend_logs_retention_interval | quote }}
       {{- end }}
+      {{- if and .Values.config (hasKey .Values.config "general_settings") (hasKey .Values.config.general_settings "use_x_forwarded_for") }}
+      use_x_forwarded_for: {{ .Values.config.general_settings.use_x_forwarded_for }}
+      {{- end }}
+      {{- if and .Values.config (hasKey .Values.config "general_settings") .Values.config.general_settings.mcp_trusted_proxy_ranges }}
+      mcp_trusted_proxy_ranges:
+        {{- toYaml .Values.config.general_settings.mcp_trusted_proxy_ranges | nindent 8 }}
+      {{- end }}
+      {{- if and .Values.config (hasKey .Values.config "general_settings") .Values.config.general_settings.mcp_xff_num_trusted_hops }}
+      mcp_xff_num_trusted_hops: {{ .Values.config.general_settings.mcp_xff_num_trusted_hops }}
+      {{- end }}
+      {{- if and .Values.config (hasKey .Values.config "general_settings") .Values.config.general_settings.trusted_proxy_ranges }}
+      trusted_proxy_ranges:
+        {{- toYaml .Values.config.general_settings.trusted_proxy_ranges | nindent 8 }}
+      {{- end }}
       custom_auth: custom_auth.user_api_key_auth
       custom_auth_settings:
         mode: "auto"

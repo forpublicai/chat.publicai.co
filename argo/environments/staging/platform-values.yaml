@@ -37,6 +37,17 @@ litellm:
   config:
     general_settings:
       store_prompts_in_spend_logs: false
+      # Trust X-Forwarded-* headers only from AWS ALB ENIs in the public VPC subnets
+      # and read the rightmost ALB-appended hop so external callers are never
+      # misclassified as internal for MCP access control or OAuth/cookie origin checks.
+      use_x_forwarded_for: true
+      mcp_trusted_proxy_ranges:
+        - "10.0.0.0/20"
+        - "10.0.16.0/20"
+      mcp_xff_num_trusted_hops: 1
+      trusted_proxy_ranges:
+        - "10.0.0.0/20"
+        - "10.0.16.0/20"
     litellm_settings:
       turn_off_message_logging: false
 

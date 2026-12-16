@@ -54,6 +54,17 @@ litellm:
       store_prompts_in_spend_logs: false
       maximum_spend_logs_retention_period: "7d"
       maximum_spend_logs_retention_interval: "1d"
+      # Trust X-Forwarded-* headers only from AWS ALB ENIs in the public VPC subnets
+      # and read the rightmost ALB-appended hop (1 hop) so external callers (whether
+      # via Cloudflare or direct to the ALB) cannot spoof internal MCP/origin access.
+      use_x_forwarded_for: true
+      mcp_trusted_proxy_ranges:
+        - "10.0.0.0/20"
+        - "10.0.16.0/20"
+      mcp_xff_num_trusted_hops: 1
+      trusted_proxy_ranges:
+        - "10.0.0.0/20"
+        - "10.0.16.0/20"
     litellm_settings:
       turn_off_message_logging: true
 
