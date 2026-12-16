@@ -7,5 +7,6 @@ models:
     model: bedrock/cohere.embed-multilingual-v3
     aws_region_name: eu-central-1
   model_info:
+    mode: embedding
     input_cost_per_token: 0.0000001
     access_groups: ["chat-private"]

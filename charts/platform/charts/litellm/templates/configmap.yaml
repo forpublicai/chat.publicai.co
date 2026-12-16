@@ -175,6 +175,7 @@ data:
       turn_off_message_logging: true
       {{- end }}
       callbacks:
+        - "custom_model_mode_guard.model_mode_guard_callback"
         - "custom_error_messages.error_message_callback"
         {{- if .Values.lago.enabled }}
         - "custom_lago_callback.lago_callback"
@@ -254,6 +255,9 @@ data:
       model_info:
         billing_model: {{ .model_name | quote }}
         {{- if .model_info }}
+        {{- if .model_info.mode }}
+        mode: {{ .model_info.mode | quote }}
+        {{- end }}
         {{- if .model_info.input_cost_per_token }}
         input_cost_per_token: {{ .model_info.input_cost_per_token }}
         {{- end }}
