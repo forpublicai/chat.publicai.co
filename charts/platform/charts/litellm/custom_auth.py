@@ -257,6 +257,20 @@ def _install_passthrough_access_group_checks() -> None:
 
         return True
 
+    def _get_request_method(request: Optional[Request]) -> Optional[str]:
+        getter = getattr(RouteChecks, "get_request_method", None) or getattr(
+            RouteChecks, "_get_request_method", None
+        )
+        if callable(getter):
+            return getter(request=request)
+        if request is None:
+            return None
+        try:
+            method = request.method
+        except (AttributeError, KeyError):
+            return None
+        return method.upper() if isinstance(method, str) else None
+
     @staticmethod
     def _patched_should_call_route(
         route: str,
@@ -267,7 +281,7 @@ def _install_passthrough_access_group_checks() -> None:
             route=route, valid_token=valid_token, request=request
         )
         if getattr(valid_token, "user_role", None) != LitellmUserRoles.PROXY_ADMIN:
-            method = RouteChecks.get_request_method(request=request)
+            method = _get_request_method(request)
             if RouteChecks.is_auth_enforced_pass_through_route(
                 route=route, method=method
             ):

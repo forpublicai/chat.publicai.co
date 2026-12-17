@@ -409,6 +409,105 @@ class TestPassthroughAccessGroupChecks(unittest.TestCase):
             )
             self.assertEqual(len(self.route_checks.require_calls), 1)
 
+    def test_should_call_route_supports_legacy_private_get_request_method(self) -> None:
+        _, route_checks, stub_modules = load_custom_auth(
+            general_settings=self.general_settings,
+            request_method_style="private",
+        )
+        self.assertFalse(hasattr(route_checks, "get_request_method"))
+        self.assertTrue(hasattr(route_checks, "_get_request_method"))
+        route_checks.auth_enforced_routes = {"/potluck/v1"}
+
+        public_token = FakeUserAPIKeyAuth(
+            user_role=FakeLitellmUserRoles.INTERNAL_USER_VIEW_ONLY
+        )
+        with mock.patch.dict(sys.modules, stub_modules):
+            for public_route in ("/routes", "/test", "/public/v1/model_hub", "/config/yaml"):
+                self.assertTrue(
+                    route_checks.should_call_route(
+                        route=public_route,
+                        valid_token=public_token,
+                        request=FakeRequest(path=public_route, method="get"),
+                    )
+                )
+            self.assertEqual(len(route_checks.require_calls), 0)
+            self.assertEqual(
+                [c["method"] for c in route_checks.auth_enforced_calls],
+                ["GET", "GET", "GET", "GET"],
+            )
+
+            non_admin = FakeUserAPIKeyAuth(
+                user_role=FakeLitellmUserRoles.INTERNAL_USER
+            )
+            route_checks.should_call_route(
+                route="/potluck/v1",
+                valid_token=non_admin,
+                request=FakeRequest(path="/potluck/v1", method="post"),
+            )
+            self.assertEqual(len(route_checks.require_calls), 1)
+            self.assertEqual(route_checks.auth_enforced_calls[-1]["method"], "POST")
+
+    def test_should_call_route_supports_public_get_request_method(self) -> None:
+        _, route_checks, stub_modules = load_custom_auth(
+            general_settings=self.general_settings,
+            request_method_style="public",
+        )
+        self.assertTrue(hasattr(route_checks, "get_request_method"))
+        self.assertFalse(hasattr(route_checks, "_get_request_method"))
+        route_checks.auth_enforced_routes = {"/potluck/v1"}
+
+        non_admin = FakeUserAPIKeyAuth(user_role=FakeLitellmUserRoles.INTERNAL_USER)
+        with mock.patch.dict(sys.modules, stub_modules):
+            route_checks.should_call_route(
+                route="/potluck/v1",
+                valid_token=non_admin,
+                request=FakeRequest(path="/potluck/v1", method="post"),
+            )
+        self.assertEqual(len(route_checks.require_calls), 1)
+        self.assertEqual(route_checks.auth_enforced_calls[-1]["method"], "POST")
+
+    def test_should_call_route_falls_back_when_method_helpers_absent(self) -> None:
+        _, route_checks, stub_modules = load_custom_auth(
+            general_settings=self.general_settings,
+            request_method_style="none",
+        )
+        self.assertFalse(hasattr(route_checks, "get_request_method"))
+        self.assertFalse(hasattr(route_checks, "_get_request_method"))
+        route_checks.auth_enforced_routes = {"/potluck/v1"}
+
+        class _KeyErrorMethodRequest:
+            @property
+            def method(self) -> str:
+                raise KeyError("method")
+
+        non_admin = FakeUserAPIKeyAuth(user_role=FakeLitellmUserRoles.INTERNAL_USER)
+        with mock.patch.dict(sys.modules, stub_modules):
+            route_checks.should_call_route(
+                route="/potluck/v1",
+                valid_token=non_admin,
+                request=FakeRequest(path="/potluck/v1", method="post"),
+            )
+            route_checks.should_call_route(
+                route="/routes",
+                valid_token=non_admin,
+                request=None,
+            )
+            route_checks.should_call_route(
+                route="/routes",
+                valid_token=non_admin,
+                request=_KeyErrorMethodRequest(),
+            )
+            route_checks.should_call_route(
+                route="/routes",
+                valid_token=non_admin,
+                request=types.SimpleNamespace(method=123),
+            )
+        self.assertEqual(len(route_checks.require_calls), 1)
+        self.assertEqual(
+            [c["method"] for c in route_checks.auth_enforced_calls],
+            ["POST", None, None, None],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

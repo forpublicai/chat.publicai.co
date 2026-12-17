@@ -5,6 +5,18 @@ global:
 
 litellm:
   app:
+    # Upgrade note (v1.106+):
+    # - custom_auth.py already supports both v1.104.x (RouteChecks._get_request_method)
+    #   and v1.106+ (RouteChecks.get_request_method), so no code change is required to upgrade.
+    # - Once both staging and prod are on v1.106+:
+    #   1. Re-verify private RouteChecks hooks in charts/platform/charts/litellm/custom_auth.py
+    #      (_route_matches_allowed_route, _require_auth_pass_through_access, _jwt_team_allowed_routes)
+    #      against the new LiteLLM version.
+    #   2. Update request_method_style default in charts/platform/charts/litellm/tests/_stubs.py
+    #      from "private" to "public" (or "both") so tests mirror v1.106+, and optionally simplify
+    #      _get_request_method in custom_auth.py to call RouteChecks.get_request_method directly.
+    # - Keep the general_settings XFF/trusted_proxy_ranges config below on all versions
+    #   (required for AWS ALB regardless of LiteLLM version).
     image:
       repository: ghcr.io/forpublicai/litellm-v2
       tag: "pai-v1.104.2-b23"
@@ -54,6 +66,17 @@ litellm:
       store_prompts_in_spend_logs: false
       maximum_spend_logs_retention_period: "7d"
       maximum_spend_logs_retention_interval: "1d"
+      # Trust X-Forwarded-* headers only from AWS ALB ENIs in the public VPC subnets
+      # and read the rightmost ALB-appended hop (1 hop) so external callers (whether
+      # via Cloudflare or direct to the ALB) cannot spoof internal MCP/origin access.
+      use_x_forwarded_for: true
+      mcp_trusted_proxy_ranges:
+        - "10.0.0.0/20"
+        - "10.0.16.0/20"
+      mcp_xff_num_trusted_hops: 1
+      trusted_proxy_ranges:
+        - "10.0.0.0/20"
+        - "10.0.16.0/20"
     litellm_settings:
       turn_off_message_logging: true
 

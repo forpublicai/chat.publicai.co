@@ -42,6 +42,7 @@ class FakeUserAPIKeyAuth:
 class FakeLitellmUserRoles:
     PROXY_ADMIN = "proxy_admin"
     INTERNAL_USER = "internal_user"
+    INTERNAL_USER_VIEW_ONLY = "internal_user_view_only"
 
 
 class FakeModelResponse(dict):
@@ -78,12 +79,30 @@ class FakeRequest:
         self.method = method
 
 
-def _build_fake_route_checks_class() -> type:
-    """Create a fresh ``RouteChecks`` stub class for each module load."""
+def _build_fake_route_checks_class(request_method_style: str = "private") -> type:
+    """Create a fresh ``RouteChecks`` stub class for each module load.
+
+    ``request_method_style`` controls which request-method helper exists on the
+    stubbed ``RouteChecks`` class:
+    - ``"private"``: ``_get_request_method`` only (LiteLLM v1.104.x / deployed image)
+    - ``"public"``: ``get_request_method`` only (LiteLLM v1.106+ / main)
+    - ``"both"``: both public and private aliases
+    - ``"none"``: neither helper present
+    """
+
+    def _extract_method(request: Any = None) -> Optional[str]:
+        if request is None:
+            return None
+        try:
+            method = request.method
+        except (AttributeError, KeyError):
+            return None
+        return method.upper() if isinstance(method, str) else None
 
     class FakeRouteChecks:
         native_passthrough_allowed = False
         auth_enforced_routes: set[str] = set()
+        auth_enforced_calls: list[dict] = []
         require_calls: list[dict] = []
         should_call_route_calls: list[dict] = []
 
@@ -111,11 +130,12 @@ def _build_fake_route_checks_class() -> type:
             )
 
         @staticmethod
-        def get_request_method(request: Any = None) -> str:
-            return getattr(request, "method", "POST") if request is not None else "POST"
-
-        @staticmethod
-        def is_auth_enforced_pass_through_route(route: str, method: str = "POST") -> bool:
+        def is_auth_enforced_pass_through_route(
+            route: str, method: Optional[str] = None
+        ) -> bool:
+            FakeRouteChecks.auth_enforced_calls.append(
+                {"route": route, "method": method}
+            )
             return (route.rstrip("/") or "/") in FakeRouteChecks.auth_enforced_routes
 
         @staticmethod
@@ -133,6 +153,13 @@ def _build_fake_route_checks_class() -> type:
                     "jwt_team_allowed_routes": jwt_team_allowed_routes,
                 }
             )
+
+    if request_method_style in ("public", "both"):
+        FakeRouteChecks.get_request_method = staticmethod(_extract_method)
+    if request_method_style in ("private", "both"):
+        FakeRouteChecks._get_request_method = staticmethod(_extract_method)
+    if request_method_style not in ("public", "private", "both", "none"):
+        raise ValueError(f"Unsupported request_method_style: {request_method_style!r}")
 
     return FakeRouteChecks
 
@@ -177,9 +204,13 @@ def _ensure_optional_web_stubs() -> Dict[str, types.ModuleType]:
 
 def _build_litellm_stubs(
     general_settings: Optional[Dict[str, Any]] = None,
+    *,
+    request_method_style: str = "private",
 ) -> Tuple[Dict[str, types.ModuleType], type, Dict[str, Any]]:
     """Build an isolated tree of fake ``litellm.*`` modules."""
-    fake_route_checks = _build_fake_route_checks_class()
+    fake_route_checks = _build_fake_route_checks_class(
+        request_method_style=request_method_style
+    )
     settings = general_settings if general_settings is not None else {}
 
     litellm_mod = types.ModuleType("litellm")
@@ -256,9 +287,12 @@ def load_custom_auth(
     *,
     env: Optional[Dict[str, str]] = None,
     general_settings: Optional[Dict[str, Any]] = None,
+    request_method_style: str = "private",
 ) -> Tuple[types.ModuleType, type, Dict[str, types.ModuleType]]:
     """Load a fresh copy of ``custom_auth.py`` with scoped LiteLLM stubs."""
-    stub_modules, fake_route_checks, _ = _build_litellm_stubs(general_settings)
+    stub_modules, fake_route_checks, _ = _build_litellm_stubs(
+        general_settings, request_method_style=request_method_style
+    )
     env_vars = {
         "LITELLM_MASTER_KEY": "sk-test-master",
         "LITELLM_BASE_URL": "http://litellm.test:4000",
