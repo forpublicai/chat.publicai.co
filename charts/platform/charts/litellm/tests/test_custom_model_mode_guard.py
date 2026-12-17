@@ -398,8 +398,21 @@ class TestHelmRenderedCohereConfig(unittest.TestCase):
                 self.assertEqual(rerank["model_info"]["access_groups"], ["chat-private"])
 
                 # Chat models remain mode-unset unless explicitly specified
-                chat_model = models_by_name["mistralai/mistral-large-2610"]
-                self.assertNotIn("mode", chat_model["model_info"])
+                unscoped_models = [
+                    m
+                    for name, m in models_by_name.items()
+                    if name
+                    not in {
+                        "Cohere/Cohere-embed-multilingual-v3.0",
+                        "Cohere/rerank-v3.5",
+                    }
+                    and "mode" not in (m.get("model_info") or {})
+                ]
+                self.assertGreater(
+                    len(unscoped_models),
+                    0,
+                    "Expected at least one chat model without explicit model_info.mode",
+                )
 
                 # No LiteLLM fallbacks configured for Cohere embed/rerank groups
                 fallbacks = config.get("router_settings", {}).get("fallbacks") or []

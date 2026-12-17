@@ -6,11 +6,12 @@ LiteLLM's /v1/chat/completions route does not natively reject deployments whose
 model_info.mode is "embedding" or "rerank". Without pre-call enforcement, chat
 requests targeting non-chat models (for example Cohere/Cohere-embed-multilingual-v3.0
 or Cohere/rerank-v3.5) are forwarded to AWS Bedrock /invoke-with-response-stream,
-returning 400 ValidationException, logging router/fallback errors, and triggering
-Redis deployment failure counters and cooldowns.
+returning 400 ValidationException, logging router/fallback errors, incrementing
+Redis failure counters, and reporting partial-outage deployment state metrics.
 
 This callback checks explicitly configured non-chat modes ("embedding", "rerank")
-in O(1) via the active LiteLLM router and fails fast with HTTP 400 before
+via the active LiteLLM router (using Router.get_configured_mode() with a fallback
+model_list scan for direct backend names) and fails fast with HTTP 400 before
 route_request() or any upstream provider call executes. Models without an
 explicit restricted mode are unaffected.
 """
