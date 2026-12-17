@@ -303,9 +303,9 @@ def main():
             if not json_mode:
                 raise RuntimeError(f"Failed to clone primary models repository {repo_url}: {e}")
 
-        # 2. Extra models directory (Always pull dynamically from Git)
-        extra_repo_url = os.environ.get("EXTRA_MODELS_REPO_URL", "https://github.com/currentai-org/infra.git")
-        extra_branch = os.environ.get("EXTRA_MODELS_REPO_BRANCH", "dev")
+        # 2. Extra models directory (Optional, only pulled when EXTRA_MODELS_REPO_URL is set)
+        extra_repo_url = os.environ.get("EXTRA_MODELS_REPO_URL", "").strip()
+        extra_branch = os.environ.get("EXTRA_MODELS_REPO_BRANCH", "").strip()
         if extra_repo_url:
             extra_repo_dir = "/tmp/infra_models"
             if os.path.exists(extra_repo_dir):

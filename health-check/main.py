@@ -240,10 +240,6 @@ publicai_results = []
 publicai_last_run_timestamp = 0.0
 publicai_last_error = None
 
-currentai_results = []
-currentai_last_run_timestamp = 0.0
-currentai_last_error = None
-
 zuplo_results = []
 zuplo_last_run_timestamp = 0.0
 zuplo_last_error = None
@@ -259,7 +255,6 @@ platform_e2e_cleanup_success = True
 failure_streaks = {
     "suppliers": {},
     "publicai_router": {},
-    "currentai_router": {},
     "zuplo": {},
     "platform_e2e": {},
 }
@@ -454,52 +449,6 @@ def run_publicai_router_check():
             publicai_last_error = f"Exception running litellm.py (publicai_router): {e}"
         log_check_results("publicai-router", [], publicai_last_error, default_api_base=default_url)
 
-def run_currentai_router_check():
-    global currentai_results, currentai_last_run_timestamp, currentai_last_error
-    litellm_script = "/app/litellm.py"
-    if not os.path.exists(litellm_script):
-        litellm_script = os.path.abspath(os.path.join(os.path.dirname(__file__), "litellm.py"))
-    
-    default_url = os.environ.get("CURRENTAI_ROUTER_URL") or "https://router.stg.aipotluck.org"
-    try:
-        result = subprocess.run(
-            [sys.executable, litellm_script, "--router-name", "currentai_router", "-json"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=CHECK_TIMEOUT_SECONDS
-        )
-        try:
-            data = json.loads(result.stdout)
-            with data_lock:
-                currentai_results = data.get("results", [])
-                currentai_last_run_timestamp = time.time()
-                update_failure_streaks("currentai_router", currentai_results, currentai_last_run_timestamp)
-                error_obj = data.get("error")
-                if error_obj:
-                    currentai_last_error = error_obj.get("message")
-                else:
-                    currentai_last_error = None
-            log_check_results("currentai-router", currentai_results, currentai_last_error, default_api_base=default_url)
-        except json.JSONDecodeError:
-            with data_lock:
-                currentai_results = []
-                currentai_last_run_timestamp = time.time()
-                currentai_last_error = f"Invalid JSON output from litellm.py (currentai_router). Stdout: {result.stdout[:500]} Stderr: {result.stderr[:500]}"
-            log_check_results("currentai-router", [], currentai_last_error, default_api_base=default_url)
-    except subprocess.TimeoutExpired:
-        with data_lock:
-            currentai_results = []
-            currentai_last_run_timestamp = time.time()
-            currentai_last_error = f"CurrentAI Router health check timed out after {CHECK_TIMEOUT_SECONDS}s"
-        log_check_results("currentai-router", [], currentai_last_error, default_api_base=default_url)
-    except Exception as e:
-        with data_lock:
-            currentai_results = []
-            currentai_last_run_timestamp = time.time()
-            currentai_last_error = f"Exception running litellm.py (currentai_router): {e}"
-        log_check_results("currentai-router", [], currentai_last_error, default_api_base=default_url)
-
 def _run_zuplo_check_once():
     global zuplo_results, zuplo_last_run_timestamp, zuplo_last_error
     zuplo_script = "/app/zuplo.py"
@@ -653,16 +602,13 @@ def minutely_scheduler_loop():
     while True:
         start_time = time.time()
         try:
-            logger.info("Starting 5-minute health checks (Suppliers, PublicAI Router, CurrentAI Router)...", extra={"type": "scheduler"})
+            logger.info("Starting 5-minute health checks (Suppliers, PublicAI Router)...", extra={"type": "scheduler"})
             t_sup = threading.Thread(target=run_suppliers_check)
             t_pub = threading.Thread(target=run_publicai_router_check)
-            t_cur = threading.Thread(target=run_currentai_router_check)
             t_sup.start()
             t_pub.start()
-            t_cur.start()
             t_sup.join()
             t_pub.join()
-            t_cur.join()
         except Exception as e:
             logger.error(f"Error in minutely_scheduler_loop: {e}", exc_info=True, extra={"type": "scheduler"})
         elapsed = time.time() - start_time
@@ -758,33 +704,6 @@ class MetricsHandler(BaseHTTPRequestHandler):
                         lines.append(f'publicai_router_model_ttft_seconds{{model="{model}"}} {ttft}')
                     else:
                         lines.append(f'publicai_router_model_ttft_seconds{{model="{model}"}} NaN')
-
-                # --- CurrentAI Router (LiteLLM) Metrics ---
-                lines.append("# HELP currentai_router_last_run_timestamp_seconds Unix timestamp of the last health check run")
-                lines.append("# TYPE currentai_router_last_run_timestamp_seconds gauge")
-                lines.append(f"currentai_router_last_run_timestamp_seconds {currentai_last_run_timestamp}")
-
-                currentai_global_success = 1 if currentai_last_error is None else 0
-                lines.append("# HELP currentai_router_test_global_success Overall status of the health checks (1 = success, 0 = failure)")
-                lines.append("# TYPE currentai_router_test_global_success gauge")
-                lines.append(f"currentai_router_test_global_success {currentai_global_success}")
-
-                lines.append("# HELP currentai_router_model_test_success Success status of individual model test (1 = success, 0 = failure)")
-                lines.append("# TYPE currentai_router_model_test_success gauge")
-                for r in currentai_results:
-                    model = r.get("model", "")
-                    success_val = 1 if r.get("success", False) else 0
-                    lines.append(f'currentai_router_model_test_success{{model="{model}"}} {success_val}')
-
-                lines.append("# HELP currentai_router_model_ttft_seconds Time to First Token (TTFT) in seconds for model")
-                lines.append("# TYPE currentai_router_model_ttft_seconds gauge")
-                for r in currentai_results:
-                    model = r.get("model", "")
-                    ttft = r.get("ttft")
-                    if ttft is not None:
-                        lines.append(f'currentai_router_model_ttft_seconds{{model="{model}"}} {ttft}')
-                    else:
-                        lines.append(f'currentai_router_model_ttft_seconds{{model="{model}"}} NaN')
 
                 # --- Zuplo Metrics ---
                 lines.append("# HELP zuplo_last_run_timestamp_seconds Unix timestamp of the last health check run")
@@ -932,7 +851,6 @@ class MetricsHandler(BaseHTTPRequestHandler):
                 all_ts = [
                     suppliers_last_run_timestamp,
                     publicai_last_run_timestamp,
-                    currentai_last_run_timestamp,
                     zuplo_last_run_timestamp,
                 ]
                 if e2e_active:
@@ -940,7 +858,6 @@ class MetricsHandler(BaseHTTPRequestHandler):
                 combined_err = (
                     suppliers_last_error
                     or publicai_last_error
-                    or currentai_last_error
                     or zuplo_last_error
                     or (platform_e2e_last_error if e2e_active else None)
                 )
@@ -957,11 +874,6 @@ class MetricsHandler(BaseHTTPRequestHandler):
                         "last_run_timestamp": publicai_last_run_timestamp,
                         "last_error": publicai_last_error,
                         "success": publicai_last_error is None
-                    },
-                    "currentai_router": {
-                        "last_run_timestamp": currentai_last_run_timestamp,
-                        "last_error": currentai_last_error,
-                        "success": currentai_last_error is None
                     },
                     "zuplo": {
                         "last_run_timestamp": zuplo_last_run_timestamp,

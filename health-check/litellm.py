@@ -191,7 +191,7 @@ def measure_ttft(base_url, model_name, api_key, ssl_verify=True):
 
 def main():
     parser = argparse.ArgumentParser(description="Test LiteLLM endpoints")
-    parser.add_argument("--router-name", default="publicai_router", choices=["publicai_router", "currentai_router"], help="Name of router to test (publicai_router or currentai_router)")
+    parser.add_argument("--router-name", default="publicai_router", choices=["publicai_router"], help="Name of router to test (publicai_router)")
     parser.add_argument("--staging", action="store_true", help="Use staging endpoint (api-internal.ai-staging.chat) instead of production")
     parser.add_argument("--insecure", action="store_true", help="Bypass SSL verification")
     parser.add_argument("--url", default=None, help="Base URL of LiteLLM proxy")
@@ -224,10 +224,7 @@ def main():
         api_key = args.api_key
 
         if not target_url:
-            if args.router_name == "currentai_router":
-                target_url = os.environ.get("CURRENTAI_ROUTER_URL") or os.environ.get("CURRENT_AI_ROUTER_URL") or "https://api-internal.currentai.co"
-            else:
-                target_url = os.environ.get("PUBLICAI_ROUTER_URL") or "https://api-internal.publicai.co"
+            target_url = os.environ.get("PUBLICAI_ROUTER_URL") or "https://api-internal.publicai.co"
 
         if args.staging and "api-internal.publicai.co" in target_url:
             target_url = target_url.replace("api-internal.publicai.co", "api-internal.ai-staging.chat")
@@ -235,13 +232,11 @@ def main():
         if not api_key:
             if args.api_key_env:
                 api_key = os.environ.get(args.api_key_env)
-            elif args.router_name == "currentai_router":
-                api_key = os.environ.get("CURRENTAI_ROUTER_API_KEY") or os.environ.get("CURRENT_AI_ROUTER_API_KEY") or os.environ.get("CURRENTAI_LITELLM_API_KEY")
             else:
                 api_key = os.environ.get("PUBLICAI_ROUTER_API_KEY") or os.environ.get("LITELLM_API_KEY")
 
         if not api_key:
-            key_name = args.api_key_env or ("CURRENTAI_ROUTER_API_KEY" if args.router_name == "currentai_router" else "LITELLM_API_KEY")
+            key_name = args.api_key_env or "LITELLM_API_KEY"
             raise ValueError(f"{key_name} not found in environment or .env file for router '{args.router_name}'.")
             
         ssl_verify = not args.insecure
