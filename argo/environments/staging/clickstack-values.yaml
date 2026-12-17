@@ -37,7 +37,7 @@ global:
               - job_name: 'argocd-application-controller'
                 scrape_interval: 30s
                 static_configs:
-                  - targets: ['argocd-application-controller.argocd.svc.cluster.local:8082']
+                  - targets: ['argocd-application-controller-metrics.argocd.svc.cluster.local:8082']
               - job_name: 'argocd-server'
                 scrape_interval: 30s
                 static_configs:
