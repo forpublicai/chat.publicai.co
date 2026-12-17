@@ -26,6 +26,7 @@ spec:
         checksum/custom-auth: {{ include (print $.Template.BasePath "/custom-auth-configmap.yaml") . | sha256sum }}
         checksum/custom-lago-callback: {{ include (print $.Template.BasePath "/custom-lago-callback-configmap.yaml") . | sha256sum }}
         checksum/custom-error-messages: {{ include (print $.Template.BasePath "/custom-error-messages-configmap.yaml") . | sha256sum }}
+        checksum/custom-model-mode-guard: {{ include (print $.Template.BasePath "/custom-model-mode-guard-configmap.yaml") . | sha256sum }}
         {{- if .Values.prometheus.enabled }}
         prometheus.io/scrape: "true"
         prometheus.io/port: "4000"
@@ -335,6 +336,10 @@ spec:
               mountPath: /app/custom_error_messages.py
               subPath: custom_error_messages.py
               readOnly: true
+            - name: custom-model-mode-guard-volume
+              mountPath: /app/custom_model_mode_guard.py
+              subPath: custom_model_mode_guard.py
+              readOnly: true
           ports:
             - containerPort: {{ .Values.app.port }}
           {{- if and .Values.app.preStop .Values.app.preStop.enabled }}
@@ -388,3 +393,6 @@ spec:
         - name: custom-error-messages-volume
           configMap:
             name: {{ .Values.app.name }}-custom-error-messages
+        - name: custom-model-mode-guard-volume
+          configMap:
+            name: {{ .Values.app.name }}-custom-model-mode-guard
