@@ -44,9 +44,9 @@ lago:
     databaseUrl: ""  # Set via --set from web.sh
     redisUrl: ""  # Set via --set from web.sh
 
-    # Disable signup
+    # Disable public admin self-signup (sets LAGO_DISABLE_SIGNUP=true)
     signup:
-      enabled: true
+      enabled: false
 
     # Enable S3 storage
     s3:
@@ -88,6 +88,8 @@ lago:
 
   api:
     replicaCount: 1
+    extraEnv:
+      LAGO_WEBHOOK_ALLOW_PRIVATE_URLS: "false"
     resources:
       requests:
         memory: "1536Mi"
@@ -98,6 +100,8 @@ lago:
 
   worker:
     replicaCount: 1
+    extraEnv:
+      LAGO_WEBHOOK_ALLOW_PRIVATE_URLS: "false"
     resources:
       requests:
         memory: "512Mi"
@@ -182,6 +186,8 @@ lago:
 
   webhookWorker:
     replicaCount: 1
+    extraEnv:
+      LAGO_WEBHOOK_ALLOW_PRIVATE_URLS: "false"
     resources:
       requests:
         memory: "512Mi"
@@ -189,6 +195,37 @@ lago:
       limits:
         memory: "1Gi"
         cpu: "1000m"
+
+# Defense-in-depth egress NetworkPolicy for Lago pods that accept or dispatch webhooks
+lagoEgressNetworkPolicy:
+  enabled: true
+  # Lago service suffixes (matched via io.lago.service: <release>-<suffix>)
+  services:
+    - webhook-worker
+    - worker
+    - api
+  # VPC CIDR where Aurora PostgreSQL (5432) and ElastiCache Redis (6379) run
+  vpcCidr: "10.0.0.0/16"
+  # Allowed DNS resolver CIDRs (EKS Auto Mode CoreDNS ClusterIP 172.20.0.10,
+  # post-DNAT CoreDNS pods / VPC resolver in 10.0.0.0/16, NodeLocal DNSCache 169.254.20.10)
+  dnsCidrs:
+    - "10.0.0.0/16"
+    - "172.20.0.0/16"
+    - "169.254.20.10/32"
+  otelCollector:
+    enabled: true
+    namespace: "clickstack"
+    podNameLabel: "otel-collector"
+    port: 4318
+  # Private/link-local/reserved CIDRs blocked from outbound HTTP/HTTPS webhook traffic
+  blockedPrivateCidrs:
+    - "0.0.0.0/8"
+    - "10.0.0.0/8"
+    - "100.64.0.0/10"
+    - "127.0.0.0/8"
+    - "169.254.0.0/16"
+    - "172.16.0.0/12"
+    - "192.168.0.0/16"
 
 
 # Health check configuration

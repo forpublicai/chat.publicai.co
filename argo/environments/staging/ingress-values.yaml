@@ -80,6 +80,16 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /health
       alb.ingress.kubernetes.io/group.name: api-group
+    # Allowlist public API/UI/webhook routes only; keep /sidekiq and /metrics internal-only
+    # (ClickStack scrapes /sidekiq/prometheus/metrics directly via platform-api-svc:3000).
+    paths:
+      - path: /api
+      - path: /graphql
+      - path: /webhooks
+      - path: /cable
+      - path: /rails/active_storage
+      - path: /health
+      - path: /ready
     targetService:
       name: platform-api-svc
       port: 3000
