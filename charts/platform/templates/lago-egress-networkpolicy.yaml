@@ -1,0 +1,85 @@
+{{- if and .Values.lago.enabled .Values.lagoEgressNetworkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-lago-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: lago
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: io.lago.service
+        operator: In
+        values:
+          {{- range .Values.lagoEgressNetworkPolicy.services }}
+          - {{ printf "%s-%s" $.Release.Name . | quote }}
+          {{- end }}
+  policyTypes:
+    - Egress
+  egress:
+    # 1. Cluster / VPC DNS resolution (CoreDNS ClusterIP, post-DNAT pod IPs, NodeLocal DNSCache)
+    - to:
+        {{- range .Values.lagoEgressNetworkPolicy.dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+    # 2. Managed Aurora PostgreSQL (5432) and ElastiCache Redis (6379) in the VPC
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.lagoEgressNetworkPolicy.vpcCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6379
+
+    {{- if .Values.lagoEgressNetworkPolicy.otelCollector.enabled }}
+    # 3. ClickStack OTel Collector (OTLP HTTP telemetry export)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.lagoEgressNetworkPolicy.otelCollector.namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Values.lagoEgressNetworkPolicy.otelCollector.podNameLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.lagoEgressNetworkPolicy.otelCollector.port }}
+    {{- end }}
+
+    {{- if and .Values.lago.global.pdf .Values.lago.global.pdf.enabled }}
+    # 4. Internal Lago PDF (Gotenberg) service when enabled
+    - to:
+        - podSelector:
+            matchLabels:
+              io.lago.service: {{ printf "%s-pdf" .Release.Name | quote }}
+      ports:
+        - protocol: TCP
+          port: 3001
+    {{- end }}
+
+    # 5. Public internet only (webhooks, AWS S3, AWS STS for IRSA, Stripe/payment providers).
+    # Blocks all RFC1918, Kubernetes ClusterIPs (172.20.0.0/16), EKS control-plane ENIs,
+    # pod/node CIDRs (10.0.0.0/8), CGNAT, loopback, and AWS IMDS (169.254.169.254).
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              {{- range .Values.lagoEgressNetworkPolicy.blockedPrivateCidrs }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 80
+{{- end }}
