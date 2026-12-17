@@ -149,11 +149,9 @@ argo/
 │   ├── staging-bootstrap.yaml         # Root Application for Staging (points to argo/bootstrap/staging)
 │   ├── production-bootstrap.yaml      # Root Application for Production (points to argo/bootstrap/production)
 │   ├── staging/                       # Child Application Definitions for Staging
-│   │   ├── publicai-apps.yaml         # App-of-Apps pointing to argo/apps/staging
-│   │   └── currentai-apps.yaml
+│   │   └── publicai-apps.yaml         # App-of-Apps pointing to argo/apps/staging
 │   └── production/                    # Child Application Definitions for Production
-│       ├── publicai-apps.yaml         # App-of-Apps pointing to argo/apps/production
-│       └── currentai-apps.yaml
+│       └── publicai-apps.yaml         # App-of-Apps pointing to argo/apps/production
 ├── apps/
 │   ├── staging/                       # Application CRDs for Staging (targetRevision: dev)
 │   └── production/                    # Application CRDs for Production (targetRevision: main)

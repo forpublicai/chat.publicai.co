@@ -1,0 +1,61 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chatwoot-config
+  namespace: {{ include "chatwoot.namespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+data:
+  RAILS_ENV: "production"
+  NODE_ENV: "production"
+  INSTALLATION_ENV: "kubernetes"
+  RAILS_LOG_TO_STDOUT: "true"
+  LOG_LEVEL: {{ .Values.app.logLevel | default "info" | quote }}
+  PORT: {{ .Values.app.port | default 3000 | quote }}
+  FRONTEND_URL: {{ .Values.app.frontendUrl | quote }}
+  FORCE_SSL: {{ .Values.app.forceSsl | default "true" | quote }}
+  ENABLE_ACCOUNT_SIGNUP: {{ .Values.app.enableAccountSignup | default "false" | quote }}
+  ACTIVE_STORAGE_SERVICE: {{ .Values.app.storage.service | default "amazon" | quote }}
+  PGSSLMODE: {{ .Values.app.dbSslMode | default "require" | quote }}
+  POSTGRES_DATABASE: {{ .Values.app.databaseName | default "chatwoot" | quote }}
+  {{- if .Values.app.redisOpensslVerifyMode }}
+  REDIS_OPENSSL_VERIFY_MODE: {{ .Values.app.redisOpensslVerifyMode | quote }}
+  {{- end }}
+  MAILER_SENDER_EMAIL: {{ .Values.app.mailerSenderEmail | quote }}
+  SMTP_ADDRESS: {{ .Values.app.smtp.address | quote }}
+  SMTP_PORT: {{ .Values.app.smtp.port | default "587" | quote }}
+  SMTP_DOMAIN: {{ .Values.app.smtp.domain | quote }}
+  SMTP_AUTHENTICATION: {{ .Values.app.smtp.authentication | default "login" | quote }}
+  SMTP_ENABLE_STARTTLS_AUTO: {{ .Values.app.smtp.enableStarttlsAuto | default "true" | quote }}
+  TZ: "UTC"
+  {{- range $k, $v := .Values.app.extraEnv }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}
+{{- if .Values.app.storage.useIrsaStorageConfig }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chatwoot-storage-config
+  namespace: {{ include "chatwoot.namespace" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+data:
+  storage.yml: |
+    test:
+      service: Disk
+      root: <%= Rails.root.join("tmp/storage") %>
+
+    local:
+      service: Disk
+      root: <%= Rails.root.join("storage") %>
+
+    amazon:
+      service: S3
+      region: <%= ENV.fetch('AWS_REGION', '') %>
+      bucket: <%= ENV.fetch('S3_BUCKET_NAME', '') %>
+      <% if ENV['AWS_ACCESS_KEY_ID'].present? && ENV['AWS_SECRET_ACCESS_KEY'].present? %>
+      access_key_id: <%= ENV['AWS_ACCESS_KEY_ID'] %>
+      secret_access_key: <%= ENV['AWS_SECRET_ACCESS_KEY'] %>
+      <% end %>
+{{- end }}

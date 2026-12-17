@@ -8,6 +8,9 @@ global:
     # 1. Hard defense-in-depth prompt/message stripping (prompts NEVER enter ClickHouse)
     # 2. Cluster-wide Kubernetes Workload/HPA/Node state metrics (k8s_cluster)
     # 3. Direct Prometheus metric scraping across LiteLLM, Health-Check, Model-List, Argo CD, and ClickStack
+    # 4. Structured log severity parsing (Ruby/Rails/Sidekiq, Go logfmt, Pino, MongoDB, ClickHouse, Python/Loguru, klog, Redis)
+    #    before ClickStack's built-in fallback substring heuristic so INFO/WARN lines containing `error=nil`, `errors=0`,
+    #    `clickstack-check-alerts`, `/api/v2/alerts`, `trace_id`, etc. are never misclassified as error/fatal/trace.
     customConfig: |
       receivers:
         k8s_cluster:
@@ -34,7 +37,7 @@ global:
               - job_name: 'argocd-application-controller'
                 scrape_interval: 30s
                 static_configs:
-                  - targets: ['argocd-application-controller.argocd.svc.cluster.local:8082']
+                  - targets: ['argocd-application-controller-metrics.argocd.svc.cluster.local:8082']
               - job_name: 'argocd-server'
                 scrape_interval: 30s
                 static_configs:
@@ -85,6 +88,71 @@ global:
           check_interval: 5s
           limit_percentage: 75
           spike_limit_percentage: 20
+
+        # Parse explicit structured/prefixed log level markers before ClickStack's built-in
+        # `transform` processor runs its fallback substring heuristic (which lacks `info` in
+        # its keyword regex and therefore misclassifies INFO/WARN lines containing `error=nil`,
+        # `errors=0`, `clickstack-check-alerts`, `/api/v2/alerts`, `trace_id`, etc. as
+        # error/fatal/trace). Guarded on `severity_number == 0 and severity_text == ""` so
+        # producer-set OTel severities are never overwritten; JSON logs with string `level` /
+        # `severity` / `log.level` fall through cleanly to ClickStack's built-in HDX-4383 block.
+        transform/parse_severity:
+          error_mode: ignore
+          log_statements:
+            - context: log
+              error_mode: ignore
+              conditions:
+                - severity_number == 0 and severity_text == ""
+              statements:
+                - 'set(log.cache["head"], log.body.string) where IsString(log.body) and Len(log.body.string) > 0 and Len(log.body.string) < 256'
+                - 'set(log.cache["head"], Substring(log.body.string, 0, 256)) where IsString(log.body) and Len(log.body.string) >= 256'
+                # 1. ClickHouse / ClickHouse Keeper native logs (<Information>, <Warning>, <Error>, <Fatal>, ...)
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^\\d{4}\\.\\d{2}\\.\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}\\.\\d+\\s+\\[\\s*\\d+\\s*\\]\\s+\\{[^}]*\\}\\s+<(?P<lvl>Fatal|Critical|Error|Warning|Notice|Information|Debug|Trace|Test)>"), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 2. Go logfmt (promtail, loki, argocd-*, prometheus, grafana, exporters)
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^(?:[a-zA-Z0-9_.-]+=(?:\"(?:\\\\.|[^\"\\\\])*\"|\\S*)\\s+)*(?:level|lvl)=\"?(?P<lvl>(?i:trace|debug|dbug|info|warn|warning|error|err|fatal|panic|dpanic|crit|critical))\"?(?:\\s|$)"), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 3. MongoDB structured JSON v2 ("s":"F|E|W|I|D1..5")
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^\\{\\s*\"t\"\\s*:\\s*\\{\\s*\"\\$date\"\\s*:\\s*\"[^\"]+\"\\s*\\}\\s*,\\s*\"s\"\\s*:\\s*\"(?P<lvl>F|E|W|I|D[1-5]?)\""), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 4. Ruby stdlib Logger::Formatter (Lago platform-clock, platform-api, workers, Rails, Clockwork)
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^[DIWEF],\\s+\\[[^\\]]+\\]\\s+(?P<lvl>DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\\s+--(?:\\s|:)"), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 5. Pino numeric JSON (bare or [TAG]-prefixed: clickstack-check-alerts task, clickstack-app)
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^(?:\\[[A-Z0-9_-]+\\]\\s+)?\\{\\s*\"level\"\\s*:\\s*(?P<lvl>10|20|30|40|50|60)(?:\\s*,|\\s*\\})"), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 6. Timestamped tab/space/colon level (Zap console, SearXNG, ANSI Python/Holmes)
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^(?:\\x1b\\[[0-9;]*m)*\\d{4}-\\d{2}-\\d{2}[T\\s]\\d{2}:\\d{2}:\\d{2}(?:[.,]\\d+)?(?:Z|[+-]\\d{2}:?\\d{2})?[\\s\\t]+(?P<lvl>TRACE|DEBUG|INFO|WARN|WARNING|ERROR|DPANIC|PANIC|CRITICAL|FATAL)(?:[\\s\\t:]|$)"), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 7. Loguru / OpenWebUI (plain or ANSI colored)
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^(?:\\x1b\\[[0-9;]*m)*\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}[.,]\\d+(?:\\x1b\\[[0-9;]*m)*\\s*\\|\\s*(?:\\x1b\\[[0-9;]*m)*(?P<lvl>TRACE|DEBUG|INFO|SUCCESS|WARNING|WARN|ERROR|CRITICAL|FATAL)\\s*(?:\\x1b\\[[0-9;]*m)*\\s*\\|"), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 8. Uvicorn / Python uppercase level prefix (INFO:, WARNING:, ERROR:, etc.)
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^(?P<lvl>TRACE|DEBUG|INFO|WARN|WARNING|ERROR|CRITICAL|FATAL):\\s+"), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 9. Timestamped bracketed level (Python user-sync, kopf/cluster-agent-operator, Go [DEBUG], Nginx)
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^\\d{4}[-/]\\d{2}[-/]\\d{2}[T\\s]\\d{2}:\\d{2}:\\d{2}(?:[.,]\\d+)?(?:Z|[+-]\\d{2}:?\\d{2})?\\s+\\[(?P<lvl>(?i:TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|CRIT|CRITICAL|ALERT|EMERG|FATAL))\\]"), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 10. Bracket-prefixed ISO bracket-level ([API] [2026-...][ERROR]...)
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^(?:\\[[A-Z0-9_-]+\\]\\s+)?\\[\\d{4}-\\d{2}-\\d{2}T[^\\]]+\\]\\[(?P<lvl>(?i:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL))\\]"), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 11. LiteLLM proxy timestamped format
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^\\d{2}:\\d{2}:\\d{2}\\s+-\\s+LiteLLM[^:]*:(?P<lvl>TRACE|DEBUG|INFO|WARN|WARNING|ERROR|CRITICAL|FATAL):"), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 12. OTel Java Agent (tika)
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^\\[otel\\.javaagent\\s+[^\\]]+\\]\\s+\\[[^\\]]+\\]\\s+(?P<lvl>TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\\s+"), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 13. Sidekiq JSON formatter ("lvl")
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^\\{\\s*(?:\"(?:ts|pid|tid|ctx|tags)\"\\s*:\\s*(?:\"[^\"]*\"|\\d+|\\[[^\\]]*\\])\\s*,\\s*)*\"lvl\"\\s*:\\s*\"(?P<lvl>(?i:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL))\""), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 14. Sidekiq Pretty formatter
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z\\s+pid=\\d+\\s+tid=\\S+(?:\\s+\\S+=\\S+)*\\s+(?P<lvl>DEBUG|INFO|WARN|ERROR|FATAL):"), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 15. Kubernetes klog (metrics-server)
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^(?P<lvl>[IWEF])\\d{4}\\s+\\d{2}:\\d{2}:\\d{2}\\.\\d+\\s+\\d+\\s+"), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # 16. Redis (argocd-redis, open-webui-redis)
+                - 'merge_maps(log.cache, ExtractPatterns(log.cache["head"], "^\\d+:[A-Z]\\s+\\d{1,2}\\s+[A-Z][a-z]{2}\\s+\\d{4}\\s+\\d{2}:\\d{2}:\\d{2}\\.\\d+\\s+(?P<lvl>[.\\-*#])\\s+"), "insert") where log.cache["lvl"] == nil and IsString(log.cache["head"])'
+                # Map extracted level marker to OTel severity_number + lowercase severity_text
+                - 'set(log.severity_number, SEVERITY_NUMBER_FATAL) where IsString(log.cache["lvl"]) and IsMatch(log.cache["lvl"], "^(?i:fatal|crit|critical|alert|emerg|panic|dpanic|f|60)$")'
+                - 'set(log.severity_text, "fatal") where log.severity_number == SEVERITY_NUMBER_FATAL'
+                - 'set(log.severity_number, SEVERITY_NUMBER_ERROR) where log.severity_number == 0 and IsString(log.cache["lvl"]) and IsMatch(log.cache["lvl"], "^(?i:error|err|e|50)$")'
+                - 'set(log.severity_text, "error") where log.severity_number == SEVERITY_NUMBER_ERROR'
+                - 'set(log.severity_number, SEVERITY_NUMBER_WARN) where log.severity_number == 0 and IsString(log.cache["lvl"]) and IsMatch(log.cache["lvl"], "^(?i:warn|warning|w|40|#)$")'
+                - 'set(log.severity_text, "warn") where log.severity_number == SEVERITY_NUMBER_WARN'
+                - 'set(log.severity_number, SEVERITY_NUMBER_INFO) where log.severity_number == 0 and IsString(log.cache["lvl"]) and IsMatch(log.cache["lvl"], "^(?i:info|information|notice|success|i|30|\\*)$")'
+                - 'set(log.severity_text, "info") where log.severity_number == SEVERITY_NUMBER_INFO'
+                - 'set(log.severity_number, SEVERITY_NUMBER_DEBUG) where log.severity_number == 0 and IsString(log.cache["lvl"]) and IsMatch(log.cache["lvl"], "^(?i:debug|dbug|d[1-5]?|20|[.-])$")'
+                - 'set(log.severity_text, "debug") where log.severity_number == SEVERITY_NUMBER_DEBUG'
+                - 'set(log.severity_number, SEVERITY_NUMBER_TRACE) where log.severity_number == 0 and IsString(log.cache["lvl"]) and IsMatch(log.cache["lvl"], "^(?i:trace|test|10)$")'
+                - 'set(log.severity_text, "trace") where log.severity_number == SEVERITY_NUMBER_TRACE'
+                - 'delete_key(log.cache, "head")'
+                - 'delete_key(log.cache, "lvl")'
 
         # Drop noisy Kubernetes/ALB health checks and Prometheus /metrics scrape chatter
         # across all services (litellm, open-webui, lago, tika, searxng, status, clickstack-app, etc.)
@@ -160,7 +228,7 @@ global:
           metrics:
             processors: [memory_limiter/custom, batch]
           logs/out-default:
-            processors: [memory_limiter/custom, transform, filter/drop_health_probes, transform/strip_prompts, transform/session_id, batch]
+            processors: [memory_limiter/custom, transform/parse_severity, transform, filter/drop_health_probes, transform/strip_prompts, transform/session_id, batch]
           logs/out-rrweb:
             processors: [memory_limiter/custom, batch]
           metrics/infra_and_apps:

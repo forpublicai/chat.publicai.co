@@ -55,7 +55,7 @@ extraScrapeConfigs: |
       - targets: ['model-list-service.platform.svc.cluster.local:8000']
   - job_name: 'argocd-application-controller'
     static_configs:
-      - targets: ['argocd-application-controller.argocd.svc.cluster.local:8082']
+      - targets: ['argocd-application-controller-metrics.argocd.svc.cluster.local:8082']
   - job_name: 'argocd-server'
     static_configs:
       - targets: ['argocd-server-metrics.argocd.svc.cluster.local:8083']

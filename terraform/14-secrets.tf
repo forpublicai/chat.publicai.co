@@ -268,6 +268,60 @@ resource "aws_secretsmanager_secret_version" "listmonk_managed" {
   })
 }
 
+# AWS Secrets Manager Secret for Chatwoot Manual Configuration
+resource "aws_secretsmanager_secret" "chatwoot_manual" {
+  name                    = "${local.env}/${local.org}/chatwoot/manual-secrets"
+  description             = "Manually managed secrets for Chatwoot (Rails secret key base, ActiveRecord encryption keys, AWS SES SMTP)"
+  recovery_window_in_days = 0
+
+  tags = {
+    Name        = "${local.env}-${local.org}-chatwoot-manual-secrets"
+    Environment = local.env
+    Application = "chatwoot"
+  }
+}
+
+resource "aws_secretsmanager_secret_version" "chatwoot_manual" {
+  secret_id = aws_secretsmanager_secret.chatwoot_manual.id
+  secret_string = jsonencode({
+    SECRET_KEY_BASE                              = "placeholder-replace-in-console"
+    ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY         = "placeholder-replace-in-console"
+    ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY   = "placeholder-replace-in-console"
+    ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT = "placeholder-replace-in-console"
+    SMTP_USERNAME                                = "placeholder-replace-in-console"
+    SMTP_PASSWORD                                = "placeholder-replace-in-console"
+  })
+
+  lifecycle {
+    ignore_changes = [secret_string]
+  }
+}
+
+# AWS Secrets Manager Secret for Chatwoot Terraform-Managed Configuration
+resource "aws_secretsmanager_secret" "chatwoot_managed" {
+  name                    = "${local.env}/${local.org}/chatwoot/managed-secrets"
+  description             = "Terraform managed secrets for Chatwoot (RDS endpoint, non-cluster Redis DB 3, S3 bucket)"
+  recovery_window_in_days = 0
+
+  tags = {
+    Name        = "${local.env}-${local.org}-chatwoot-managed-secrets"
+    Environment = local.env
+    Application = "chatwoot"
+  }
+}
+
+resource "aws_secretsmanager_secret_version" "chatwoot_managed" {
+  secret_id = aws_secretsmanager_secret.chatwoot_managed.id
+  secret_string = jsonencode({
+    DB_HOST        = aws_rds_cluster.this.endpoint
+    DB_PORT        = "5432"
+    DB_USER        = "postgres"
+    REDIS_URL      = "rediss://${aws_elasticache_replication_group.non_cluster_cache.primary_endpoint_address}:${aws_elasticache_replication_group.non_cluster_cache.port}/3"
+    S3_BUCKET_NAME = aws_s3_bucket.chatwoot.bucket
+    AWS_REGION     = local.region
+  })
+}
+
 data "aws_secretsmanager_secret" "router_aipotluck_org" {
   name = "/router-aipotluck-org"
 }
@@ -300,6 +354,8 @@ resource "aws_iam_policy" "external_secrets_secretsmanager_access" {
           data.aws_secretsmanager_secret.clickstack.arn,
           aws_secretsmanager_secret.listmonk_manual.arn,
           aws_secretsmanager_secret.listmonk_managed.arn,
+          aws_secretsmanager_secret.chatwoot_manual.arn,
+          aws_secretsmanager_secret.chatwoot_managed.arn,
           data.aws_secretsmanager_secret.agent_service.arn,
           data.aws_secretsmanager_secret.router_aipotluck_org.arn,
           data.aws_secretsmanager_secret.pangolin.arn

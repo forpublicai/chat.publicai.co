@@ -1,0 +1,73 @@
+global:
+  environment: staging
+  namespace: chatwoot
+  aws:
+    region: us-east-1
+
+image:
+  repository: chatwoot/chatwoot
+  tag: "v4.20.3"
+
+serviceAccount:
+  create: true
+  name: chatwoot-sa
+  roleArn: "arn:aws:iam::818561370924:role/staging-Chatwoot-IRSA-Role"
+
+app:
+  port: 3000
+  frontendUrl: "https://support.ai-staging.chat"
+  # AWS ALB terminates TLS and enforces HTTP->HTTPS redirect; keep false so ALB /api health checks get 200 OK.
+  forceSsl: "false"
+  # Temporarily set to "true" for initial Super Admin account creation, then flip back to "false".
+  enableAccountSignup: "true"
+  databaseName: chatwoot
+  dbSslMode: require
+  redisOpensslVerifyMode: "none"
+  logLevel: "info"
+  mailerSenderEmail: "Public AI Support <support@ai-staging.chat>"
+  smtp:
+    address: "email-smtp.us-east-1.amazonaws.com"
+    port: "587"
+    domain: "ai-staging.chat"
+    authentication: "login"
+    enableStarttlsAuto: "true"
+  storage:
+    service: "amazon"
+    useIrsaStorageConfig: true
+
+web:
+  replicas: 1
+  concurrency: "2"
+  maxThreads: "5"
+  resources:
+    requests:
+      cpu: "200m"
+      memory: "768Mi"
+    limits:
+      cpu: "1000m"
+      memory: "1536Mi"
+
+worker:
+  replicas: 1
+  sidekiqConcurrency: "5"
+  resources:
+    requests:
+      cpu: "150m"
+      memory: "512Mi"
+    limits:
+      cpu: "1000m"
+      memory: "1536Mi"
+
+secrets:
+  manualSecretsName: "staging/aichat/chatwoot/manual-secrets"
+  managedSecretsName: "staging/aichat/chatwoot/managed-secrets"
+  dbPasswordSecretName: "staging/aichat/database/password"
+
+dbInitializer:
+  enabled: true
+  otel:
+    enabled: true
+    serviceName: "chatwoot-db-initializer"
+
+dbMigrate:
+  enabled: true

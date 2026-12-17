@@ -1,0 +1,70 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chatwoot-worker
+  namespace: {{ include "chatwoot.namespace" . }}
+  labels:
+    app: chatwoot
+    component: worker
+spec:
+  replicas: {{ .Values.worker.replicas | default 1 }}
+  selector:
+    matchLabels:
+      app: chatwoot
+      component: worker
+  template:
+    metadata:
+      labels:
+        app: chatwoot
+        component: worker
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "chatwoot.serviceAccountName" . }}
+      containers:
+      - name: chatwoot-worker
+        image: {{ include "chatwoot.image" . | quote }}
+        imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" }}
+        command:
+        - bundle
+        - exec
+        - sidekiq
+        - -C
+        - config/sidekiq.yml
+        env:
+        - name: SIDEKIQ_CONCURRENCY
+          value: {{ .Values.worker.sidekiqConcurrency | default "5" | quote }}
+        {{- range $k, $v := .Values.worker.extraEnv }}
+        - name: {{ $k }}
+          value: {{ $v | quote }}
+        {{- end }}
+        envFrom:
+        - configMapRef:
+            name: chatwoot-config
+        - secretRef:
+            name: chatwoot-secrets
+        {{- if .Values.app.storage.useIrsaStorageConfig }}
+        volumeMounts:
+        - name: storage-config
+          mountPath: /app/config/storage.yml
+          subPath: storage.yml
+          readOnly: true
+        {{- end }}
+        livenessProbe:
+          exec:
+            command:
+            - /bin/sh
+            - -c
+            - "ps aux | grep '[s]idekiq' > /dev/null"
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
+        resources:
+          {{- toYaml .Values.worker.resources | nindent 10 }}
+      {{- if .Values.app.storage.useIrsaStorageConfig }}
+      volumes:
+      - name: storage-config
+        configMap:
+          name: chatwoot-storage-config
+      {{- end }}

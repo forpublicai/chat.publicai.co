@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: chatwoot-service
+  namespace: {{ include "chatwoot.namespace" . }}
+  labels:
+    app: chatwoot
+    component: web
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    port: {{ .Values.app.port | default 3000 }}
+    targetPort: http
+    protocol: TCP
+  selector:
+    app: chatwoot
+    component: web

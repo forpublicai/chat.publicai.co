@@ -49,11 +49,11 @@ spec:
               value: {{ .Values.healthcheck.extraModelsDir | quote }}
             {{- end }}
             - name: EXTRA_MODELS_REPO_URL
-              value: {{ .Values.healthcheck.extraModelsRepoUrl | default "https://github.com/currentai-org/infra.git" | quote }}
+              value: {{ .Values.healthcheck.extraModelsRepoUrl | default "" | quote }}
+            {{- if .Values.healthcheck.extraModelsRepoBranch }}
             - name: EXTRA_MODELS_REPO_BRANCH
-              value: {{ .Values.healthcheck.extraModelsRepoBranch | default "dev" | quote }}
-            - name: CURRENTAI_ROUTER_URL
-              value: {{ .Values.healthcheck.currentaiRouterUrl | default "https://router.stg.aipotluck.org" | quote }}
+              value: {{ .Values.healthcheck.extraModelsRepoBranch | quote }}
+            {{- end }}
             {{- $e2e := .Values.healthcheck.platformE2E | default dict }}
             - name: PLATFORM_E2E_ENABLED
               value: {{ $e2e.enabled | default false | quote }}

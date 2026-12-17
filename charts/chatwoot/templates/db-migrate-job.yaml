@@ -1,0 +1,52 @@
+{{- if .Values.dbMigrate.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-db-migrate
+  namespace: {{ include "chatwoot.namespace" . }}
+  annotations:
+    "argocd.argoproj.io/hook": Sync
+    "argocd.argoproj.io/sync-wave": "-2"
+    "argocd.argoproj.io/hook-delete-policy": BeforeHookCreation
+spec:
+  ttlSecondsAfterFinished: 600
+  activeDeadlineSeconds: {{ .Values.dbMigrate.activeDeadlineSeconds | default 600 }}
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: chatwoot
+        component: db-migrate
+    spec:
+      serviceAccountName: {{ include "chatwoot.serviceAccountName" . }}
+      restartPolicy: OnFailure
+      containers:
+      - name: db-migrate
+        image: {{ include "chatwoot.image" . | quote }}
+        imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" }}
+        command:
+        - bundle
+        - exec
+        - rails
+        - db:chatwoot_prepare
+        envFrom:
+        - configMapRef:
+            name: chatwoot-config
+        - secretRef:
+            name: chatwoot-secrets
+        {{- if .Values.app.storage.useIrsaStorageConfig }}
+        volumeMounts:
+        - name: storage-config
+          mountPath: /app/config/storage.yml
+          subPath: storage.yml
+          readOnly: true
+        {{- end }}
+        resources:
+          {{- toYaml .Values.dbMigrate.resources | nindent 10 }}
+      {{- if .Values.app.storage.useIrsaStorageConfig }}
+      volumes:
+      - name: storage-config
+        configMap:
+          name: chatwoot-storage-config
+      {{- end }}
+{{- end }}
