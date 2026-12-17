@@ -36,7 +36,7 @@ data:
       mcp_trusted_proxy_ranges:
         {{- toYaml .Values.config.general_settings.mcp_trusted_proxy_ranges | nindent 8 }}
       {{- end }}
-      {{- if and .Values.config (hasKey .Values.config "general_settings") .Values.config.general_settings.mcp_xff_num_trusted_hops }}
+      {{- if and .Values.config (hasKey .Values.config "general_settings") (hasKey .Values.config.general_settings "mcp_xff_num_trusted_hops") (not (kindIs "invalid" .Values.config.general_settings.mcp_xff_num_trusted_hops)) }}
       mcp_xff_num_trusted_hops: {{ .Values.config.general_settings.mcp_xff_num_trusted_hops }}
       {{- end }}
       {{- if and .Values.config (hasKey .Values.config "general_settings") .Values.config.general_settings.trusted_proxy_ranges }}
