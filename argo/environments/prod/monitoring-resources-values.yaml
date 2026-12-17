@@ -8,8 +8,12 @@ argocdNotifications:
   enabled: true
   secretsName: "prod/publicai/argocd/notifications"
 
+# Disabled for argo-cd chart >= 10.13.0, which natively creates the governing
+# headless Service/argocd-application-controller (Helm upgrade fails on ownership
+# collision if monitoring-resources manages it). Controller metrics now scrape
+# argocd-application-controller-metrics created by argocdMetricsServices below.
 argocdControllerService:
-  enabled: true
+  enabled: false
 
 argocdMetricsServices:
   enabled: true

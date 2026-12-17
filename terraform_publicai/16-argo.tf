@@ -9,9 +9,9 @@ resource "helm_release" "argocd" {
   name            = "argocd"
   repository      = "https://argoproj.github.io/argo-helm"
   chart           = "argo-cd"
-  version         = "9.5.22"
+  version         = "10.20.12"
   namespace       = kubernetes_namespace_v1.argocd.metadata[0].name
-  timeout         = 200
+  timeout         = 600
   replace         = true
   cleanup_on_fail = true
 
