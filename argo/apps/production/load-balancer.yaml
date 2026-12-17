@@ -34,3 +34,27 @@ spec:
       selfHeal: true
     syncOptions:
       - CreateNamespace=true
+      - RespectIgnoreDifferences=true
+  ignoreDifferences:
+    # Argo CD runs `helm template` offline, so aws-load-balancer-controller's
+    # `keepTLSSecret` lookup always returns empty and regenerates a new 10-year
+    # self-signed CA + leaf cert on every commit or 24h manifest cache expiry.
+    # Preserving the existing live Secret data and webhook caBundles avoids
+    # ~40-70s kubelet Secret-volume propagation mismatches that break admission
+    # webhooks (`x509: certificate signed by unknown authority`).
+    - group: ""
+      kind: Secret
+      name: aws-load-balancer-tls
+      namespace: kube-system
+      jsonPointers:
+        - /data
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      name: aws-load-balancer-webhook
+      jqPathExpressions:
+        - '.webhooks[]?.clientConfig.caBundle'
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      name: aws-load-balancer-webhook
+      jqPathExpressions:
+        - '.webhooks[]?.clientConfig.caBundle'
