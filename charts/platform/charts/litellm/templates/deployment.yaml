@@ -27,11 +27,8 @@ spec:
         checksum/custom-lago-callback: {{ include (print $.Template.BasePath "/custom-lago-callback-configmap.yaml") . | sha256sum }}
         checksum/custom-error-messages: {{ include (print $.Template.BasePath "/custom-error-messages-configmap.yaml") . | sha256sum }}
         checksum/custom-model-mode-guard: {{ include (print $.Template.BasePath "/custom-model-mode-guard-configmap.yaml") . | sha256sum }}
-        {{- if .Values.prometheus.enabled }}
-        prometheus.io/scrape: "true"
-        prometheus.io/port: "4000"
-        prometheus.io/path: "/metrics"
-        {{- end }}
+        # Note: prometheus.io/scrape pod auto-discovery is intentionally omitted because /metrics
+        # requires Bearer auth and is scraped via explicit authenticated jobs in Prometheus and ClickStack.
     spec:
       terminationGracePeriodSeconds: {{ .Values.app.terminationGracePeriodSeconds | default 30 }}
       {{- if .Values.serviceAccount.enabled }}
