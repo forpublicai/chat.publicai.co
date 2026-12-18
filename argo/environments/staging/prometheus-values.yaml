@@ -32,9 +32,15 @@ server:
     - name: web-config
       secret:
         secretName: prometheus-web-config
+    - name: litellm-metrics-auth
+      secret:
+        secretName: prometheus-litellm-auth
   extraVolumeMounts:
     - name: web-config
       mountPath: /etc/prometheus
+      readOnly: true
+    - name: litellm-metrics-auth
+      mountPath: /etc/prometheus-litellm
       readOnly: true
   # Mirror all Prometheus scraped series into ClickStack ClickHouse (native PromQL side-by-side)
   remoteWrite:
@@ -45,6 +51,9 @@ server:
 
 extraScrapeConfigs: |
   - job_name: 'litellm'
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus-litellm/token
     static_configs:
       - targets: ['litellm-service.platform.svc.cluster.local:4000']
   - job_name: 'health-check'

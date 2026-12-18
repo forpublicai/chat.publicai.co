@@ -50,6 +50,9 @@ litellm:
     redisHostProperty: "LITELLM_REDIS_HOST"
   prometheus:
     enabled: true
+  env:
+    corsOrigins: "https://litellm.publicai.co,https://api-internal.publicai.co"
+    corsAllowCredentials: "false"
   otel:
     enabled: true
     endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4317"

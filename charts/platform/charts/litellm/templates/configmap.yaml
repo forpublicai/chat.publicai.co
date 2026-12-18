@@ -180,7 +180,7 @@ data:
       {{- if hasKey .Values.config.litellm_settings "require_auth_for_metrics_endpoint" }}
       require_auth_for_metrics_endpoint: {{ .Values.config.litellm_settings.require_auth_for_metrics_endpoint }}
       {{- else }}
-      require_auth_for_metrics_endpoint: false
+      require_auth_for_metrics_endpoint: true
       {{- end }}
       {{- if and .Values.otel .Values.otel.enabled .Values.otel.captureMessageContent }}
       turn_off_message_logging: false

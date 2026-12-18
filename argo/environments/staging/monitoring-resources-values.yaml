@@ -1,5 +1,6 @@
 prometheus:
   secretsName: "staging/aichat/prometheus/secrets"
+  litellmSecretsName: "staging/aichat/litellm/manual-secrets"
 
 grafana:
   secretsName: "staging/aichat/grafana/secrets"

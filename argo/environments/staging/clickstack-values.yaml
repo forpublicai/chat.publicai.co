@@ -24,6 +24,9 @@ global:
             scrape_configs:
               - job_name: 'litellm'
                 scrape_interval: 30s
+                authorization:
+                  type: Bearer
+                  credentials: "${env:LITELLM_METRICS_TOKEN}"
                 static_configs:
                   - targets: ['litellm-service.platform.svc.cluster.local:4000']
               - job_name: 'health-check'
@@ -4450,6 +4453,12 @@ otel-collector:
   serviceAccount:
     create: true
     name: clickstack-otel-collector
+  extraEnvs:
+    - name: LITELLM_METRICS_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: clickstack-litellm-auth
+          key: LITELLM_MASTER_KEY
   resources:
     requests:
       cpu: 150m
@@ -4481,6 +4490,28 @@ additionalManifests:
       dataFrom:
         - extract:
             key: staging/aichat/clickstack/secrets
+
+  # Sync LiteLLM master key for authenticated /metrics scraping by clickstack-otel-collector
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata:
+      name: clickstack-litellm-auth
+      namespace: clickstack
+      annotations:
+        argocd.argoproj.io/sync-wave: "-5"
+    spec:
+      refreshInterval: 1h
+      secretStoreRef:
+        name: aws-secretsmanager
+        kind: ClusterSecretStore
+      target:
+        name: clickstack-litellm-auth
+        creationPolicy: Owner
+      data:
+        - secretKey: LITELLM_MASTER_KEY
+          remoteRef:
+            key: staging/aichat/litellm/manual-secrets
+            property: LITELLM_MASTER_KEY
 
   # Idempotent admin bootstrap: if MongoDB has no team/user yet (fresh cluster or wiped PVC)
   # and real ADMIN_EMAIL/ADMIN_PASSWORD are set in AWS Secrets Manager, registers the initial

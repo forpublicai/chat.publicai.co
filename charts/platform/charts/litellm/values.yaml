@@ -99,7 +99,7 @@ config:
     allowed_fails: 1
     cooldown_time: 30
     cache: true
-    require_auth_for_metrics_endpoint: false
+    require_auth_for_metrics_endpoint: true
     cache_params:
       type: redis
       namespace: litellm.caching
@@ -119,6 +119,13 @@ env:
   litellmRedisPort: '6379'
   litellmRedisNamespace: litellm
   mistralApiBase: "https://api.eu.mistral.ai"
+  corsOrigins: ""
+  corsAllowCredentials: "false"
+  enableHsts: "true"
+  noDocs: "true"
+  noRedoc: "true"
+  noOpenapi: "true"
+  hideDefaultCredentialsHint: "true"
 router:
   routingStrategy: latency-based-routing
   redisUrl: "os.environ/REDIS_URL"

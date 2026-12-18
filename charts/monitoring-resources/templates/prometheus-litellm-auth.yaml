@@ -1,0 +1,20 @@
+{{- if .Values.prometheus.litellmSecretsName }}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: prometheus-litellm-auth
+  namespace: monitoring
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: aws-secretsmanager
+    kind: ClusterSecretStore
+  target:
+    name: prometheus-litellm-auth
+    creationPolicy: Owner
+  data:
+    - secretKey: token
+      remoteRef:
+        key: {{ .Values.prometheus.litellmSecretsName }}
+        property: LITELLM_MASTER_KEY
+{{- end }}

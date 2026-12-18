@@ -111,6 +111,22 @@ spec:
               value: {{ .Values.env.aws_region | quote }}
             - name: LITELLM_MODE
               value: "PRODUCTION"
+            {{- if .Values.env.corsOrigins }}
+            - name: LITELLM_CORS_ORIGINS
+              value: {{ .Values.env.corsOrigins | quote }}
+            {{- end }}
+            - name: LITELLM_CORS_ALLOW_CREDENTIALS
+              value: {{ .Values.env.corsAllowCredentials | default "false" | quote }}
+            - name: LITELLM_ENABLE_HSTS
+              value: {{ .Values.env.enableHsts | default "true" | quote }}
+            - name: NO_DOCS
+              value: {{ .Values.env.noDocs | default "true" | quote }}
+            - name: NO_REDOC
+              value: {{ .Values.env.noRedoc | default "true" | quote }}
+            - name: NO_OPENAPI
+              value: {{ .Values.env.noOpenapi | default "true" | quote }}
+            - name: LITELLM_HIDE_DEFAULT_CREDENTIALS_HINT
+              value: {{ .Values.env.hideDefaultCredentialsHint | default "true" | quote }}
             - name: LITELLM_SALT_KEY
               valueFrom:
                 secretKeyRef:

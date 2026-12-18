@@ -35,6 +35,9 @@ litellm:
     redisHostProperty: "LITELLM_REDIS_HOST"
   prometheus:
     enabled: true
+  env:
+    corsOrigins: "https://litellm.ai-staging.chat,https://api-internal.ai-staging.chat"
+    corsAllowCredentials: "false"
   otel:
     enabled: true
     endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4317"

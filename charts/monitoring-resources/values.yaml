@@ -3,6 +3,7 @@
 
 prometheus:
   secretsName: ""
+  litellmSecretsName: ""
 
 grafana:
   secretsName: ""

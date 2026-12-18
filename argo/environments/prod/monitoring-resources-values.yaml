@@ -1,5 +1,6 @@
 prometheus:
   secretsName: "prod/publicai/prometheus/secrets"
+  litellmSecretsName: "prod/publicai/litellm/manual-secrets"
 
 grafana:
   secretsName: "prod/publicai/grafana/secrets"

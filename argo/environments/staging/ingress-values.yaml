@@ -47,6 +47,41 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /health/readiness
       alb.ingress.kubernetes.io/group.name: api-group
+    # Allowlist external inference/API routes only (no blanket /v1 so /v1/mcp/oauth/* stays blocked;
+    # Admin UI is served separately on litellm.<domain> in admin-group; /metrics and /health/* stay internal-only).
+    paths:
+      - path: /v1/chat/completions
+      - path: /v1/completions
+      - path: /v1/models
+      - path: /v1/model/info
+      - path: /v1/embeddings
+      - path: /v1/rerank
+      - path: /rerank
+      - path: /v1/responses
+      - path: /v1/messages
+      - path: /v1/files
+      - path: /v1/batches
+      - path: /v1/cloudflare
+      - path: /v1/systemone
+      - path: /spend/logs/v2
+      - path: /deprecated/chat/completions
+    targetService:
+      name: litellm-service
+      port: 4000
+
+  - enabled: true
+    name: litellm-admin-ingress
+    namespace: platform
+    ingressClassName: alb
+    host: litellm.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /health/readiness
+      alb.ingress.kubernetes.io/group.name: admin-group
     targetService:
       name: litellm-service
       port: 4000

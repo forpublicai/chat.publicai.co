@@ -21,6 +21,9 @@ global:
             scrape_configs:
               - job_name: 'litellm'
                 scrape_interval: 30s
+                authorization:
+                  type: Bearer
+                  credentials: "${env:LITELLM_METRICS_TOKEN}"
                 static_configs:
                   - targets: ['litellm-service.platform.svc.cluster.local:4000']
               - job_name: 'health-check'
@@ -4430,6 +4433,11 @@ otel-collector:
         secretKeyRef:
           name: clickstack-eso-secrets
           key: CLICKHOUSE_PASSWORD
+    - name: LITELLM_METRICS_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: clickstack-litellm-auth
+          key: LITELLM_MASTER_KEY
   resources:
     requests:
       cpu: 250m
@@ -4461,6 +4469,28 @@ additionalManifests:
       dataFrom:
         - extract:
             key: prod/publicai/clickstack/secrets
+
+  # Sync LiteLLM master key for authenticated /metrics scraping by clickstack-otel-collector
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata:
+      name: clickstack-litellm-auth
+      namespace: clickstack
+      annotations:
+        argocd.argoproj.io/sync-wave: "-5"
+    spec:
+      refreshInterval: 1h
+      secretStoreRef:
+        name: aws-secretsmanager
+        kind: ClusterSecretStore
+      target:
+        name: clickstack-litellm-auth
+        creationPolicy: Owner
+      data:
+        - secretKey: LITELLM_MASTER_KEY
+          remoteRef:
+            key: prod/publicai/litellm/manual-secrets
+            property: LITELLM_MASTER_KEY
 
   # Bridge MONGODB_PASSWORD -> `password` key expected by MongoDBCommunity CR
   - apiVersion: external-secrets.io/v1
