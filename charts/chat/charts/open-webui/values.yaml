@@ -9,6 +9,7 @@ app:
     tag: v0.11.3
   port: 8080
   webuiUrl: "http://localhost:8080" # Base local default. Override in env-specific values.yaml (e.g. staging/prod)
+  corsAllowOrigin: "" # Defaults to webuiUrl in deployment.yaml. Override with semicolon-separated origins if needed
   vectorDb: pgvector
   enableVersionUpdateCheck: "false"
   enablePersistentConfig: "true"
@@ -86,6 +87,8 @@ app:
   # Authentication configuration
   auth:
     enableLoginForm: "false"
+    enablePasswordAuth: "false"
+    enableSignup: "false"
     enableSignupPasswordConfirmation: "true"
     enableOauthSignup: "true"
     enableOauthPersistentConfig: "false"

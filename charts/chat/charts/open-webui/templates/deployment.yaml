@@ -80,6 +80,8 @@ spec:
               key: WEBUI_SECRET_KEY
         - name: WEBUI_URL
           value: "{{ .Values.app.webuiUrl }}"
+        - name: CORS_ALLOW_ORIGIN
+          value: "{{ .Values.app.corsAllowOrigin | default .Values.app.webuiUrl }}"
 
         # Managed Database
         - name: DATABASE_URL
@@ -144,6 +146,10 @@ spec:
         # Auth
         - name: ENABLE_LOGIN_FORM
           value: "{{ .Values.app.auth.enableLoginForm }}"
+        - name: ENABLE_PASSWORD_AUTH
+          value: "{{ .Values.app.auth.enablePasswordAuth }}"
+        - name: ENABLE_SIGNUP
+          value: "{{ .Values.app.auth.enableSignup }}"
         - name: ENABLE_SIGNUP_PASSWORD_CONFIRMATION
           value: "{{ .Values.app.auth.enableSignupPasswordConfirmation }}"
         - name: ENABLE_OAUTH_SIGNUP
