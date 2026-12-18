@@ -27,7 +27,13 @@ spec:
         checksum/custom-lago-callback: {{ include (print $.Template.BasePath "/custom-lago-callback-configmap.yaml") . | sha256sum }}
         checksum/custom-error-messages: {{ include (print $.Template.BasePath "/custom-error-messages-configmap.yaml") . | sha256sum }}
         checksum/custom-model-mode-guard: {{ include (print $.Template.BasePath "/custom-model-mode-guard-configmap.yaml") . | sha256sum }}
-        {{- if .Values.prometheus.enabled }}
+        {{- /* Only advertise unauthenticated pod-discovery annotations when /metrics does not require auth;
+               authenticated scraping is handled by dedicated Prometheus and ClickStack scrape jobs. */}}
+        {{- $requireMetricsAuth := true }}
+        {{- if and .Values.config .Values.config.litellm_settings (hasKey .Values.config.litellm_settings "require_auth_for_metrics_endpoint") (not (kindIs "invalid" .Values.config.litellm_settings.require_auth_for_metrics_endpoint)) }}
+        {{- $requireMetricsAuth = .Values.config.litellm_settings.require_auth_for_metrics_endpoint }}
+        {{- end }}
+        {{- if and .Values.prometheus.enabled (not $requireMetricsAuth) }}
         prometheus.io/scrape: "true"
         prometheus.io/port: "4000"
         prometheus.io/path: "/metrics"
