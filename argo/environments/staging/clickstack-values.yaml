@@ -83,6 +83,10 @@ global:
                 basic_auth:
                   username: 'prometheus'
                   password: 'pai-stg-searxng-metrics-4a8c'
+                http_headers:
+                  X-Real-IP:
+                    values:
+                      - '127.0.0.1'
                 static_configs:
                   - targets: ['searxng-service.chat.svc.cluster.local:8080']
 

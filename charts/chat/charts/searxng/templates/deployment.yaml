@@ -1,5 +1,4 @@
 {{- $otel := .Values.otel | default .Values.searxng.otel | default dict -}}
-{{- $metrics := .Values.metrics | default .Values.searxng.metrics | default dict -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -20,10 +19,8 @@ spec:
     metadata:
       labels:
         app: {{ .Values.searxng.name }}
-      {{- if $metrics.enabled }}
       annotations:
-        checksum/config: {{ toJson $metrics | sha256sum }}
-      {{- end }}
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
       serviceAccountName: openwebui-sa
       containers:
@@ -48,7 +45,12 @@ spec:
         {{- end }}
         volumeMounts:
         - name: searxng-config
-          mountPath: /etc/searxng
+          mountPath: /etc/searxng/settings.yml
+          subPath: settings.yml
+          readOnly: true
+        - name: searxng-config
+          mountPath: /etc/searxng/limiter.toml
+          subPath: limiter.toml
           readOnly: true
         resources:
           requests:
@@ -59,14 +61,20 @@ spec:
             cpu: "{{ .Values.searxng.resources.limits.cpu }}"
         livenessProbe:
           httpGet:
-            path: /
+            path: /healthz
             port: {{ .Values.searxng.port }}
+            httpHeaders:
+            - name: X-Real-IP
+              value: "127.0.0.1"
           initialDelaySeconds: 30
           periodSeconds: 10
         readinessProbe:
           httpGet:
-            path: /
+            path: /healthz
             port: {{ .Values.searxng.port }}
+            httpHeaders:
+            - name: X-Real-IP
+              value: "127.0.0.1"
           initialDelaySeconds: 10
           periodSeconds: 5
       volumes:

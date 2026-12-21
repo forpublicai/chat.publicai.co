@@ -10,9 +10,52 @@ searxng:
     repository: docker.io/searxng/searxng
     tag: latest
   port: 8080
-  forceOwnership: "true"
+  forceOwnership: "false"
   # TODO: Placeholder key. Will be moved to proper secrets management in the future. 
   secretKey: "openwebui-searxng-secret-key-2024"
+
+  # Instance identity & contact metadata (required by Wikipedia, Wikidata, and
+  # OpenStreetMap engines to comply with upstream User-Agent policies).
+  general:
+    instanceName: "Public AI Search"
+    contactUrl: "mailto:support@publicai.co"
+    privacyPolicyUrl: false
+    donationUrl: false
+
+  # Engines removed from SearXNG defaults before loading via
+  # use_default_settings.engines.remove (e.g. Tor-only onion engines when no
+  # Tor proxy is configured in the cluster).
+  removedEngines:
+    - ahmia
+    - torch
+
+  # Engine overrides merged on top of SearXNG's default settings.yml.
+  # Upstream defaults disable google, bing, brave, duckduckgo web, etc. and
+  # enable google cse, duckduckgo (HTML), wikipedia, wikidata. On AWS EKS NAT
+  # IPs, html.duckduckgo.com and www.google.com return HTTP 403; google cse,
+  # bing, brave, duckduckgo web, wikipedia, and wikidata work reliably.
+  engines:
+    - name: bing
+      disabled: false
+    - name: brave
+      disabled: false
+    - name: duckduckgo web
+      disabled: false
+    - name: duckduckgo
+      disabled: true
+    - name: wikipedia
+      display_type:
+        - infobox
+        - list
+
+  # Bot-detection / ProxyFix settings rendered into /etc/searxng/limiter.toml
+  # (appended by SearXNG to its built-in 127.0.0.0/8 and ::1 defaults).
+  limiter:
+    trustedProxies:
+      - "10.0.0.0/8"
+      - "172.16.0.0/12"
+      - "192.168.0.0/16"
+      - "fd00::/8"
   
   service:
     name: searxng-service

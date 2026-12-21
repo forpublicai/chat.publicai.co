@@ -77,6 +77,9 @@ tika:
 
 searxng:
   enabled: true
+  general:
+    instanceName: "Public AI Search (Staging)"
+    contactUrl: "mailto:support@publicai.co"
   searxng:
     resources:
       requests:

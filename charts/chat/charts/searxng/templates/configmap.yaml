@@ -1,4 +1,14 @@
 {{- $metrics := .Values.metrics | default .Values.searxng.metrics | default dict -}}
+{{- $general := mergeOverwrite (deepCopy (.Values.searxng.general | default dict)) (.Values.general | default dict) -}}
+{{- $limiter := mergeOverwrite (deepCopy (.Values.searxng.limiter | default dict)) (.Values.limiter | default dict) -}}
+{{- $removedEngines := .Values.searxng.removedEngines | default list -}}
+{{- if hasKey .Values "removedEngines" -}}
+{{- $removedEngines = .Values.removedEngines | default list -}}
+{{- end -}}
+{{- $engines := .Values.searxng.engines | default list -}}
+{{- if hasKey .Values "engines" -}}
+{{- $engines = .Values.engines | default list -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -6,55 +16,54 @@ metadata:
   namespace: {{ .Values.namespace }}
 data:
   settings.yml: |
-    # Minimal SearXNG configuration for OpenWebUI
+    # SearXNG configuration for OpenWebUI
+    {{- if $removedEngines }}
+    use_default_settings:
+      engines:
+        remove:
+          {{- range $removedEngines }}
+          - {{ . | quote }}
+          {{- end }}
+    {{- else }}
     use_default_settings: true
-    
+    {{- end }}
+
     general:
-      instance_name: "SearXNG"
+      instance_name: {{ $general.instanceName | default "Public AI Search" | quote }}
+      contact_url: {{ if $general.contactUrl }}{{ $general.contactUrl | quote }}{{ else }}false{{ end }}
+      privacypolicy_url: {{ if $general.privacyPolicyUrl }}{{ $general.privacyPolicyUrl | quote }}{{ else }}false{{ end }}
+      donation_url: {{ if $general.donationUrl }}{{ $general.donationUrl | quote }}{{ else }}false{{ end }}
       {{- if and $metrics.enabled $metrics.password }}
       enable_metrics: true
       open_metrics: {{ $metrics.password | quote }}
       {{- end }}
-      
+
     server:
-      secret_key: "{{ .Values.searxng.secretKey | default "change-this-secret-key-in-production" }}"
-      port: 8080
+      secret_key: {{ .Values.searxng.secretKey | default "change-this-secret-key-in-production" | quote }}
+      port: {{ .Values.searxng.port }}
       bind_address: "0.0.0.0"
       limiter: false
       image_proxy: false
-      
+
     # valkey:
     #   url: "${REDIS_URL}"
-      
+
     search:
       safe_search: 0
       formats:
         - html
         - json  # Required for OpenWebUI integration
-        
+    {{- if $engines }}
+
     engines:
-      # Fast, reliable engines only
-      - name: google
-        engine: google
-        shortcut: go
-        
-      - name: duckduckgo
-        engine: duckduckgo
-        shortcut: ddg
-        
-      - name: bing
-        engine: bing
-        shortcut: bi
-        
-      # Disable slower engines
-      - name: startpage
-        disabled: true
-        
-      - name: yahoo
-        disabled: true
-        
-      - name: yandex
-        disabled: true
-        
-      - name: searx
-        disabled: true
+    {{- toYaml $engines | nindent 6 }}
+    {{- end }}
+  limiter.toml: |
+    [botdetection]
+    ipv4_prefix = 32
+    ipv6_prefix = 48
+    trusted_proxies = [
+      {{- range ($limiter.trustedProxies | default list) }}
+      {{ . | quote }},
+      {{- end }}
+    ]
