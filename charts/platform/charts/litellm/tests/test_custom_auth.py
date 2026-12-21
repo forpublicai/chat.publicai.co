@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 import types
 import unittest
@@ -95,8 +96,10 @@ class TestUserTtlCache(unittest.TestCase):
 
 class TestEnsureEndUserWithBudget(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        self.mod, _, _ = load_custom_auth()
+        self.mod, _, self.stub_modules = load_custom_auth()
         self.mod._USER_CACHE.clear()
+        self.mod._FAILED_USER_CACHE.clear()
+        self.mod._INFLIGHT_PROVISIONS.clear()
         self.client = mock.MagicMock()
         self.client.is_closed = False
         self.client.get = mock.AsyncMock()
@@ -127,35 +130,124 @@ class TestEnsureEndUserWithBudget(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.mod._is_user_cached("existing-user"))
 
     async def test_missing_customer_is_created_with_free_budget_and_cached(self) -> None:
-        for create_status in (200, 201):
-            with self.subTest(create_status=create_status):
+        missing_cases = (
+            (
+                404,
+                '{"error":{"message":"End User Id=new-user does not exist in db","type":"not_found","param":"end_user_id","code":"404"}}',
+            ),
+            (400, "not found"),
+        )
+        for info_status, info_body in missing_cases:
+            for create_status in (200, 201):
+                with self.subTest(info_status=info_status, create_status=create_status):
+                    self.mod._USER_CACHE.clear()
+                    self.mod._FAILED_USER_CACHE.clear()
+                    self.client.get.reset_mock()
+                    self.client.post.reset_mock()
+                    self.client.get.return_value = _fake_response(info_status, info_body)
+                    self.client.post.return_value = _fake_response(create_status)
+
+                    ok = await self.mod.ensure_end_user_with_budget("new-user")
+
+                    self.assertTrue(ok)
+                    self.client.get.assert_awaited_once_with(
+                        "http://litellm.test:4000/customer/info",
+                        headers={"Authorization": "Bearer sk-test-master"},
+                        params={"end_user_id": "new-user"},
+                    )
+                    self.client.post.assert_awaited_once_with(
+                        "http://litellm.test:4000/customer/new",
+                        headers={
+                            "Authorization": "Bearer sk-test-master",
+                            "Content-Type": "application/json",
+                        },
+                        json={"user_id": "new-user", "budget_id": "public_ai_free"},
+                    )
+                    self.assertTrue(self.mod._is_user_cached("new-user"))
+                    self.assertFalse(self.mod._is_user_in_failure_backoff("new-user"))
+
+                    # Second call hits positive cache and skips all HTTP lookups
+                    ok_again = await self.mod.ensure_end_user_with_budget("new-user")
+                    self.assertTrue(ok_again)
+                    self.assertEqual(self.client.get.await_count, 1)
+                    self.assertEqual(self.client.post.await_count, 1)
+
+    async def test_create_already_exists_race_caches_and_returns_true(self) -> None:
+        race_cases = (
+            (
+                400,
+                '{"error":{"message":"Customer already exists, passed user_id=race-user. Please pass a new user_id.","type":"bad_request","param":"user_id","code":"400"}}',
+            ),
+            (409, "conflict"),
+        )
+        for status_code, body in race_cases:
+            with self.subTest(status_code=status_code):
                 self.mod._USER_CACHE.clear()
+                self.mod._FAILED_USER_CACHE.clear()
                 self.client.get.reset_mock()
                 self.client.post.reset_mock()
-                self.client.get.return_value = _fake_response(400, "not found")
-                self.client.post.return_value = _fake_response(create_status)
+                self.client.get.return_value = _fake_response(
+                    404,
+                    '{"error":{"message":"End User Id=race-user does not exist in db","type":"not_found","param":"end_user_id","code":"404"}}',
+                )
+                self.client.post.return_value = _fake_response(status_code, body)
 
-                ok = await self.mod.ensure_end_user_with_budget("new-user")
+                ok = await self.mod.ensure_end_user_with_budget("race-user")
 
                 self.assertTrue(ok)
-                self.client.post.assert_awaited_once_with(
-                    "http://litellm.test:4000/customer/new",
-                    headers={
-                        "Authorization": "Bearer sk-test-master",
-                        "Content-Type": "application/json",
-                    },
-                    json={"user_id": "new-user", "budget_id": "public_ai_free"},
-                )
-                self.assertTrue(self.mod._is_user_cached("new-user"))
+                self.assertTrue(self.mod._is_user_cached("race-user"))
+                self.assertFalse(self.mod._is_user_in_failure_backoff("race-user"))
 
-    async def test_create_failure_returns_false_without_caching(self) -> None:
-        self.client.get.return_value = _fake_response(400, "not found")
+    async def test_create_non_duplicate_400_returns_false_with_backoff(self) -> None:
+        self.client.get.return_value = _fake_response(404, "does not exist in db")
+        self.client.post.return_value = _fake_response(400, "invalid budget_id")
+
+        ok = await self.mod.ensure_end_user_with_budget("bad-budget-user")
+
+        self.assertFalse(ok)
+        self.assertFalse(self.mod._is_user_cached("bad-budget-user"))
+        self.assertTrue(self.mod._is_user_in_failure_backoff("bad-budget-user"))
+
+    async def test_create_failure_returns_false_with_temporary_backoff_and_recovers(
+        self,
+    ) -> None:
+        self.client.get.return_value = _fake_response(404, "does not exist in db")
         self.client.post.return_value = _fake_response(500, "db error")
 
-        ok = await self.mod.ensure_end_user_with_budget("bad-create")
+        with mock.patch.object(self.mod.time, "monotonic", return_value=1000.0):
+            ok = await self.mod.ensure_end_user_with_budget("bad-create")
 
         self.assertFalse(ok)
         self.assertFalse(self.mod._is_user_cached("bad-create"))
+        self.assertEqual(self.client.get.await_count, 1)
+        self.assertEqual(self.client.post.await_count, 1)
+
+        # Within failure backoff window, repeated requests do not hammer /customer/info
+        with mock.patch.object(
+            self.mod.time,
+            "monotonic",
+            return_value=1000.0 + self.mod._FAILURE_BACKOFF_SECONDS - 1.0,
+        ):
+            ok_backoff = await self.mod.ensure_end_user_with_budget("bad-create")
+
+        self.assertFalse(ok_backoff)
+        self.assertEqual(self.client.get.await_count, 1)
+        self.assertEqual(self.client.post.await_count, 1)
+
+        # Once backoff expires, retries and transitions into positive cache on success
+        self.client.post.return_value = _fake_response(200)
+        with mock.patch.object(
+            self.mod.time,
+            "monotonic",
+            return_value=1000.0 + self.mod._FAILURE_BACKOFF_SECONDS,
+        ):
+            ok_recovered = await self.mod.ensure_end_user_with_budget("bad-create")
+            self.assertTrue(ok_recovered)
+            self.assertTrue(self.mod._is_user_cached("bad-create"))
+            self.assertFalse(self.mod._is_user_in_failure_backoff("bad-create"))
+
+        self.assertEqual(self.client.get.await_count, 2)
+        self.assertEqual(self.client.post.await_count, 2)
 
     async def test_unexpected_info_status_returns_false_without_caching(self) -> None:
         self.client.get.return_value = _fake_response(503, "unavailable")
@@ -165,6 +257,7 @@ class TestEnsureEndUserWithBudget(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok)
         self.client.post.assert_not_called()
         self.assertFalse(self.mod._is_user_cached("err-user"))
+        self.assertTrue(self.mod._is_user_in_failure_backoff("err-user"))
 
     async def test_network_error_fails_closed_without_raising(self) -> None:
         self.client.get.side_effect = RuntimeError("connection timeout")
@@ -173,6 +266,96 @@ class TestEnsureEndUserWithBudget(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(ok)
         self.assertFalse(self.mod._is_user_cached("timeout-user"))
+        self.assertTrue(self.mod._is_user_in_failure_backoff("timeout-user"))
+
+    async def test_concurrent_same_user_requests_are_deduplicated(self) -> None:
+        gate = asyncio.Event()
+
+        async def slow_get(*args, **kwargs):
+            await gate.wait()
+            return _fake_response(404, "does not exist in db")
+
+        self.client.get.side_effect = slow_get
+        self.client.post.return_value = _fake_response(200)
+
+        t1 = asyncio.create_task(self.mod.ensure_end_user_with_budget("burst-user"))
+        t2 = asyncio.create_task(self.mod.ensure_end_user_with_budget("burst-user"))
+        t3 = asyncio.create_task(self.mod.ensure_end_user_with_budget("burst-user"))
+        await asyncio.sleep(0)
+        gate.set()
+
+        results = await asyncio.gather(t1, t2, t3)
+        self.assertEqual(results, [True, True, True])
+        self.assertEqual(self.client.get.await_count, 1)
+        self.assertEqual(self.client.post.await_count, 1)
+        self.assertNotIn("burst-user", self.mod._INFLIGHT_PROVISIONS)
+
+    async def test_in_process_prisma_lookup_skips_http_for_existing_and_404_for_missing(
+        self,
+    ) -> None:
+        find_unique = mock.AsyncMock()
+        fake_prisma = types.SimpleNamespace(
+            db=types.SimpleNamespace(
+                litellm_endusertable=types.SimpleNamespace(find_unique=find_unique)
+            )
+        )
+        proxy_server_mod = self.stub_modules["litellm.proxy.proxy_server"]
+        proxy_server_mod.prisma_client = fake_prisma
+
+        with mock.patch.dict(sys.modules, self.stub_modules):
+            # 1. Existing user in DB -> zero HTTP calls
+            find_unique.return_value = types.SimpleNamespace(user_id="db-existing")
+            ok_existing = await self.mod.ensure_end_user_with_budget("db-existing")
+            self.assertTrue(ok_existing)
+            find_unique.assert_awaited_once_with(where={"user_id": "db-existing"})
+            self.client.get.assert_not_called()
+            self.client.post.assert_not_called()
+            self.assertTrue(self.mod._is_user_cached("db-existing"))
+
+            # 2. Missing user in DB -> skips GET /customer/info (no 404 tracebacks),
+            #    calls POST /customer/new directly
+            find_unique.reset_mock()
+            find_unique.return_value = None
+            self.client.post.return_value = _fake_response(200)
+            ok_new = await self.mod.ensure_end_user_with_budget("db-new-user")
+            self.assertTrue(ok_new)
+            find_unique.assert_awaited_once_with(where={"user_id": "db-new-user"})
+            self.client.get.assert_not_called()
+            self.client.post.assert_awaited_once_with(
+                "http://litellm.test:4000/customer/new",
+                headers={
+                    "Authorization": "Bearer sk-test-master",
+                    "Content-Type": "application/json",
+                },
+                json={"user_id": "db-new-user", "budget_id": "public_ai_free"},
+            )
+            self.assertTrue(self.mod._is_user_cached("db-new-user"))
+
+            # 3. DB lookup error -> gracefully falls back to GET /customer/info (404 -> create)
+            find_unique.reset_mock()
+            self.client.post.reset_mock()
+            find_unique.side_effect = RuntimeError("prisma pool closed")
+            self.client.get.return_value = _fake_response(404, "does not exist in db")
+            self.client.post.return_value = _fake_response(200)
+            ok_fallback = await self.mod.ensure_end_user_with_budget("db-fallback-user")
+            self.assertTrue(ok_fallback)
+            self.client.get.assert_awaited_once_with(
+                "http://litellm.test:4000/customer/info",
+                headers={"Authorization": "Bearer sk-test-master"},
+                params={"end_user_id": "db-fallback-user"},
+            )
+            self.client.post.assert_awaited_once()
+            self.assertTrue(self.mod._is_user_cached("db-fallback-user"))
+
+            # 4. prisma_client is None -> gracefully falls back to GET /customer/info
+            self.client.get.reset_mock()
+            self.client.post.reset_mock()
+            proxy_server_mod.prisma_client = None
+            self.client.get.return_value = _fake_response(200)
+            ok_none = await self.mod.ensure_end_user_with_budget("db-none-user")
+            self.assertTrue(ok_none)
+            self.client.get.assert_awaited_once()
+            self.client.post.assert_not_called()
 
 
 class TestUserApiKeyAuth(unittest.IsolatedAsyncioTestCase):
@@ -252,6 +435,40 @@ class TestUserApiKeyAuth(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, "sk-user-key")
         ensure_mock.assert_not_called()
+
+    async def test_missing_or_blank_api_key_skips_provisioning(self) -> None:
+        req = FakeRequest(
+            path="/v1/chat/completions",
+            headers={"X-OpenWebUI-User-Id": "forged-user"},
+        )
+        for bad_key in ("", "   ", None):
+            with self.subTest(bad_key=bad_key):
+                with mock.patch.object(
+                    self.mod,
+                    "ensure_end_user_with_budget",
+                    new_callable=mock.AsyncMock,
+                ) as ensure_mock:
+                    result = await self.mod.user_api_key_auth(req, bad_key)
+
+                self.assertEqual(result, bad_key)
+                ensure_mock.assert_not_called()
+
+    async def test_whitespace_openwebui_header_falls_back_to_zuplo(self) -> None:
+        req = FakeRequest(
+            path="/v1/chat/completions",
+            headers={
+                "X-OpenWebUI-User-Id": "   ",
+                "X-Zuplo-User-Id": "  zp-trimmed  ",
+                "X-Zuplo-User-Email": "bob@example.org",
+            },
+        )
+        with mock.patch.object(
+            self.mod, "ensure_end_user_with_budget", new_callable=mock.AsyncMock
+        ) as ensure_mock:
+            result = await self.mod.user_api_key_auth(req, "sk-user-key")
+
+        self.assertEqual(result, "sk-user-key")
+        ensure_mock.assert_awaited_once_with("zp-trimmed", "bob@example.org")
 
     async def test_unexpected_error_falls_back_to_api_key(self) -> None:
         broken_req = types.SimpleNamespace(url=None, headers=None)

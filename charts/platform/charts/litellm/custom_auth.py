@@ -1,8 +1,10 @@
 """
 Custom auth function to assign budgets to OpenWebUI end-users.
 Works in 'auto' mode - handles OpenWebUI users, falls back to normal auth for others.
-Optimized with persistent HTTP connection pooling and in-memory TTL user caching.
+Optimized with persistent HTTP connection pooling, in-process DB lookup,
+in-flight deduplication, and bounded TTL caching.
 """
+import asyncio
 import os
 import time
 from typing import Dict, Optional, Union
@@ -14,11 +16,29 @@ from litellm.proxy._types import UserAPIKeyAuth
 # Get master key from environment
 MASTER_KEY = os.environ.get("LITELLM_MASTER_KEY", "")
 LITELLM_BASE_URL = os.environ.get("LITELLM_BASE_URL", "http://localhost:4000")
+DEFAULT_END_USER_BUDGET_ID = "public_ai_free"
 
 # In-memory TTL cache for verified end-users: user_id -> expiry_timestamp
 _USER_CACHE: Dict[str, float] = {}
 _CACHE_TTL_SECONDS = 3600  # 1 hour TTL
 _CACHE_MAX_ENTRIES = 10000
+
+# Short negative backoff cache for users whose check/create failed, preventing
+# repeated per-request lookup/create storms for unprovisionable IDs or transient
+# DB/API outages while recovering automatically after expiry.
+_FAILED_USER_CACHE: Dict[str, float] = {}
+_FAILURE_BACKOFF_SECONDS = 60  # 1 minute backoff
+
+# Per-user in-flight deduplication so concurrent requests on the same pod do not
+# issue duplicate lookups or race each other on POST /customer/new.
+_INFLIGHT_PROVISIONS: Dict[str, asyncio.Future] = {}
+
+# Bounded timeout for optional in-process Prisma existence checks.
+_DB_LOOKUP_TIMEOUT_SECONDS = 2.0
+
+# LiteLLM v1.98+/v1.104+ returns HTTP 404 (type="not_found") from GET /customer/info
+# when an end-user row does not exist; older releases returned HTTP 400.
+_MISSING_CUSTOMER_STATUS_CODES = frozenset({400, 404})
 
 # Shared persistent async HTTP client
 _http_client: Optional[httpx.AsyncClient] = None
@@ -35,86 +55,204 @@ def _get_http_client() -> httpx.AsyncClient:
     return _http_client
 
 
-def _is_user_cached(user_id: str) -> bool:
-    """Check if user budget is already verified in cache and not expired."""
+def _is_entry_active(cache: Dict[str, float], user_id: str) -> bool:
+    """Return True if user_id is present in cache and unexpired."""
     now = time.monotonic()
-    expiry = _USER_CACHE.get(user_id)
+    expiry = cache.get(user_id)
     if expiry is not None:
         if now < expiry:
             return True
         # Expired
-        _USER_CACHE.pop(user_id, None)
+        cache.pop(user_id, None)
     return False
 
 
-def _cache_user(user_id: str):
-    """Cache verified user with TTL and enforce max cache size."""
+def _put_cache_entry(
+    cache: Dict[str, float], user_id: str, ttl_seconds: float
+) -> None:
+    """Insert user_id with TTL and enforce _CACHE_MAX_ENTRIES bound."""
     now = time.monotonic()
-    if len(_USER_CACHE) >= _CACHE_MAX_ENTRIES:
+    if len(cache) >= _CACHE_MAX_ENTRIES:
         # Prune expired entries
-        expired = [uid for uid, exp in _USER_CACHE.items() if exp <= now]
+        expired = [uid for uid, exp in cache.items() if exp <= now]
         for uid in expired:
-            _USER_CACHE.pop(uid, None)
+            cache.pop(uid, None)
         # If still over limit, drop oldest entries
-        if len(_USER_CACHE) >= _CACHE_MAX_ENTRIES:
-            oldest_keys = list(_USER_CACHE.keys())[:1000]
+        if len(cache) >= _CACHE_MAX_ENTRIES:
+            oldest_keys = list(cache.keys())[:1000]
             for uid in oldest_keys:
-                _USER_CACHE.pop(uid, None)
-    _USER_CACHE[user_id] = now + _CACHE_TTL_SECONDS
+                cache.pop(uid, None)
+    cache[user_id] = now + ttl_seconds
 
 
-async def ensure_end_user_with_budget(user_id: str, user_email: str = "") -> bool:
-    """Check if customer exists, create with budget if they don't (cached)."""
-    if _is_user_cached(user_id):
+def _is_user_cached(user_id: str) -> bool:
+    """Check if user budget is already verified in cache and not expired."""
+    return _is_entry_active(_USER_CACHE, user_id)
+
+
+def _cache_user(user_id: str) -> None:
+    """Cache verified user with TTL and enforce max cache size."""
+    _FAILED_USER_CACHE.pop(user_id, None)
+    _put_cache_entry(_USER_CACHE, user_id, _CACHE_TTL_SECONDS)
+
+
+def _is_user_in_failure_backoff(user_id: str) -> bool:
+    """Check if a recently failed lookup/provision attempt is still in backoff."""
+    return _is_entry_active(_FAILED_USER_CACHE, user_id)
+
+
+def _cache_failed_user(user_id: str) -> None:
+    """Briefly cache failed provisioning attempts to prevent retry storms."""
+    _put_cache_entry(_FAILED_USER_CACHE, user_id, _FAILURE_BACKOFF_SECONDS)
+
+
+def _is_already_exists_response(status_code: int, response_text: str) -> bool:
+    """Return True when /customer/new reports the customer was created concurrently."""
+    if status_code == 409:
         return True
+    if status_code == 400:
+        lowered = response_text.lower()
+        return "already exists" in lowered or "unique constraint" in lowered
+    return False
+
+
+async def _check_customer_exists_in_db(user_id: str) -> Optional[bool]:
+    """Check LiteLLM_EndUserTable directly via in-process prisma_client when available.
+
+    Returns True if the customer row exists, False if missing, or None if the
+    in-process DB client is unavailable/unusable so the caller falls back to
+    GET /customer/info.
+
+    Direct lookup avoids a loopback HTTP round-trip on cache misses and prevents
+    LiteLLM's /customer/info handler from logging ERROR tracebacks on every
+    brand-new user (customer_endpoints.py + utils.py).
+    """
+    try:
+        from litellm.proxy.proxy_server import prisma_client
+    except Exception:
+        return None
+
+    if prisma_client is None:
+        return None
 
     try:
-        client = _get_http_client()
-        # First check if customer already exists
-        info_response = await client.get(
-            f"{LITELLM_BASE_URL}/customer/info",
-            headers={
-                "Authorization": f"Bearer {MASTER_KEY}",
-            },
-            params={"end_user_id": user_id},
+        db = getattr(prisma_client, "db", None)
+        table = getattr(db, "litellm_endusertable", None)
+        lookup = getattr(table, "find_unique", None) or getattr(
+            table, "find_first", None
         )
+        if not callable(lookup):
+            return None
 
-        if info_response.status_code == 200:
+        row = await asyncio.wait_for(
+            lookup(where={"user_id": user_id}),
+            timeout=_DB_LOOKUP_TIMEOUT_SECONDS,
+        )
+        return row is not None
+    except Exception as e:
+        print(
+            f"⚠️ In-process customer lookup failed for {user_id}, falling back to HTTP: {e}"
+        )
+        return None
+
+
+async def _ensure_end_user_with_budget_uncached(
+    user_id: str, user_email: str = ""
+) -> bool:
+    """Check if customer exists, create with default budget if they don't."""
+    try:
+        exists = await _check_customer_exists_in_db(user_id)
+        if exists is True:
             _cache_user(user_id)
             return True
-        elif info_response.status_code == 400:
-            print(f"📝 Customer {user_id} doesn't exist, creating with budget...")
-            # Customer doesn't exist, create them with budget
-            create_response = await client.post(
-                f"{LITELLM_BASE_URL}/customer/new",
+
+        client = _get_http_client()
+
+        if exists is None:
+            # In-process DB lookup unavailable; fall back to HTTP /customer/info
+            info_response = await client.get(
+                f"{LITELLM_BASE_URL}/customer/info",
                 headers={
                     "Authorization": f"Bearer {MASTER_KEY}",
-                    "Content-Type": "application/json",
                 },
-                json={
-                    "user_id": user_id,
-                    "budget_id": "public_ai_free",
-                },
+                params={"end_user_id": user_id},
             )
 
-            if create_response.status_code in [200, 201]:
-                print(f"✅ Created customer with budget: {user_id}")
+            if info_response.status_code == 200:
                 _cache_user(user_id)
                 return True
-            else:
+            if info_response.status_code not in _MISSING_CUSTOMER_STATUS_CODES:
                 print(
-                    f"⚠️ Failed to create customer {user_id}: {create_response.status_code} - {create_response.text}"
+                    f"⚠️ Error checking customer {user_id}: {info_response.status_code} - {info_response.text}"
                 )
+                _cache_failed_user(user_id)
                 return False
-        else:
-            print(
-                f"⚠️ Error checking customer {user_id}: {info_response.status_code} - {info_response.text}"
-            )
-            return False
+
+        print(f"📝 Customer {user_id} doesn't exist, creating with budget...")
+        # Customer doesn't exist, create them with budget via public API so
+        # LiteLLM validates and invalidates auth/end-user caches across replicas.
+        create_response = await client.post(
+            f"{LITELLM_BASE_URL}/customer/new",
+            headers={
+                "Authorization": f"Bearer {MASTER_KEY}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "user_id": user_id,
+                "budget_id": DEFAULT_END_USER_BUDGET_ID,
+            },
+        )
+
+        if create_response.status_code in (200, 201):
+            print(f"✅ Created customer with budget: {user_id}")
+            _cache_user(user_id)
+            return True
+
+        if _is_already_exists_response(
+            create_response.status_code, create_response.text
+        ):
+            _cache_user(user_id)
+            return True
+
+        print(
+            f"⚠️ Failed to create customer {user_id}: {create_response.status_code} - {create_response.text}"
+        )
+        _cache_failed_user(user_id)
+        return False
 
     except Exception as e:
         print(f"❌ Error ensuring customer exists: {str(e)}")
+        _cache_failed_user(user_id)
         return False
+
+
+async def ensure_end_user_with_budget(user_id: str, user_email: str = "") -> bool:
+    """Check if customer exists, create with budget if they don't (cached & deduplicated)."""
+    if _is_user_cached(user_id):
+        return True
+    if _is_user_in_failure_backoff(user_id):
+        return False
+
+    loop = asyncio.get_running_loop()
+    inflight = _INFLIGHT_PROVISIONS.get(user_id)
+    if inflight is not None and not inflight.done() and inflight.get_loop() is loop:
+        return await asyncio.shield(inflight)
+
+    future: asyncio.Future = loop.create_future()
+    _INFLIGHT_PROVISIONS[user_id] = future
+    try:
+        result = await _ensure_end_user_with_budget_uncached(user_id, user_email)
+    except BaseException:
+        if not future.done():
+            future.set_result(False)
+        raise
+    else:
+        if not future.done():
+            future.set_result(result)
+        return result
+    finally:
+        if _INFLIGHT_PROVISIONS.get(user_id) is future:
+            _INFLIGHT_PROVISIONS.pop(user_id, None)
 
 
 async def user_api_key_auth(
@@ -135,15 +273,19 @@ async def user_api_key_auth(
             # Not a completion request, skip custom auth
             return api_key
 
+        # Never provision customers on unauthenticated requests with missing API keys
+        if not api_key or not str(api_key).strip():
+            return api_key
+
         # Extract user info using .lower() for reliable header parsing
         headers_lower = {k.lower(): v for k, v in request.headers.items()}
 
         # Check for OpenWebUI headers
-        openwebui_user_id = headers_lower.get("x-openwebui-user-id")
+        openwebui_user_id = (headers_lower.get("x-openwebui-user-id") or "").strip()
         openwebui_user_email = headers_lower.get("x-openwebui-user-email", "")
 
         # Check for Zuplo headers
-        zuplo_user_id = headers_lower.get("x-zuplo-user-id")
+        zuplo_user_id = (headers_lower.get("x-zuplo-user-id") or "").strip()
         zuplo_user_email = headers_lower.get("x-zuplo-user-email", "")
 
         # Determine user_id and email
