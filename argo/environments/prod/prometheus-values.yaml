@@ -39,7 +39,7 @@ server:
   resources:
     requests:
       cpu: 100m
-      memory: 2560Mi
+      memory: 2Gi
     limits:
       cpu: 1000m
       memory: 4Gi
