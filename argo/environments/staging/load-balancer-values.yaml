@@ -3,3 +3,10 @@ aws-load-balancer-controller:
   region: us-east-1
   serviceAccount:
     annotations: {}
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 192Mi

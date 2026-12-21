@@ -5,11 +5,11 @@ mongodb-operator:
       - mongodbcommunity
     resources:
       requests:
-        cpu: 50m
-        memory: 128Mi
+        cpu: 15m
+        memory: 64Mi
       limits:
-        cpu: 500m
-        memory: 512Mi
+        cpu: 200m
+        memory: 192Mi
 
 clickhouse-operator:
   webhook:
@@ -21,8 +21,8 @@ clickhouse-operator:
   manager:
     resources:
       requests:
-        cpu: 50m
-        memory: 128Mi
+        cpu: 15m
+        memory: 64Mi
       limits:
-        cpu: 500m
-        memory: 512Mi
+        cpu: 200m
+        memory: 192Mi

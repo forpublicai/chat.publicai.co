@@ -17,10 +17,10 @@ server:
   resources:
     requests:
       cpu: 100m
-      memory: 768Mi
-    limits:
-      cpu: 500m
       memory: 1536Mi
+    limits:
+      cpu: 1000m
+      memory: 2Gi
   persistentVolume:
     enabled: true
     size: 10Gi
@@ -81,3 +81,30 @@ extraScrapeConfigs: |
 configmapReload:
   prometheus:
     enabled: false
+
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 15m
+      memory: 64Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+
+prometheus-pushgateway:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 24Mi
+    limits:
+      cpu: 50m
+      memory: 64Mi

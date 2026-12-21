@@ -13,6 +13,13 @@ app:
   databaseName: listmonk
   dbSslMode: require
   publicUrl: "https://mail.ai-staging.chat"
+  resources:
+    requests:
+      cpu: "25m"
+      memory: "64Mi"
+    limits:
+      cpu: "250m"
+      memory: "192Mi"
 
 secrets:
   manualSecretsName: "staging/aichat/listmonk/manual-secrets"

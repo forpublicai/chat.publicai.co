@@ -20,10 +20,10 @@ open-webui:
         endpointUrl: "https://s3.us-east-1.amazonaws.com"
     resources:
       requests:
-        memory: "4Gi"
-        cpu: "500m"
+        memory: "1Gi"
+        cpu: "100m"
       limits:
-        memory: "5Gi"
+        memory: "2Gi"
         cpu: "1000m"
     otel:
       enabled: true
@@ -63,6 +63,13 @@ open-webui:
 
 tika:
   enabled: true
+  resources:
+    requests:
+      memory: "768Mi"
+      cpu: "50m"
+    limits:
+      memory: "2Gi"
+      cpu: "1000m"
   otel:
     enabled: true
     serviceName: "tika"
@@ -70,6 +77,14 @@ tika:
 
 searxng:
   enabled: true
+  searxng:
+    resources:
+      requests:
+        memory: "128Mi"
+        cpu: "25m"
+      limits:
+        memory: "256Mi"
+        cpu: "200m"
   metrics:
     enabled: true
     password: "pai-stg-searxng-metrics-4a8c"

@@ -41,8 +41,8 @@ web:
   maxThreads: "5"
   resources:
     requests:
-      cpu: "200m"
-      memory: "768Mi"
+      cpu: "50m"
+      memory: "896Mi"
     limits:
       cpu: "1000m"
       memory: "1536Mi"
@@ -52,8 +52,8 @@ worker:
   sidekiqConcurrency: "5"
   resources:
     requests:
-      cpu: "150m"
-      memory: "512Mi"
+      cpu: "50m"
+      memory: "640Mi"
     limits:
       cpu: "1000m"
       memory: "1536Mi"

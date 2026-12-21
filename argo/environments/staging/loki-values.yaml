@@ -30,21 +30,37 @@ singleBinary:
   replicas: 1
   resources:
     requests:
-      cpu: 100m
-      memory: 512Mi
+      cpu: 50m
+      memory: 320Mi
     limits:
       cpu: 500m
-      memory: 1Gi
+      memory: 768Mi
   persistence:
     enabled: true
     storageClass: gp3-sc
     size: 10Gi
+sidecar:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 96Mi
+    limits:
+      cpu: 100m
+      memory: 192Mi
+memcachedExporter:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 24Mi
+    limits:
+      cpu: 50m
+      memory: 64Mi
 chunksCache:
   allocatedMemory: 512
-  allocatedCPU: 100m
+  allocatedCPU: 25m
 resultsCache:
-  allocatedMemory: 256
-  allocatedCPU: 100m
+  allocatedMemory: 64
+  allocatedCPU: 25m
 gateway:
   enabled: false
 lokiCanary:

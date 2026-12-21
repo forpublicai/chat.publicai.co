@@ -15,11 +15,11 @@ deploymentStrategy:
   type: Recreate
 resources:
   requests:
-    cpu: 100m
-    memory: 256Mi
+    cpu: 25m
+    memory: 192Mi
   limits:
-    cpu: 500m
-    memory: 512Mi
+    cpu: 250m
+    memory: 384Mi
 envValueFrom:
   PROMETHEUS_ADMIN_USER:
     secretKeyRef:
@@ -107,6 +107,13 @@ dashboards:
       datasource: Prometheus
 
 sidecar:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 96Mi
+    limits:
+      cpu: 100m
+      memory: 192Mi
   dashboards:
     enabled: true
     label: grafana_dashboard

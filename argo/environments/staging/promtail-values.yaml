@@ -4,8 +4,8 @@ config:
     - url: http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push
 resources:
   requests:
-    cpu: 50m
-    memory: 64Mi
+    cpu: 25m
+    memory: 80Mi
   limits:
     cpu: 200m
     memory: 256Mi

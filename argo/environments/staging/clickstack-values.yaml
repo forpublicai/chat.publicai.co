@@ -301,8 +301,8 @@ clickstack:
             key: TOKEN_ENCRYPTION_KEY
     resources:
       requests:
-        cpu: 200m
-        memory: 512Mi
+        cpu: 100m
+        memory: 768Mi
       limits:
         cpu: 1000m
         memory: 1536Mi
@@ -324,6 +324,13 @@ clickstack:
   dashboards:
     enabled: true
     namespaces: []
+    resources:
+      requests:
+        cpu: 15m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
     configMaps:
       health-check.json: |
         {
@@ -4338,11 +4345,19 @@ mongodb:
               - name: mongod
                 resources:
                   requests:
-                    cpu: 100m
-                    memory: 512Mi
+                    cpu: 25m
+                    memory: 384Mi
                   limits:
-                    cpu: 500m
-                    memory: 1Gi
+                    cpu: 250m
+                    memory: 768Mi
+              - name: mongodb-agent
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 96Mi
+                  limits:
+                    cpu: 250m
+                    memory: 256Mi
         volumeClaimTemplates:
           - metadata:
               name: data-volume
@@ -4376,10 +4391,10 @@ clickhouse:
           tag: "26.8.51.4-alpine"
         resources:
           requests:
-            cpu: 100m
+            cpu: 50m
             memory: 256Mi
           limits:
-            cpu: 500m
+            cpu: 250m
             memory: 512Mi
       replicas: 1
       dataVolumeClaimSpec:
@@ -4397,12 +4412,13 @@ clickhouse:
           tag: "26.8.51.4-alpine"
         # Guaranteed QoS (requests == limits) so Karpenter schedules ClickHouse on an >=8Gi node
         # instead of a 3.70GiB c6a.large where memory_worker_dynamic_hard_limit collapses to ~1.50GiB.
+        # 1500m CPU eliminates 31.8% CFS throttling (P95 810m, P99 1004m, max 1487m) while fitting on m5a.large.
         resources:
           requests:
-            cpu: 1000m
+            cpu: 1500m
             memory: 4Gi
           limits:
-            cpu: 1000m
+            cpu: 1500m
             memory: 4Gi
       replicas: 1
       shards: 1
@@ -4461,11 +4477,11 @@ otel-collector:
           key: LITELLM_MASTER_KEY
   resources:
     requests:
-      cpu: 150m
-      memory: 512Mi
+      cpu: 75m
+      memory: 384Mi
     limits:
-      cpu: 1000m
-      memory: 1536Mi
+      cpu: 500m
+      memory: 1Gi
 
 # Additional Kubernetes manifests:
 # 1. ClusterRole & ClusterRoleBinding for K8s events, cluster state metrics, and pod log enrichment
@@ -5872,7 +5888,7 @@ additionalManifests:
                 periodSeconds: 10
               resources:
                 requests:
-                  cpu: 50m
+                  cpu: 25m
                   memory: 128Mi
                 limits:
                   cpu: 300m
