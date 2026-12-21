@@ -2,14 +2,35 @@
 alertmanager:
   enabled: false
 
-pushgateway:
-  enabled: false
+# Note: chart 29.17.0 uses hyphenated subchart keys (prometheus-pushgateway,
+# kube-state-metrics, prometheus-node-exporter); these pods are active and
+# scraped via kubernetes-service-endpoints, so we size them explicitly here.
+prometheus-pushgateway:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
 
-kubeStateMetrics:
-  enabled: false
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 100m
+      memory: 256Mi
 
-nodeExporter:
-  enabled: false
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
 
 server:
   enableConfigReloader: false
@@ -18,10 +39,10 @@ server:
   resources:
     requests:
       cpu: 100m
-      memory: 1536Mi
+      memory: 2560Mi
     limits:
       cpu: 1000m
-      memory: 3Gi
+      memory: 4Gi
   persistentVolume:
     enabled: true
     size: 50Gi

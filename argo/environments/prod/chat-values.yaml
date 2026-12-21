@@ -40,7 +40,7 @@ open-webui:
         failureThreshold: 5
     resources:
       requests:
-        memory: "3Gi"
+        memory: "2Gi"
         cpu: "250m"
       limits:
         memory: "6Gi"
@@ -95,15 +95,14 @@ tika:
     enabled: true
     serviceName: "tika"
     endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
-  tika:
-    javaOpts: "-Xms256m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
-    resources:
-      requests:
-        memory: "512Mi"
-        cpu: "100m"
-      limits:
-        memory: "2Gi"
-        cpu: "1000m"
+  javaOpts: "-Xms256m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+  resources:
+    requests:
+      memory: "1Gi"
+      cpu: "150m"
+    limits:
+      memory: "2Gi"
+      cpu: "1500m"
 
 searxng:
   metrics:
