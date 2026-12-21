@@ -182,6 +182,14 @@ data:
       {{- else }}
       require_auth_for_metrics_endpoint: true
       {{- end }}
+      {{- if and .Values.config.litellm_settings (hasKey .Values.config.litellm_settings "prometheus_exclude_labels") .Values.config.litellm_settings.prometheus_exclude_labels }}
+      {{- $excludeLabels := compact .Values.config.litellm_settings.prometheus_exclude_labels }}
+      {{- if $excludeLabels }}
+      # Must precede `callbacks` so LiteLLM sets litellm.prometheus_exclude_labels before PrometheusLogger initializes.
+      prometheus_exclude_labels:
+        {{- toYaml $excludeLabels | nindent 8 }}
+      {{- end }}
+      {{- end }}
       {{- if and .Values.otel .Values.otel.enabled .Values.otel.captureMessageContent }}
       turn_off_message_logging: false
       {{- else if or (and .Values.otel .Values.otel.enabled) (and .Values.config.litellm_settings (hasKey .Values.config.litellm_settings "turn_off_message_logging") .Values.config.litellm_settings.turn_off_message_logging) }}
