@@ -139,6 +139,7 @@ class PlatformE2EUnitTests(unittest.TestCase):
 
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path.endswith("/messages"):
+                self.assertEqual(request.url.params.get("include_spam"), "true")
                 return httpx.Response(
                     200,
                     json={
@@ -154,6 +155,7 @@ class PlatformE2EUnitTests(unittest.TestCase):
                                 "message_id": "msg_target",
                                 "to": [f"Public AI <{target}>"],
                                 "subject": "Verify your email",
+                                "labels": ["spam"],
                                 "timestamp": "2026-12-07T10:00:10Z",
                             },
                         ],

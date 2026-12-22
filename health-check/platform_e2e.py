@@ -528,7 +528,11 @@ def poll_agentmail_for_verification_url(
     rejected_ids: set[str] = set()
 
     while time.monotonic() < deadline:
-        resp = client.get(list_url, headers=headers, params={"limit": 25})
+        resp = client.get(
+            list_url,
+            headers=headers,
+            params={"limit": 25, "include_spam": "true"},
+        )
         if resp.status_code >= 400:
             raise RuntimeError(
                 f"AgentMail list messages failed (HTTP {resp.status_code}): {resp.text[:240]}"
