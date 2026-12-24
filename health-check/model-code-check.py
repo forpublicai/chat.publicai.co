@@ -107,6 +107,8 @@ class ModelCodeChecker:
         self.configmap_yaml_path = os.path.join(self.litellm_chart_dir, "templates/configmap.yaml")
         self.lago_callback_path = os.path.join(self.litellm_chart_dir, "custom_lago_callback.py")
         self.lago_catalog_path = os.path.join(self.repo_root, "charts/platform/lago-catalog.yaml")
+        self.platform_values_path = os.path.join(self.repo_root, "charts/platform/values.yaml")
+        self.argo_environments_dir = os.path.join(self.repo_root, "argo/environments")
 
         self.issues: List[ValidationIssue] = []
 
@@ -186,7 +188,10 @@ class ModelCodeChecker:
         self._validate_lago_normalization()
         self._validate_lago_catalog_and_pricing()
 
-        # Step 7: Check for orphaned secrets or mappings
+        # Step 7: Validate Platform E2E configured test model against active API chat models
+        self._validate_platform_e2e_test_model(target_env)
+
+        # Step 8: Check for orphaned secrets or mappings
         self._check_orphaned_configs()
 
         has_errors = any(i.severity == "ERROR" for i in self.issues)
@@ -1107,6 +1112,135 @@ class ModelCodeChecker:
                 f"Model '{inactive_model}' has pricing defined in Lago catalog, but is not currently active in LiteLLM models",
                 self.lago_catalog_path,
             )
+
+    _NON_CHAT_MODEL_TOKENS = ("embed", "rerank", "whisper", "tts", "moderation", "image", "audio")
+    _NON_CHAT_MODEL_MODES = {"embedding", "rerank", "audio_transcription", "audio_speech", "image_generation"}
+
+    def _validate_e2e_model_for_env(self, model_name: str, env: str, source_path: str):
+        """Validate that a single Platform E2E testModel is active, API-accessible, and chat-capable in `env`."""
+        cleaned = (model_name or "").strip()
+        if not cleaned:
+            self.add_issue(
+                "ERROR",
+                "Platform E2E",
+                f"healthcheck.platformE2E.testModel is empty for environment '{env}'",
+                source_path,
+                "Set healthcheck.platformE2E.testModel to an active API chat model (e.g. 'swiss-ai/apertus-v1.5-70b')",
+            )
+            return
+
+        env_entries = [
+            m
+            for m in self.active_models
+            if not m.get("environments") or env in m.get("environments", [])
+        ]
+        matching = [m for m in env_entries if m.get("model_name") == cleaned]
+
+        def _is_chat_capable(entry: Dict[str, Any]) -> bool:
+            info = entry.get("model_info") or {}
+            mode = str(info.get("mode") or "chat").strip().lower()
+            if mode in self._NON_CHAT_MODEL_MODES:
+                return False
+            low = str(entry.get("model_name") or "").lower()
+            return not any(tok in low for tok in self._NON_CHAT_MODEL_TOKENS)
+
+        active_api_chat_models = sorted(
+            {
+                m["model_name"]
+                for m in env_entries
+                if "api" in ((m.get("model_info") or {}).get("access_groups") or [])
+                and _is_chat_capable(m)
+            }
+        )
+
+        if not matching:
+            close = difflib.get_close_matches(cleaned, active_api_chat_models, n=1)
+            hint = f" Did you mean '{close[0]}'?" if close else ""
+            suggestion = (
+                f"Update healthcheck.platformE2E.testModel to an active '{env}' API chat model"
+                + (f" (e.g. '{close[0]}')" if close else (f" (e.g. '{active_api_chat_models[0]}')" if active_api_chat_models else ""))
+            )
+            self.add_issue(
+                "ERROR",
+                "Platform E2E",
+                f"Configured Platform E2E testModel '{cleaned}' is not an active LiteLLM model in '{env}'.{hint}",
+                source_path,
+                suggestion,
+            )
+            return
+
+        api_matching = [
+            m
+            for m in matching
+            if "api" in ((m.get("model_info") or {}).get("access_groups") or [])
+        ]
+        if not api_matching:
+            self.add_issue(
+                "ERROR",
+                "Platform E2E",
+                f"Configured Platform E2E testModel '{cleaned}' is active in '{env}' but does not include 'api' in model_info.access_groups",
+                source_path,
+                "Choose a model with 'api' in access_groups (visible to developer API keys via /v1/models)",
+            )
+            return
+
+        if not any(_is_chat_capable(m) for m in api_matching):
+            self.add_issue(
+                "ERROR",
+                "Platform E2E",
+                f"Configured Platform E2E testModel '{cleaned}' in '{env}' is not chat-capable for /v1/chat/completions",
+                source_path,
+                "Choose a chat-capable model with 'api' in access_groups",
+            )
+
+    def _validate_platform_e2e_test_model(self, target_env: Optional[str] = None):
+        """Ensure healthcheck.platformE2E.testModel points to an active, API-accessible chat model."""
+        if not os.path.isfile(self.platform_values_path):
+            return
+
+        try:
+            with open(self.platform_values_path, "r") as f:
+                base_vals = yaml.safe_load(f) or {}
+        except Exception as e:
+            self.add_issue(
+                "WARNING",
+                "Platform E2E",
+                f"Could not parse platform values.yaml to verify platformE2E.testModel: {e}",
+                self.platform_values_path,
+            )
+            return
+
+        base_e2e = ((base_vals.get("healthcheck") or {}).get("platformE2E") or {})
+        base_enabled = bool(base_e2e.get("enabled", False))
+        base_model = str(base_e2e.get("testModel") or "").strip()
+
+        envs_to_check = [target_env] if target_env else ["prod", "staging"]
+        for env in envs_to_check:
+            env_values_path = os.path.join(self.argo_environments_dir, env, "platform-values.yaml")
+            env_e2e: Dict[str, Any] = {}
+            if os.path.isfile(env_values_path):
+                try:
+                    with open(env_values_path, "r") as f:
+                        env_vals = yaml.safe_load(f) or {}
+                    env_e2e = ((env_vals.get("healthcheck") or {}).get("platformE2E") or {})
+                except Exception as e:
+                    self.add_issue(
+                        "WARNING",
+                        "Platform E2E",
+                        f"Could not parse {env} platform-values.yaml to verify platformE2E.testModel: {e}",
+                        env_values_path,
+                    )
+                    continue
+
+            env_enabled = bool(env_e2e.get("enabled", base_enabled))
+            env_override = str(env_e2e.get("testModel") or "").strip()
+
+            # Validate whenever E2E is enabled for this env, an explicit env override is set,
+            # or for prod against the chart default so retiring the default model is always caught.
+            if env_enabled or env_override or (env == "prod" and base_model):
+                effective_model = env_override or base_model
+                source_path = env_values_path if env_override else self.platform_values_path
+                self._validate_e2e_model_for_env(effective_model, env, source_path)
 
     def _check_orphaned_configs(self):
         """Identifies unused secrets to keep the codebase clean."""

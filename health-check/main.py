@@ -48,7 +48,7 @@ handler = logging.StreamHandler(sys.stdout)
 handler.setFormatter(JsonFormatter())
 logger.addHandler(handler)
 
-def log_check_results(check_type, results, last_error, default_api_base=None):
+def log_check_results(check_type, results, last_error, default_api_base=None, extra_summary=None):
     """
     Log results:
     - Emits exactly one structured JSON ERROR log line for each failed endpoint.
@@ -81,26 +81,32 @@ def log_check_results(check_type, results, last_error, default_api_base=None):
                     f"Health check endpoint failed for {model_name or check_type}",
                     extra=extra_payload
                 )
+            summary_extra = {
+                "type": check_type,
+                "status": "failed",
+                "total": len(active_results),
+                "passed": passed_count,
+                "failed": len(failed_items),
+            }
+            if extra_summary:
+                summary_extra.update(extra_summary)
             logger.info(
                 f"{check_type} health check finished with failures ({passed_count}/{len(active_results)} passed)",
-                extra={
-                    "type": check_type,
-                    "status": "failed",
-                    "total": len(active_results),
-                    "passed": passed_count,
-                    "failed": len(failed_items)
-                }
+                extra=summary_extra,
             )
         else:
+            summary_extra = {
+                "type": check_type,
+                "status": "success",
+                "total": len(active_results),
+                "passed": passed_count,
+                "failed": 0,
+            }
+            if extra_summary:
+                summary_extra.update(extra_summary)
             logger.info(
                 f"{check_type} health check completed successfully ({passed_count}/{len(active_results)} passed)",
-                extra={
-                    "type": check_type,
-                    "status": "success",
-                    "total": len(active_results),
-                    "passed": passed_count,
-                    "failed": 0
-                }
+                extra=summary_extra,
             )
     elif last_error:
         extra_payload = {
@@ -250,6 +256,7 @@ platform_e2e_last_error = None
 platform_e2e_total_duration_seconds = None
 platform_e2e_core_success = True
 platform_e2e_cleanup_success = True
+platform_e2e_chosen_model = None
 
 # Consecutive failure streak tracking per layer and model key
 failure_streaks = {
@@ -528,6 +535,7 @@ def run_zuplo_check(max_retries=None, retry_delay_seconds=None, sleep_fn=time.sl
 def run_platform_e2e_check():
     global platform_e2e_results, platform_e2e_last_run_timestamp, platform_e2e_last_error
     global platform_e2e_total_duration_seconds, platform_e2e_core_success, platform_e2e_cleanup_success
+    global platform_e2e_chosen_model
 
     e2e_script = "/app/platform_e2e.py"
     if not os.path.exists(e2e_script):
@@ -546,19 +554,27 @@ def run_platform_e2e_check():
         stdout_data, stderr_data = proc.communicate(timeout=PLATFORM_E2E_TIMEOUT_SECONDS)
         try:
             data = json.loads(stdout_data)
+            chosen_model = data.get("chosen_model")
             with data_lock:
                 platform_e2e_results = data.get("results", [])
                 platform_e2e_last_run_timestamp = time.time()
                 platform_e2e_total_duration_seconds = data.get("total_duration_seconds")
                 platform_e2e_core_success = bool(data.get("core_success", data.get("success", False)))
                 platform_e2e_cleanup_success = bool(data.get("cleanup_success", True))
+                platform_e2e_chosen_model = chosen_model
                 update_failure_streaks("platform_e2e", platform_e2e_results, platform_e2e_last_run_timestamp)
                 error_obj = data.get("error")
                 if error_obj:
                     platform_e2e_last_error = error_obj.get("message")
                 else:
                     platform_e2e_last_error = None
-            log_check_results("platform-e2e", platform_e2e_results, platform_e2e_last_error, default_api_base=default_url)
+            log_check_results(
+                "platform-e2e",
+                platform_e2e_results,
+                platform_e2e_last_error,
+                default_api_base=default_url,
+                extra_summary={"chosen_model": chosen_model} if chosen_model else None,
+            )
         except json.JSONDecodeError:
             with data_lock:
                 platform_e2e_results = []
@@ -566,6 +582,7 @@ def run_platform_e2e_check():
                 platform_e2e_total_duration_seconds = None
                 platform_e2e_core_success = False
                 platform_e2e_cleanup_success = False
+                platform_e2e_chosen_model = None
                 platform_e2e_last_error = (
                     f"Invalid JSON output from platform_e2e.py. "
                     f"Stdout: {stdout_data[:400]} Stderr: {stderr_data[:400]}"
@@ -584,6 +601,7 @@ def run_platform_e2e_check():
             platform_e2e_total_duration_seconds = float(PLATFORM_E2E_TIMEOUT_SECONDS)
             platform_e2e_core_success = False
             platform_e2e_cleanup_success = False
+            platform_e2e_chosen_model = None
             platform_e2e_last_error = f"Platform E2E health check timed out after {PLATFORM_E2E_TIMEOUT_SECONDS}s"
         log_check_results("platform-e2e", [], platform_e2e_last_error, default_api_base=default_url)
     except Exception as e:
@@ -593,6 +611,7 @@ def run_platform_e2e_check():
             platform_e2e_total_duration_seconds = None
             platform_e2e_core_success = False
             platform_e2e_cleanup_success = False
+            platform_e2e_chosen_model = None
             platform_e2e_last_error = f"Exception running platform_e2e.py: {e}"
         log_check_results("platform-e2e", [], platform_e2e_last_error, default_api_base=default_url)
 
@@ -834,6 +853,7 @@ class MetricsHandler(BaseHTTPRequestHandler):
                             "total_duration_seconds": platform_e2e_total_duration_seconds,
                             "core_success": platform_e2e_core_success,
                             "cleanup_success": platform_e2e_cleanup_success,
+                            "chosen_model": platform_e2e_chosen_model,
                         },
                     )
                 payload = {
@@ -888,6 +908,7 @@ class MetricsHandler(BaseHTTPRequestHandler):
                         "total_duration_seconds": platform_e2e_total_duration_seconds,
                         "core_success": platform_e2e_core_success,
                         "cleanup_success": platform_e2e_cleanup_success,
+                        "chosen_model": platform_e2e_chosen_model,
                         "success": platform_e2e_last_error is None,
                     }
             self.wfile.write(json.dumps(status, indent=2).encode("utf-8"))

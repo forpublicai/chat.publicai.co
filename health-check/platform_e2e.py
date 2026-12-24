@@ -54,6 +54,7 @@ _URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+")
 _WALLET_PRIMARY_USD_RE = re.compile(r"\$(-?\d+(?:\.\d{1,2})?)\s*USD\b", re.IGNORECASE)
 _WALLET_REMAINING_RE = re.compile(r"Remaining\s+balance:\s*\$(-?\d+(?:\.\d{1,2})?)", re.IGNORECASE)
 _NON_CHAT_TOKENS = ("embed", "rerank", "whisper", "tts", "moderation", "image", "audio")
+DEFAULT_TEST_MODEL = "swiss-ai/apertus-v1.5-70b"
 
 
 def load_env(env_path: str, verbose: bool = False) -> None:
@@ -243,12 +244,26 @@ def extract_api_key_artifacts(payload: Any) -> tuple[str | None, str | None, str
     return found_key, found_uuid, found_sub
 
 
-def select_chat_model(model_ids: list[str], preferred_model: str) -> str:
-    """Pick preferred_model if listed, otherwise first chat-capable model ID."""
+def select_chat_model(model_ids: list[str], preferred_model: str | None) -> str:
+    """Select the chat model for /v1/chat/completions.
+
+    When ``preferred_model`` is configured (non-empty), it must be present in
+    ``model_ids``; an absent configured model raises ``ValueError`` instead of
+    silently retargeting to a different model. Fallback to the first
+    chat-capable model is used only when ``preferred_model`` is unset/empty.
+    """
     if not model_ids:
         raise ValueError("Cannot select chat model from empty model list.")
-    if preferred_model and preferred_model in model_ids:
-        return preferred_model
+    preferred = (preferred_model or "").strip()
+    if preferred:
+        if preferred in model_ids:
+            return preferred
+        sample = ", ".join(model_ids[:3])
+        more = f" (+{len(model_ids) - 3} more)" if len(model_ids) > 3 else ""
+        raise ValueError(
+            f"Configured PLATFORM_E2E_TEST_MODEL '{preferred}' not in /v1/models "
+            f"({len(model_ids)} served: {sample}{more})"
+        )
     for mid in model_ids:
         low = mid.lower()
         if not any(tok in low for tok in _NON_CHAT_TOKENS):
@@ -399,7 +414,7 @@ class E2EConfig:
     agentmail_api_key: str = ""
     agentmail_api_base: str = "https://api.agentmail.to/v0"
     expected_balance_usd: float = 2.0
-    preferred_model: str = "swiss-ai/apertus-v1.5-8b"
+    preferred_model: str = DEFAULT_TEST_MODEL
     email_poll_timeout_seconds: float = 90.0
     email_poll_interval_seconds: float = 3.0
     lago_api_url: str = "https://lago-api.publicai.co"
@@ -444,6 +459,12 @@ class E2EConfig:
             or os.environ.get("ZP_DEVELOPER_API_KEY")
             or ""
         ).strip()
+        raw_model = (
+            model_override
+            if model_override is not None
+            else os.environ.get("PLATFORM_E2E_TEST_MODEL")
+        )
+        preferred_model = (raw_model or "").strip() or DEFAULT_TEST_MODEL
         return cls(
             base_url=(os.environ.get("PLATFORM_E2E_BASE_URL") or "https://platform.publicai.co").rstrip("/"),
             api_url=(os.environ.get("PLATFORM_E2E_API_URL") or "https://api.publicai.co").rstrip("/"),
@@ -451,11 +472,7 @@ class E2EConfig:
             agentmail_api_key=(os.environ.get("AGENTMAIL_API_KEY") or "").strip(),
             agentmail_api_base=(os.environ.get("AGENTMAIL_API_BASE") or "https://api.agentmail.to/v0").rstrip("/"),
             expected_balance_usd=float(os.environ.get("PLATFORM_E2E_EXPECTED_BALANCE_USD") or "2.0"),
-            preferred_model=(
-                model_override
-                or os.environ.get("PLATFORM_E2E_TEST_MODEL")
-                or "swiss-ai/apertus-v1.5-8b"
-            ).strip(),
+            preferred_model=preferred_model,
             email_poll_timeout_seconds=float(os.environ.get("PLATFORM_E2E_EMAIL_TIMEOUT_SECONDS") or "90"),
             email_poll_interval_seconds=float(os.environ.get("PLATFORM_E2E_EMAIL_POLL_SECONDS") or "3"),
             lago_api_url=(os.environ.get("LAGO_API_URL") or "https://lago-api.publicai.co").rstrip("/"),

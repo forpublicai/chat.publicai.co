@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import importlib.util
 import json
+import logging
 import os
+import pathlib
 import sys
 import unittest
+from unittest import mock
 
 import httpx
 
@@ -580,6 +584,176 @@ class PlatformE2EUnitTests(unittest.TestCase):
         self.assertIn("credits_ongoing_balance=0.00 USD != expected 2.00 USD", msg)
         self.assertIn("ui_balance=$0.00", msg)
         self.assertIn("reloads=", msg)
+
+    def test_select_chat_model_returns_preferred_when_present(self):
+        models = [
+            "BSC-LT/ALIA-40b-instruct",
+            "swiss-ai/apertus-8b-instruct",
+            "swiss-ai/apertus-v1.5-70b",
+        ]
+        self.assertEqual(
+            e2e.select_chat_model(models, "swiss-ai/apertus-v1.5-70b"),
+            "swiss-ai/apertus-v1.5-70b",
+        )
+        self.assertEqual(
+            e2e.select_chat_model(models, "  swiss-ai/apertus-v1.5-70b  "),
+            "swiss-ai/apertus-v1.5-70b",
+        )
+
+    def test_select_chat_model_fails_loudly_when_configured_model_absent(self):
+        models = [
+            "BSC-LT/ALIA-40b-instruct",
+            "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+            "swiss-ai/apertus-8b-instruct",
+            "swiss-ai/apertus-v1.5-70b",
+        ]
+        with self.assertRaises(ValueError) as ctx:
+            e2e.select_chat_model(models, "swiss-ai/apertus-v1.5-8b")
+        msg = str(ctx.exception)
+        self.assertIn("swiss-ai/apertus-v1.5-8b", msg)
+        self.assertIn("4 served", msg)
+        self.assertIn("PLATFORM_E2E_TEST_MODEL", msg)
+        self.assertIn("(+1 more)", msg)
+        # Ensure error fits cleanly inside status page error truncation (240 chars)
+        self.assertLessEqual(len(msg), 240)
+
+    def test_select_chat_model_falls_back_only_when_preferred_unset(self):
+        models = [
+            "Cohere/Cohere-embed-multilingual-v3.0",
+            "Cohere/rerank-v3.5",
+            "swiss-ai/apertus-v1.5-70b",
+        ]
+        self.assertEqual(e2e.select_chat_model(models, ""), "swiss-ai/apertus-v1.5-70b")
+        self.assertEqual(e2e.select_chat_model(models, "   "), "swiss-ai/apertus-v1.5-70b")
+        self.assertEqual(e2e.select_chat_model(models, None), "swiss-ai/apertus-v1.5-70b")
+
+        with self.assertRaises(ValueError):
+            e2e.select_chat_model([], "swiss-ai/apertus-v1.5-70b")
+
+    def test_e2e_config_default_and_model_overrides(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            cfg = e2e.E2EConfig.from_env()
+            self.assertEqual(cfg.preferred_model, "swiss-ai/apertus-v1.5-70b")
+
+        with mock.patch.dict(os.environ, {"PLATFORM_E2E_TEST_MODEL": "   "}, clear=True):
+            cfg = e2e.E2EConfig.from_env()
+            self.assertEqual(cfg.preferred_model, "swiss-ai/apertus-v1.5-70b")
+
+        with mock.patch.dict(
+            os.environ,
+            {"PLATFORM_E2E_TEST_MODEL": "swiss-ai/apertus-8b-instruct"},
+            clear=True,
+        ):
+            cfg_env = e2e.E2EConfig.from_env()
+            self.assertEqual(cfg_env.preferred_model, "swiss-ai/apertus-8b-instruct")
+
+            cfg_cli = e2e.E2EConfig.from_env(model_override="swiss-ai/apertus-v1.5-70b")
+            self.assertEqual(cfg_cli.preferred_model, "swiss-ai/apertus-v1.5-70b")
+
+    def test_main_exposes_platform_e2e_chosen_model_in_results_and_logs(self):
+        hc_main.failure_streaks["platform_e2e"] = {}
+        run_results = [
+            {"step": "api_chat_completion", "model": "api_chat_completion", "success": True, "skipped": False, "duration_seconds": 1.2},
+        ]
+        formatted = hc_main.format_layer_results(
+            "platform_e2e",
+            run_results,
+            1700000000.0,
+            None,
+            3600.0,
+            extra_fields={"chosen_model": "swiss-ai/apertus-v1.5-70b"},
+        )
+        self.assertEqual(formatted["chosen_model"], "swiss-ai/apertus-v1.5-70b")
+
+        records: list[logging.LogRecord] = []
+
+        class _CaptureHandler(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                records.append(record)
+
+        capture = _CaptureHandler()
+        hc_main.logger.addHandler(capture)
+        try:
+            with mock.patch.object(hc_main, "emit_otlp_check_trace"):
+                hc_main.log_check_results(
+                    "platform-e2e",
+                    run_results,
+                    None,
+                    default_api_base="https://platform.publicai.co",
+                    extra_summary={"chosen_model": "swiss-ai/apertus-v1.5-70b"},
+                )
+        finally:
+            hc_main.logger.removeHandler(capture)
+
+        self.assertTrue(records)
+        payload = json.loads(hc_main.JsonFormatter().format(records[-1]))
+        self.assertEqual(payload["type"], "platform-e2e")
+        self.assertEqual(payload["chosen_model"], "swiss-ai/apertus-v1.5-70b")
+
+    def test_model_code_check_validates_platform_e2e_test_model(self):
+        checker_path = pathlib.Path(__file__).resolve().parent / "model-code-check.py"
+        spec = importlib.util.spec_from_file_location("model_code_check_e2e", checker_path)
+        mod = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        spec.loader.exec_module(mod)
+
+        def _make_checker():
+            checker = mod.ModelCodeChecker()
+            checker.active_models = [
+                {
+                    "file_path": "charts/platform/charts/litellm/models/swiss-ai/apertus-v1.5-70b.yaml",
+                    "model_name": "swiss-ai/apertus-v1.5-70b",
+                    "environments": ["staging", "prod"],
+                    "model_info": {"access_groups": ["api", "chat"]},
+                },
+                {
+                    "file_path": "charts/platform/charts/litellm/models/mistralai/mistral-small-2603.yaml",
+                    "model_name": "mistralai/mistral-small-2603",
+                    "environments": ["staging", "prod"],
+                    "model_info": {"access_groups": ["chat"]},
+                },
+                {
+                    "file_path": "charts/platform/charts/litellm/models/cohere/Cohere-embed-multilingual-v3.0.yaml",
+                    "model_name": "Cohere/Cohere-embed-multilingual-v3.0",
+                    "environments": ["staging", "prod"],
+                    "model_info": {"access_groups": ["api"], "mode": "embedding"},
+                },
+            ]
+            return checker
+
+        # Active API chat model passes
+        c_ok = _make_checker()
+        c_ok._validate_e2e_model_for_env("swiss-ai/apertus-v1.5-70b", "prod", "charts/platform/values.yaml")
+        self.assertEqual([i for i in c_ok.issues if i.category == "Platform E2E"], [])
+
+        # Retired/missing model errors with close-match hint
+        c_retired = _make_checker()
+        c_retired._validate_e2e_model_for_env("swiss-ai/apertus-v1.5-8b", "prod", "charts/platform/values.yaml")
+        errs = [i for i in c_retired.issues if i.severity == "ERROR" and i.category == "Platform E2E"]
+        self.assertEqual(len(errs), 1)
+        self.assertIn("not an active LiteLLM model", errs[0].message)
+        self.assertIn("swiss-ai/apertus-v1.5-70b", errs[0].message)
+
+        # Chat-only model without "api" access_group errors
+        c_chat_only = _make_checker()
+        c_chat_only._validate_e2e_model_for_env("mistralai/mistral-small-2603", "prod", "charts/platform/values.yaml")
+        errs = [i for i in c_chat_only.issues if i.severity == "ERROR" and i.category == "Platform E2E"]
+        self.assertEqual(len(errs), 1)
+        self.assertIn("does not include 'api'", errs[0].message)
+
+        # Non-chat embedding model errors
+        c_embed = _make_checker()
+        c_embed._validate_e2e_model_for_env("Cohere/Cohere-embed-multilingual-v3.0", "prod", "charts/platform/values.yaml")
+        errs = [i for i in c_embed.issues if i.severity == "ERROR" and i.category == "Platform E2E"]
+        self.assertEqual(len(errs), 1)
+        self.assertIn("not chat-capable", errs[0].message)
+
+        # Empty model errors
+        c_empty = _make_checker()
+        c_empty._validate_e2e_model_for_env("", "prod", "charts/platform/values.yaml")
+        errs = [i for i in c_empty.issues if i.severity == "ERROR" and i.category == "Platform E2E"]
+        self.assertEqual(len(errs), 1)
+        self.assertIn("is empty", errs[0].message)
 
 
 if __name__ == "__main__":

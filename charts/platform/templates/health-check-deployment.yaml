@@ -64,7 +64,7 @@ spec:
             - name: PLATFORM_E2E_EMAIL_INBOX
               value: {{ $e2e.emailInbox | default "publicaitests@agentmail.to" | quote }}
             - name: PLATFORM_E2E_TEST_MODEL
-              value: {{ $e2e.testModel | default "swiss-ai/apertus-v1.5-8b" | quote }}
+              value: {{ $e2e.testModel | default "swiss-ai/apertus-v1.5-70b" | quote }}
             - name: PLATFORM_E2E_TIMEOUT_SECONDS
               value: {{ $e2e.timeoutSeconds | default 240 | quote }}
             - name: LAGO_API_URL
