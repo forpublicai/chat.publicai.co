@@ -241,6 +241,10 @@ spec:
         - name: ENABLE_PERSISTENT_CONFIG
           value: "{{ .Values.app.enablePersistentConfig }}"
 
+        # JSON Codec (disable orjson to mitigate heap corruption in orjson==3.11.9)
+        - name: ENABLE_ORJSON
+          value: "{{ if hasKey .Values.app "enableOrjson" }}{{ .Values.app.enableOrjson }}{{ else }}false{{ end }}"
+
         # Web Search with Searxng
         - name: ENABLE_WEB_SEARCH
           value: "{{ .Values.app.webSearch.enabled }}"

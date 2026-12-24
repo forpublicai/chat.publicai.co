@@ -36,9 +36,13 @@ spec:
         pathType: {{ .pathType | default "Prefix" }}
         backend:
           service:
-            name: {{ $svc.name }}
+            name: {{ .serviceName | default $svc.name }}
             port:
-              number: {{ $svc.port }}
+              {{- if .portName }}
+              name: {{ .portName }}
+              {{- else }}
+              number: {{ .port | default $svc.port }}
+              {{- end }}
       {{- end }}
       {{- else }}
       - path: /
