@@ -129,11 +129,6 @@ resource "aws_iam_role" "lite_llm" {
   })
 }
 
-resource "aws_iam_role_policy_attachment" "lite_llm_elasticache" {
-  role       = aws_iam_role.lite_llm.name
-  policy_arn = "arn:aws:iam::aws:policy/AmazonElastiCacheFullAccess"
-}
-
 resource "aws_iam_role_policy_attachment" "lite_llm_bedrock" {
   role       = aws_iam_role.lite_llm.name
   policy_arn = aws_iam_policy.apertus_bedrock.arn
@@ -250,7 +245,7 @@ resource "aws_iam_policy" "apertus_bedrock" {
         ]
       },
       {
-        Sid    = "InvokeEmbeddingsEUCentral1"
+        Sid    = "InvokeEmbeddingsAndRerankEUCentral1"
         Effect = "Allow"
         Action = [
           "bedrock:InvokeModel",
@@ -259,8 +254,15 @@ resource "aws_iam_policy" "apertus_bedrock" {
         Resource = [
           "arn:aws:bedrock:eu-central-1::foundation-model/amazon.titan-embed-text-v2:0",
           "arn:aws:bedrock:eu-central-1::foundation-model/cohere.embed-english-v3.0",
-          "arn:aws:bedrock:eu-central-1::foundation-model/cohere.embed-multilingual-v3.0"
+          "arn:aws:bedrock:eu-central-1::foundation-model/cohere.embed-multilingual-v3.0",
+          "arn:aws:bedrock:eu-central-1::foundation-model/cohere.rerank-v3-5:0"
         ]
+      },
+      {
+        Sid      = "BedrockRerankAction"
+        Effect   = "Allow"
+        Action   = "bedrock:Rerank"
+        Resource = "*"
       },
       {
         Sid    = "BedrockGuardrailAccess"
