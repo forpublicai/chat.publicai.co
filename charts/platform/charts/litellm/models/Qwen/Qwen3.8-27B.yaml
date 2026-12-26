@@ -4,10 +4,13 @@ environments:
 models:
 - model_name: Qwen/Qwen3.8-27B
   litellm_params:
-    model: huggingface/Qwen/Qwen3.8-27B:deepinfra
+    # Unpinned HF Router model ID: delegates provider selection and failover to
+    # router.huggingface.co rather than pinning a single upstream (e.g. :deepinfra),
+    # which hits 429 engine_overloaded and is intermittently delisted (400 model_not_supported).
+    model: huggingface/Qwen/Qwen3.8-27B
     api_base: https://router.huggingface.co/v1
     api_key: os.environ/HF_TOKEN
-    drop_params: true 
+    drop_params: true
     extra_headers:
       X-HF-Bill-To: "current-ai-official"
   model_info:
