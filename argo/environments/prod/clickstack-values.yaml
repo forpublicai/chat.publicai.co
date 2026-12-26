@@ -257,7 +257,7 @@ clickstack:
             key: TOKEN_ENCRYPTION_KEY
     resources:
       requests:
-        cpu: 300m
+        cpu: 150m
         memory: 768Mi
       limits:
         cpu: 1500m
@@ -272,6 +272,13 @@ clickstack:
   dashboards:
     enabled: true
     namespaces: []
+    resources:
+      requests:
+        cpu: 10m
+        memory: 96Mi
+      limits:
+        cpu: 150m
+        memory: 192Mi
     configMaps:
       health-check.json: |
         {
@@ -4286,11 +4293,19 @@ mongodb:
               - name: mongod
                 resources:
                   requests:
-                    cpu: 200m
-                    memory: 768Mi
+                    cpu: 50m
+                    memory: 384Mi
                   limits:
-                    cpu: 1000m
-                    memory: 1536Mi
+                    cpu: 500m
+                    memory: 1Gi
+              - name: mongodb-agent
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 128Mi
+                  limits:
+                    cpu: 250m
+                    memory: 256Mi
         volumeClaimTemplates:
           - metadata:
               name: data-volume
@@ -5768,6 +5783,13 @@ additionalManifests:
                           --data-binary "ALTER TABLE default.\`${T}\` MODIFY TTL toDateTime(timestamp) + INTERVAL 30 DAY"
                       done
                       echo "metrics_ts TTL reconciliation complete."
+                  resources:
+                    requests:
+                      cpu: 10m
+                      memory: 32Mi
+                    limits:
+                      cpu: 100m
+                      memory: 128Mi
 
   - apiVersion: v1
     kind: ServiceAccount

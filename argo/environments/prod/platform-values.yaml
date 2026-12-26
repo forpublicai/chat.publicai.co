@@ -34,10 +34,10 @@ litellm:
     resources:
       requests:
         memory: "2Gi"
-        cpu: "300m"
+        cpu: "400m"
       limits:
         memory: "4Gi"
-        cpu: "1000m"
+        cpu: "1500m"
   autoscaling:
     minReplicas: 2
     maxReplicas: 4
@@ -123,6 +123,13 @@ lago:
       OTEL_SERVICE_NAME: "lago-api"
       NEW_RELIC_AGENT_ENABLED: "false"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+    resources:
+      requests:
+        memory: "1792Mi"
+        cpu: "100m"
+      limits:
+        memory: "2Gi"
+        cpu: "1000m"
     livenessProbe:
       initialDelaySeconds: 90
   worker:
@@ -169,7 +176,7 @@ lago:
         cpu: "500m"
       limits:
         memory: "10Gi"
-        cpu: "1000m"
+        cpu: "1500m"
     livenessProbe:
       initialDelaySeconds: 90
       timeoutSeconds: 5
@@ -322,11 +329,11 @@ healthcheck:
     httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
   resources:
     requests:
-      memory: "256Mi"
-      cpu: "100m"
+      memory: "384Mi"
+      cpu: "150m"
     limits:
       memory: "1536Mi"
-      cpu: "1000m"
+      cpu: "1500m"
   secrets:
     manualSecretsName: "prod/publicai/litellm/manual-secrets"
     managedSecretsName: "prod/publicai/open-webui/managed-secrets"
