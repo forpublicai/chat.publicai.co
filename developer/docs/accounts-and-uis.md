@@ -1,3 +1,5 @@
+> **Staging Admin UIs (`*.ai-staging.chat`)**: The staging `admin-group` ALB (`argo`, `grafana`, `prometheus`, `clickstack`, `litellm`, `lago`, `listmonk`) is VPC-internal only and unreachable from the public internet. See [staging-admin-access.md](staging-admin-access.md) for `kubectl port-forward` and VPC tunnel access instructions.
+
 ## OpenWebUI chat
 ``chat.publicai.co`` Ask for admin access.
 

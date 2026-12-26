@@ -78,13 +78,17 @@ ingresses:
       name: litellm-service
       port: 4000
 
+  # Admin-group ingresses share a VPC-internal ALB (private subnets tagged
+  # kubernetes.io/role/internal-elb=1, restricted to staging VPC CIDR 10.0.0.0/16).
+  # See developer/docs/staging-admin-access.md for operator access instructions.
   - enabled: true
     name: litellm-admin-ingress
     namespace: platform
     ingressClassName: alb
     host: litellm.{{ .Values.domain }}
     annotations:
-      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/scheme: internal
+      alb.ingress.kubernetes.io/inbound-cidrs: "10.0.0.0/16"
       alb.ingress.kubernetes.io/target-type: ip
       alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
       alb.ingress.kubernetes.io/ssl-redirect: "443"
@@ -101,7 +105,8 @@ ingresses:
     ingressClassName: alb
     host: lago.{{ .Values.domain }}
     annotations:
-      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/scheme: internal
+      alb.ingress.kubernetes.io/inbound-cidrs: "10.0.0.0/16"
       alb.ingress.kubernetes.io/target-type: ip
       alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
       alb.ingress.kubernetes.io/ssl-redirect: "443"
@@ -144,7 +149,8 @@ ingresses:
     ingressClassName: alb
     host: argo.{{ .Values.domain }}
     annotations:
-      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/scheme: internal
+      alb.ingress.kubernetes.io/inbound-cidrs: "10.0.0.0/16"
       alb.ingress.kubernetes.io/target-type: ip
       alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
       alb.ingress.kubernetes.io/ssl-redirect: "443"
@@ -160,7 +166,8 @@ ingresses:
     ingressClassName: alb
     host: grafana.{{ .Values.domain }}
     annotations:
-      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/scheme: internal
+      alb.ingress.kubernetes.io/inbound-cidrs: "10.0.0.0/16"
       alb.ingress.kubernetes.io/target-type: ip
       alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
       alb.ingress.kubernetes.io/ssl-redirect: "443"
@@ -176,7 +183,8 @@ ingresses:
     ingressClassName: alb
     host: prometheus.{{ .Values.domain }}
     annotations:
-      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/scheme: internal
+      alb.ingress.kubernetes.io/inbound-cidrs: "10.0.0.0/16"
       alb.ingress.kubernetes.io/target-type: ip
       alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
       alb.ingress.kubernetes.io/ssl-redirect: "443"
@@ -192,7 +200,8 @@ ingresses:
     ingressClassName: alb
     host: clickstack.{{ .Values.domain }}
     annotations:
-      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/scheme: internal
+      alb.ingress.kubernetes.io/inbound-cidrs: "10.0.0.0/16"
       alb.ingress.kubernetes.io/target-type: ip
       alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
       alb.ingress.kubernetes.io/ssl-redirect: "443"
@@ -277,7 +286,8 @@ ingresses:
     ingressClassName: alb
     host: listmonk.{{ .Values.domain }}
     annotations:
-      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/scheme: internal
+      alb.ingress.kubernetes.io/inbound-cidrs: "10.0.0.0/16"
       alb.ingress.kubernetes.io/target-type: ip
       alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
       alb.ingress.kubernetes.io/ssl-redirect: "443"
