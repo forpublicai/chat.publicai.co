@@ -19,7 +19,7 @@ litellm:
     #   (required for AWS ALB regardless of LiteLLM version).
     image:
       repository: ghcr.io/forpublicai/litellm-v2
-      tag: "pai-v1.104.2-b23"
+      tag: "pai-v1.108.35-b25"
     resources:
       requests:
         memory: "2Gi"

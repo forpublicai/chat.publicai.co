@@ -328,7 +328,7 @@ lagoMetricsExporter:
   pollIntervalSeconds: 60
   image:
     repository: "ghcr.io/forpublicai/litellm-v2"
-    tag: "pai-v1.104.2-b23"
+    tag: "pai-v1.108.35-b25"
   otel:
     enabled: false
     serviceName: "lago-business-exporter"
