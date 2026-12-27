@@ -100,6 +100,11 @@ config:
     cooldown_time: 30
     cache: true
     require_auth_for_metrics_endpoint: true
+    # Exclude unbounded high-cardinality client_ip (raw X-Forwarded-For chains) from Prometheus
+    # /metrics. Zero dashboards or alerts use client_ip; retaining it caused ~1,150 series/hr
+    # unbounded growth across LiteLLM, Prometheus, ClickStack OTel Collector, and ClickHouse.
+    prometheus_exclude_labels:
+      - "client_ip"
     cache_params:
       type: redis
       namespace: litellm.caching
