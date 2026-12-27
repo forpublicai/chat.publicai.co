@@ -7,9 +7,17 @@ global:
     # Provides:
     # 1. Hard defense-in-depth prompt/message stripping (prompts NEVER enter ClickHouse)
     # 2. Cluster-wide Kubernetes Workload/HPA/Node state metrics (k8s_cluster)
-    # 3. Direct Prometheus metric scraping across LiteLLM, Health-Check, Model-List, Argo CD, and ClickStack
+    # 3. Direct Prometheus metric scraping across LiteLLM, Health-Check, Argo CD, Lago, Status-Page, and ClickStack
     customConfig: |
       receivers:
+        # Raise gRPC max receive message size from the 4 MiB default so OpenWebUI trace batches
+        # containing large Redis PUBLISH/SET spans are accepted and stripped by transform/strip_prompts
+        # instead of failing at the gRPC transport layer with StatusCode.RESOURCE_EXHAUSTED.
+        otlp/hyperdx:
+          protocols:
+            grpc:
+              max_recv_msg_size_mib: 16
+
         k8s_cluster:
           auth_type: serviceAccount
           collection_interval: 30s
@@ -30,10 +38,8 @@ global:
                 scrape_interval: 30s
                 static_configs:
                   - targets: ['health-check-service.platform.svc.cluster.local:8000']
-              - job_name: 'model-list'
-                scrape_interval: 60s
-                static_configs:
-                  - targets: ['model-list-service.platform.svc.cluster.local:8000']
+              # model-list scrape omitted while prod runs sha-4f8522c (predates /metrics in 2e32157);
+              # re-enable once build-model-list.yaml is run from main and prod's image tag is updated.
               - job_name: 'argocd-application-controller'
                 scrape_interval: 30s
                 static_configs:
@@ -74,20 +80,13 @@ global:
                 metrics_path: '/api/prom-metrics'
                 static_configs:
                   - targets: ['status-service.monitoring.svc.cluster.local:3000']
-              - job_name: 'searxng'
-                scrape_interval: 30s
-                metrics_path: '/metrics'
-                basic_auth:
-                  username: 'prometheus'
-                  password: 'pai-prod-searxng-metrics-4a8c'
-                static_configs:
-                  - targets: ['searxng-service.chat.svc.cluster.local:8080']
+              # searxng scrape omitted: SearXNG is disabled in prod (charts/chat/values.yaml searxng.enabled: false).
 
       processors:
         memory_limiter/custom:
-          check_interval: 5s
+          check_interval: 1s
           limit_percentage: 75
-          spike_limit_percentage: 20
+          spike_limit_percentage: 15
 
         # Drop noisy Kubernetes/ALB health checks and Prometheus /metrics scrape chatter
         # across all services (litellm, open-webui, lago, tika, searxng, status, clickstack-app, etc.)
@@ -161,6 +160,10 @@ global:
           traces:
             processors: [memory_limiter/custom, filter/drop_health_probes, transform/strip_prompts, transform/session_id, batch]
           metrics:
+            processors: [memory_limiter/custom, batch]
+          # Override ClickStack's built-in metrics/promql pipeline (config.standalone.promql.yaml) so it
+          # uses memory_limiter/custom instead of the hardcoded 1500/512 MiB (988 MiB soft limit) memory_limiter.
+          metrics/promql:
             processors: [memory_limiter/custom, batch]
           logs/out-default:
             processors: [memory_limiter/custom, transform, filter/drop_health_probes, transform/strip_prompts, transform/session_id, batch]

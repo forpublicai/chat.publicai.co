@@ -7,12 +7,20 @@ global:
     # Provides:
     # 1. Hard defense-in-depth prompt/message stripping (prompts NEVER enter ClickHouse)
     # 2. Cluster-wide Kubernetes Workload/HPA/Node state metrics (k8s_cluster)
-    # 3. Direct Prometheus metric scraping across LiteLLM, Health-Check, Model-List, Argo CD, and ClickStack
+    # 3. Direct Prometheus metric scraping across LiteLLM, Health-Check, Argo CD, Lago, Status-Page, SearXNG, and ClickStack
     # 4. Structured log severity parsing (Ruby/Rails/Sidekiq, Go logfmt, Pino, MongoDB, ClickHouse, Python/Loguru, klog, Redis)
     #    before ClickStack's built-in fallback substring heuristic so INFO/WARN lines containing `error=nil`, `errors=0`,
     #    `clickstack-check-alerts`, `/api/v2/alerts`, `trace_id`, etc. are never misclassified as error/fatal/trace.
     customConfig: |
       receivers:
+        # Raise gRPC max receive message size from the 4 MiB default so OpenWebUI trace batches
+        # containing large Redis PUBLISH/SET spans are accepted and stripped by transform/strip_prompts
+        # instead of failing at the gRPC transport layer with StatusCode.RESOURCE_EXHAUSTED.
+        otlp/hyperdx:
+          protocols:
+            grpc:
+              max_recv_msg_size_mib: 16
+
         k8s_cluster:
           auth_type: serviceAccount
           collection_interval: 30s
@@ -33,10 +41,7 @@ global:
                 scrape_interval: 30s
                 static_configs:
                   - targets: ['health-check-service.platform.svc.cluster.local:8000']
-              - job_name: 'model-list'
-                scrape_interval: 60s
-                static_configs:
-                  - targets: ['model-list-service.platform.svc.cluster.local:8000']
+              # model-list scrape omitted: modellist.enabled is false in staging.
               - job_name: 'argocd-application-controller'
                 scrape_interval: 30s
                 static_configs:
@@ -88,9 +93,9 @@ global:
 
       processors:
         memory_limiter/custom:
-          check_interval: 5s
+          check_interval: 1s
           limit_percentage: 75
-          spike_limit_percentage: 20
+          spike_limit_percentage: 15
 
         # Parse explicit structured/prefixed log level markers before ClickStack's built-in
         # `transform` processor runs its fallback substring heuristic (which lacks `info` in
@@ -229,6 +234,10 @@ global:
           traces:
             processors: [memory_limiter/custom, filter/drop_health_probes, transform/strip_prompts, transform/session_id, batch]
           metrics:
+            processors: [memory_limiter/custom, batch]
+          # Override ClickStack's built-in metrics/promql pipeline (config.standalone.promql.yaml) so it
+          # uses memory_limiter/custom instead of the hardcoded 1500/512 MiB (988 MiB soft limit) memory_limiter.
+          metrics/promql:
             processors: [memory_limiter/custom, batch]
           logs/out-default:
             processors: [memory_limiter/custom, transform/parse_severity, transform, filter/drop_health_probes, transform/strip_prompts, transform/session_id, batch]

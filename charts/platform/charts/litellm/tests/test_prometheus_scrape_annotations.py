@@ -116,6 +116,124 @@ class TestPrometheusScrapeAnnotations(unittest.TestCase):
         self.assertNotIn("prometheus.io/port", annotations)
         self.assertNotIn("prometheus.io/path", annotations)
 
+    @unittest.skipUnless(shutil.which("helm"), "helm binary is required")
+    def test_prometheus_exclude_labels_rendered_before_callbacks(self) -> None:
+        for env in ("staging", "prod"):
+            with self.subTest(env=env):
+                litellm_cm, _ = _extract_litellm_objects(_render_platform(env))
+                raw_yaml = litellm_cm["data"]["config.yaml"]
+                config = yaml.safe_load(raw_yaml)
+                litellm_settings = config["litellm_settings"]
+
+                self.assertEqual(
+                    litellm_settings.get("prometheus_exclude_labels"),
+                    ["client_ip"],
+                )
+                # LiteLLM processes litellm_settings in YAML key order and initializes
+                # PrometheusLogger when it reaches `callbacks`, so `prometheus_exclude_labels`
+                # must appear strictly before `callbacks`.
+                keys = list(litellm_settings.keys())
+                self.assertLess(
+                    keys.index("prometheus_exclude_labels"),
+                    keys.index("callbacks"),
+                )
+
+    @unittest.skipUnless(shutil.which("helm"), "helm binary is required")
+    def test_prometheus_exclude_labels_can_be_cleared(self) -> None:
+        for extra_args in (
+            [
+                "--set-json",
+                "litellm.config.litellm_settings.prometheus_exclude_labels=[]",
+            ],
+            [
+                "--set",
+                "litellm.config.litellm_settings.prometheus_exclude_labels={}",
+            ],
+        ):
+            with self.subTest(extra_args=extra_args):
+                litellm_cm, _ = _extract_litellm_objects(
+                    _render_platform("staging", extra_args)
+                )
+                config = yaml.safe_load(litellm_cm["data"]["config.yaml"])
+                self.assertNotIn(
+                    "prometheus_exclude_labels", config["litellm_settings"]
+                )
+
+
+class TestClickStackOtelCollectorConfig(unittest.TestCase):
+    def _load_custom_config(self, env: str) -> dict:
+        values_file = REPO_ROOT / f"argo/environments/{env}/clickstack-values.yaml"
+        values = yaml.safe_load(values_file.read_text(encoding="utf-8"))
+        return yaml.safe_load(values["global"]["otelCollector"]["customConfig"])
+
+    def test_all_pipelines_use_custom_memory_limiter_and_grpc_size_limit(self) -> None:
+        expected_pipelines = {
+            "traces",
+            "metrics",
+            "metrics/promql",
+            "logs/out-default",
+            "logs/out-rrweb",
+            "metrics/infra_and_apps",
+        }
+        for env in ("staging", "prod"):
+            with self.subTest(env=env):
+                cfg = self._load_custom_config(env)
+                grpc_cfg = cfg["receivers"]["otlp/hyperdx"]["protocols"]["grpc"]
+                self.assertGreaterEqual(grpc_cfg["max_recv_msg_size_mib"], 16)
+
+                ml = cfg["processors"]["memory_limiter/custom"]
+                self.assertEqual(ml["check_interval"], "1s")
+                self.assertEqual(ml["limit_percentage"], 75)
+                self.assertEqual(ml["spike_limit_percentage"], 15)
+
+                pipelines = cfg["service"]["pipelines"]
+                self.assertTrue(expected_pipelines.issubset(pipelines.keys()))
+                for name, pipeline in pipelines.items():
+                    procs = pipeline.get("processors", [])
+                    self.assertIn(
+                        "memory_limiter/custom",
+                        procs,
+                        f"{env} pipeline {name} must use memory_limiter/custom",
+                    )
+                    self.assertNotIn(
+                        "memory_limiter",
+                        procs,
+                        f"{env} pipeline {name} must not use built-in memory_limiter",
+                    )
+
+                # Privacy and noise-filtering guardrails must remain intact
+                strip_stmts = cfg["processors"]["transform/strip_prompts"][
+                    "trace_statements"
+                ][0]["statements"]
+                self.assertIn(
+                    'delete_key(attributes, "db.statement") where attributes["db.system"] == "redis"',
+                    strip_stmts,
+                )
+                self.assertIn("truncate_all(attributes, 2048)", strip_stmts)
+                filter_cfg = cfg["processors"]["filter/drop_health_probes"]
+                self.assertIn(
+                    'IsMatch(name, "^HTTP /ws websocket (receive|send)$")',
+                    filter_cfg["traces"]["span"],
+                )
+                self.assertTrue(
+                    all(
+                        "severity_number < 17" in rule
+                        for rule in filter_cfg["logs"]["log_record"]
+                    )
+                )
+
+    def test_prod_omits_broken_scrape_targets(self) -> None:
+        cfg = self._load_custom_config("prod")
+        jobs = {
+            j["job_name"]
+            for j in cfg["receivers"]["prometheus/publicai"]["config"]["scrape_configs"]
+        }
+        self.assertNotIn("searxng", jobs)
+        self.assertNotIn("model-list", jobs)
+        self.assertIn("litellm", jobs)
+        self.assertIn("health-check", jobs)
+        self.assertIn("status-page", jobs)
+
 
 if __name__ == "__main__":
     unittest.main()
