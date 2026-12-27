@@ -5783,6 +5783,7 @@ additionalManifests:
       jobTemplate:
         spec:
           backoffLimit: 2
+          activeDeadlineSeconds: 600
           ttlSecondsAfterFinished: 3600
           template:
             spec:
@@ -5798,23 +5799,154 @@ additionalManifests:
                           key: CLICKHOUSE_PASSWORD
                   command:
                     - /bin/sh
-                    - -ec
+                    - -ecu
                     - |
                       CH_URL="http://clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:8123"
-                      SAMPLE_TABLES=$(curl -fsS -u "otelcollector:${CLICKHOUSE_PASSWORD}" "$CH_URL" \
-                        --data-binary "SELECT name FROM system.tables WHERE database = 'default' AND name LIKE '.inner_id.samples.%'")
-                      for T in $SAMPLE_TABLES; do
-                        echo "Ensuring 14-day TTL on default.\`${T}\`"
-                        curl -fsS -u "otelcollector:${CLICKHOUSE_PASSWORD}" "$CH_URL" \
-                          --data-binary "ALTER TABLE default.\`${T}\` MODIFY TTL toDateTime(timestamp) + INTERVAL 14 DAY"
-                      done
-                      TAG_TABLES=$(curl -fsS -u "otelcollector:${CLICKHOUSE_PASSWORD}" "$CH_URL" \
-                        --data-binary "SELECT name FROM system.tables WHERE database = 'default' AND name LIKE '.inner_id.tags.%'")
-                      for T in $TAG_TABLES; do
-                        echo "Ensuring 15-day TTL on default.\`${T}\`"
-                        curl -fsS -u "otelcollector:${CLICKHOUSE_PASSWORD}" "$CH_URL" \
-                          --data-binary "ALTER TABLE default.\`${T}\` MODIFY TTL toDateTime(coalesce(max_time, toDateTime64('2099-01-01 00:00:00', 3))) + INTERVAL 15 DAY"
-                      done
+                      ALTER_SETTINGS="materialize_ttl_after_modify = 0, lock_acquire_timeout = 20, distributed_ddl_task_timeout = 45"
+                      MAX_ATTEMPTS=4
+                      NL='
+                      '
+
+                      ch_query() {
+                        sql="$1"
+                        if ! resp=$(curl -sS --connect-timeout 10 --max-time 60 \
+                          -u "otelcollector:${CLICKHOUSE_PASSWORD}" \
+                          -w '\n%{http_code}' \
+                          "$CH_URL" --data-binary "$sql"); then
+                          echo "ClickHouse request failed (curl transport error)." >&2
+                          return 1
+                        fi
+                        http_code="${resp##*"$NL"}"
+                        body="${resp%"$NL"*}"
+                        case "$http_code" in
+                          2??)
+                            if [ -n "$body" ]; then
+                              printf '%s\n' "$body"
+                            fi
+                            return 0
+                            ;;
+                          *)
+                            echo "ClickHouse HTTP ${http_code}: ${body}" >&2
+                            return 1
+                            ;;
+                        esac
+                      }
+
+                      ch_query_retry() {
+                        sql="$1"
+                        attempt=1
+                        backoff=5
+                        while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
+                          if out=$(ch_query "$sql"); then
+                            if [ -n "$out" ]; then
+                              printf '%s\n' "$out"
+                            fi
+                            return 0
+                          fi
+                          if [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+                            echo "Query failed (attempt ${attempt}/${MAX_ATTEMPTS}); retrying in ${backoff}s..." >&2
+                            sleep "$backoff"
+                            backoff=$((backoff * 2))
+                          fi
+                          attempt=$((attempt + 1))
+                        done
+                        return 1
+                      }
+
+                      has_expected_ttl() {
+                        ddl="$1"
+                        expected="$2"
+                        case "$ddl" in
+                          *" TTL ${expected} SETTINGS "*|*" TTL ${expected}"|*" TTL ${expected} DELETE SETTINGS "*|*" TTL ${expected} DELETE")
+                            return 0
+                            ;;
+                          *)
+                            return 1
+                            ;;
+                        esac
+                      }
+
+                      reconcile_table_ttl() {
+                        table="$1"
+                        label="$2"
+                        modify_ttl_clause="$3"
+                        canonical_ttl="$4"
+                        case "$table" in
+                          ""|*[!.A-Za-z0-9_-]*)
+                            echo "ERROR: refusing unsafe table name '${table}'." >&2
+                            return 1
+                            ;;
+                        esac
+                        attempt=1
+                        backoff=5
+                        while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
+                          if current_ddl=$(ch_query "SELECT create_table_query FROM system.tables WHERE database = 'default' AND name = '${table}' FORMAT TSVRaw"); then
+                            if [ -z "$current_ddl" ]; then
+                              echo "Table default.\`${table}\` no longer exists; skipping."
+                              return 0
+                            fi
+                            if has_expected_ttl "$current_ddl" "$canonical_ttl"; then
+                              echo "${label} TTL already configured on default.\`${table}\`; skipping ALTER."
+                              return 0
+                            fi
+                            echo "Applying ${label} TTL on default.\`${table}\` (attempt ${attempt}/${MAX_ATTEMPTS})..."
+                            if ch_query "ALTER TABLE default.\`${table}\` ${modify_ttl_clause} SETTINGS ${ALTER_SETTINGS}" >/dev/null; then
+                              if verified_ddl=$(ch_query "SELECT create_table_query FROM system.tables WHERE database = 'default' AND name = '${table}' FORMAT TSVRaw") \
+                                && has_expected_ttl "$verified_ddl" "$canonical_ttl"; then
+                                echo "Verified ${label} TTL on default.\`${table}\`."
+                                return 0
+                              fi
+                              echo "ALTER returned 2xx on default.\`${table}\` but expected TTL was not observed in system.tables." >&2
+                            fi
+                          fi
+                          if [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+                            echo "Retrying default.\`${table}\` in ${backoff}s..." >&2
+                            sleep "$backoff"
+                            backoff=$((backoff * 2))
+                          fi
+                          attempt=$((attempt + 1))
+                        done
+                        echo "ERROR: failed to reconcile ${label} TTL on default.\`${table}\` after ${MAX_ATTEMPTS} attempts." >&2
+                        return 1
+                      }
+
+                      FAILED=0
+                      reconcile_group() {
+                        like_pattern="$1"
+                        label="$2"
+                        modify_ttl_clause="$3"
+                        canonical_ttl="$4"
+                        if ! tables=$(ch_query_retry "SELECT name FROM system.tables WHERE database = 'default' AND name LIKE '${like_pattern}' FORMAT TSVRaw"); then
+                          echo "ERROR: failed to list tables matching ${like_pattern}." >&2
+                          FAILED=1
+                          return 0
+                        fi
+                        if [ -z "$tables" ]; then
+                          echo "No tables matching ${like_pattern}; skipping."
+                          return 0
+                        fi
+                        while IFS= read -r T; do
+                          [ -n "$T" ] || continue
+                          if ! reconcile_table_ttl "$T" "$label" "$modify_ttl_clause" "$canonical_ttl"; then
+                            FAILED=1
+                          fi
+                        done <<EOF
+                      $tables
+                      EOF
+                      }
+
+                      reconcile_group ".inner_id.samples.%" "14-day" \
+                        "MODIFY TTL toDateTime(timestamp) + INTERVAL 14 DAY" \
+                        "toDateTime(timestamp) + toIntervalDay(14)"
+
+                      reconcile_group ".inner_id.tags.%" "15-day" \
+                        "MODIFY TTL toDateTime(coalesce(max_time, toDateTime64('2099-01-01 00:00:00', 3))) + INTERVAL 15 DAY" \
+                        "toDateTime(coalesce(max_time, toDateTime64('2099-01-01 00:00:00', 3))) + toIntervalDay(15)"
+
+                      if [ "$FAILED" -ne 0 ]; then
+                        echo "metrics_ts TTL reconciliation finished with errors." >&2
+                        exit 1
+                      fi
                       echo "metrics_ts TTL reconciliation complete."
                   resources:
                     requests:

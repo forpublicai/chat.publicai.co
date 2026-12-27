@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import os
 from pathlib import Path
+import re
+import shutil
+import subprocess
+import threading
 import unittest
 
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+PROD_CH_URL = "http://clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:8123"
 
 
 def _load_values(env: str) -> dict:
@@ -83,10 +90,10 @@ class TestClickStackStorageConfig(unittest.TestCase):
                     values, "CronJob", "clickstack-metrics-ts-ttl"
                 )
                 self.assertEqual(cronjob["spec"]["schedule"], "15 */6 * * *")
+                job_spec = cronjob["spec"]["jobTemplate"]["spec"]
+                self.assertEqual(job_spec["activeDeadlineSeconds"], 600)
 
-                container = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"][
-                    "containers"
-                ][0]
+                container = job_spec["template"]["spec"]["containers"][0]
                 script = container["command"][-1]
                 self.assertIn(".inner_id.samples.%", script)
                 self.assertIn("MODIFY TTL toDateTime(timestamp) + INTERVAL 14 DAY", script)
@@ -95,6 +102,186 @@ class TestClickStackStorageConfig(unittest.TestCase):
                     "MODIFY TTL toDateTime(coalesce(max_time, toDateTime64('2099-01-01 00:00:00', 3))) + INTERVAL 15 DAY",
                     script,
                 )
+                # Prevent heavyweight synchronous MATERIALIZE TTL mutations and long ALTER locks
+                self.assertIn("materialize_ttl_after_modify = 0", script)
+                self.assertIn("lock_acquire_timeout = 20", script)
+                self.assertIn("distributed_ddl_task_timeout = 45", script)
+                # Idempotent pre-check & post-ALTER verification against raw system.tables DDL
+                self.assertIn("SELECT create_table_query FROM system.tables", script)
+                self.assertIn("FORMAT TSVRaw", script)
+                self.assertIn("toDateTime(timestamp) + toIntervalDay(14)", script)
+                self.assertIn(
+                    "toDateTime(coalesce(max_time, toDateTime64('2099-01-01 00:00:00', 3))) + toIntervalDay(15)",
+                    script,
+                )
+                # Bounded curl timeouts, full HTTP error visibility, and retry/isolation
+                self.assertIn("--connect-timeout 10", script)
+                self.assertIn("--max-time 60", script)
+                self.assertNotIn("curl -fsS", script)
+                self.assertIn("FAILED=1", script)
+
+        prod_script = _find_additional_manifest(
+            _load_values("prod"), "CronJob", "clickstack-metrics-ts-ttl"
+        )["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["command"][-1]
+        staging_script = _find_additional_manifest(
+            _load_values("staging"), "CronJob", "clickstack-metrics-ts-ttl"
+        )["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["command"][-1]
+        self.assertEqual(prod_script, staging_script)
+
+    def test_metrics_ts_ttl_script_behavior_idempotency_retry_and_isolation(self) -> None:
+        if not shutil.which("curl") or not Path("/bin/sh").exists():
+            self.skipTest("curl or /bin/sh unavailable")
+
+        script = _find_additional_manifest(
+            _load_values("prod"), "CronJob", "clickstack-metrics-ts-ttl"
+        )["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["command"][-1]
+
+        samples_name = ".inner_id.samples.72a7c9b8-b663-408b-9c30-abf9d1bf43a8"
+        tags_name = ".inner_id.tags.72a7c9b8-b663-408b-9c30-abf9d1bf43a8"
+
+        state: dict[str, object] = {
+            "ddls": {
+                samples_name: (
+                    f"CREATE TABLE default.`{samples_name}` (`timestamp` DateTime64(3)) "
+                    "ENGINE = MergeTree ORDER BY (id, timestamp) "
+                    "TTL toDateTime(timestamp) + toIntervalDay(30) "
+                    "SETTINGS index_granularity = 32768"
+                ),
+                tags_name: (
+                    f"CREATE TABLE default.`{tags_name}` (`max_time` SimpleAggregateFunction(max, Nullable(DateTime64(3)))) "
+                    "ENGINE = AggregatingMergeTree ORDER BY tuple(metric_name, id) "
+                    "SETTINGS index_granularity = 8192, allow_dimensions_outside_sorting_key = 1"
+                ),
+            },
+            "fail_alters": {samples_name: 1},
+            "alter_queries": [],
+        }
+
+        class _MockClickHouse(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                sql = self.rfile.read(length).decode("utf-8").strip()
+                ddls: dict[str, str] = state["ddls"]  # type: ignore[assignment]
+                fail_alters: dict[str, int] = state["fail_alters"]  # type: ignore[assignment]
+                alter_queries: list[str] = state["alter_queries"]  # type: ignore[assignment]
+
+                if sql.startswith("SELECT name FROM system.tables"):
+                    if ".inner_id.samples.%" in sql:
+                        body = f"{samples_name}\n"
+                    elif ".inner_id.tags.%" in sql:
+                        body = f"{tags_name}\n"
+                    else:
+                        body = ""
+                    self._send(200, body)
+                    return
+
+                m = re.search(r"name = '([^']+)'", sql)
+                if sql.startswith("SELECT create_table_query FROM system.tables") and m:
+                    self._send(200, ddls.get(m.group(1), "") + "\n")
+                    return
+
+                if sql.startswith("ALTER TABLE default.`"):
+                    alter_queries.append(sql)
+                    m_tbl = re.match(r"ALTER TABLE default\.`([^`]+)`", sql)
+                    tbl = m_tbl.group(1) if m_tbl else ""
+                    if fail_alters.get(tbl, 0) > 0:
+                        fail_alters[tbl] -= 1
+                        self._send(
+                            500,
+                            f'Code: 473. DB::Exception: Locking attempt for ALTER on "default.`{tbl}`" has timed out! (DEADLOCK_AVOIDED)\n',
+                        )
+                        return
+                    if tbl == samples_name and "INTERVAL 14 DAY" in sql:
+                        ddls[tbl] = (
+                            f"CREATE TABLE default.`{tbl}` (`timestamp` DateTime64(3)) "
+                            "ENGINE = MergeTree ORDER BY (id, timestamp) "
+                            "TTL toDateTime(timestamp) + toIntervalDay(14) "
+                            "SETTINGS index_granularity = 32768"
+                        )
+                    elif tbl == tags_name and "INTERVAL 15 DAY" in sql:
+                        ddls[tbl] = (
+                            f"CREATE TABLE default.`{tbl}` (`max_time` SimpleAggregateFunction(max, Nullable(DateTime64(3)))) "
+                            "ENGINE = AggregatingMergeTree ORDER BY tuple(metric_name, id) "
+                            "TTL toDateTime(coalesce(max_time, toDateTime64('2099-01-01 00:00:00', 3))) + toIntervalDay(15) "
+                            "SETTINGS index_granularity = 8192, allow_dimensions_outside_sorting_key = 1"
+                        )
+                    self._send(200, "0\t0\tOK\t0\t0\n")
+                    return
+
+                self._send(400, f"Unexpected SQL: {sql}\n")
+
+            def _send(self, code: int, body: str) -> None:
+                data = body.encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        server = HTTPServer(("127.0.0.1", 0), _MockClickHouse)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            test_script = script.replace(PROD_CH_URL, f"http://127.0.0.1:{port}").replace(
+                "backoff=5", "backoff=0"
+            )
+            env = {**os.environ, "CLICKHOUSE_PASSWORD": "test-password"}
+
+            # Run 1: transient DEADLOCK_AVOIDED on samples attempt 1 -> retries and reconciles both tables
+            res1 = subprocess.run(
+                ["/bin/sh", "-ecu", test_script],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res1.returncode, 0, msg=f"stdout={res1.stdout}\nstderr={res1.stderr}")
+            self.assertIn("ClickHouse HTTP 500:", res1.stderr)
+            self.assertIn("DEADLOCK_AVOIDED", res1.stderr)
+            self.assertIn(f"Verified 14-day TTL on default.`{samples_name}`.", res1.stdout)
+            self.assertIn(f"Verified 15-day TTL on default.`{tags_name}`.", res1.stdout)
+            alter_queries: list[str] = state["alter_queries"]  # type: ignore[assignment]
+            self.assertEqual(len(alter_queries), 3)
+            for q in alter_queries:
+                self.assertIn("materialize_ttl_after_modify = 0", q)
+
+            # Run 2: idempotent steady state -> 0 ALTER statements issued
+            res2 = subprocess.run(
+                ["/bin/sh", "-ecu", test_script],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res2.returncode, 0, msg=f"stdout={res2.stdout}\nstderr={res2.stderr}")
+            self.assertEqual(len(alter_queries), 3)
+            self.assertIn(f"14-day TTL already configured on default.`{samples_name}`; skipping ALTER.", res2.stdout)
+            self.assertIn(f"15-day TTL already configured on default.`{tags_name}`; skipping ALTER.", res2.stdout)
+
+            # Run 3: persistent failure on samples must NOT prevent tags reconciliation
+            ddls: dict[str, str] = state["ddls"]  # type: ignore[assignment]
+            ddls[samples_name] = ddls[samples_name].replace("toIntervalDay(14)", "toIntervalDay(30)")
+            ddls[tags_name] = ddls[tags_name].replace(
+                "TTL toDateTime(coalesce(max_time, toDateTime64('2099-01-01 00:00:00', 3))) + toIntervalDay(15) ",
+                "",
+            )
+            state["fail_alters"] = {samples_name: 10}
+            res3 = subprocess.run(
+                ["/bin/sh", "-ecu", test_script],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res3.returncode, 1)
+            self.assertIn(f"Verified 15-day TTL on default.`{tags_name}`.", res3.stdout)
+            self.assertIn("metrics_ts TTL reconciliation finished with errors.", res3.stderr)
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_prod_check_alerts_disables_ephemeral_otel_metrics(self) -> None:
         prod = _load_values("prod")
