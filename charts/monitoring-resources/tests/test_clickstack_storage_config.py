@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
@@ -83,7 +84,11 @@ class TestClickStackStorageConfig(unittest.TestCase):
                 self.assertGreaterEqual(reserve, min_bytes)
 
     def test_metrics_ts_ttl_reconciles_samples_and_tags(self) -> None:
-        for env in ("prod", "staging"):
+        expected_secrets = {
+            "prod": "clickstack-eso-secrets",
+            "staging": "clickstack-secret",
+        }
+        for env, secret_name in expected_secrets.items():
             with self.subTest(env=env):
                 values = _load_values(env)
                 cronjob = _find_additional_manifest(
@@ -91,9 +96,29 @@ class TestClickStackStorageConfig(unittest.TestCase):
                 )
                 self.assertEqual(cronjob["spec"]["schedule"], "15 */6 * * *")
                 job_spec = cronjob["spec"]["jobTemplate"]["spec"]
-                self.assertEqual(job_spec["activeDeadlineSeconds"], 600)
+                self.assertEqual(job_spec["activeDeadlineSeconds"], 900)
+                pod_annotations = (
+                    job_spec["template"].get("metadata", {}).get("annotations", {})
+                )
+                self.assertEqual(
+                    pod_annotations.get("karpenter.sh/do-not-disrupt"), "true"
+                )
 
                 container = job_spec["template"]["spec"]["containers"][0]
+                env_refs = {
+                    item["name"]: item.get("valueFrom", {}).get("secretKeyRef", {})
+                    for item in container.get("env", [])
+                    if isinstance(item, dict) and "name" in item
+                }
+                self.assertEqual(
+                    env_refs.get("CLICKHOUSE_PASSWORD"),
+                    {"name": secret_name, "key": "CLICKHOUSE_PASSWORD"},
+                )
+                self.assertEqual(
+                    env_refs.get("CLICKHOUSE_APP_PASSWORD"),
+                    {"name": secret_name, "key": "CLICKHOUSE_APP_PASSWORD"},
+                )
+
                 script = container["command"][-1]
                 self.assertIn(".inner_id.samples.%", script)
                 self.assertIn("MODIFY TTL toDateTime(timestamp) + INTERVAL 14 DAY", script)
@@ -102,10 +127,25 @@ class TestClickStackStorageConfig(unittest.TestCase):
                     "MODIFY TTL toDateTime(coalesce(max_time, toDateTime64('2099-01-01 00:00:00', 3))) + INTERVAL 15 DAY",
                     script,
                 )
-                # Prevent heavyweight synchronous MATERIALIZE TTL mutations and long ALTER locks
-                self.assertIn("materialize_ttl_after_modify = 0", script)
-                self.assertIn("lock_acquire_timeout = 20", script)
-                self.assertIn("distributed_ddl_task_timeout = 45", script)
+                # Non-blocking MODIFY TTL (no synchronous wait via alter_sync) and bounded alter_lock wait
+                self.assertIn(
+                    "materialize_ttl_after_modify = 0, alter_sync = 0, lock_acquire_timeout = 20",
+                    script,
+                )
+                # distributed_ddl_task_timeout does not cap single-replica initiator waits
+                self.assertNotIn("distributed_ddl_task_timeout", script)
+                # Guarded one-time async MATERIALIZE TTL for existing parts missing TTL info
+                self.assertIn("mutations_sync = 0, lock_acquire_timeout = 20", script)
+                self.assertIn("FROM system.parts", script)
+                self.assertIn(
+                    "delete_ttl_info_min = toDateTime(0) AND delete_ttl_info_max = toDateTime(0)",
+                    script,
+                )
+                self.assertIn("FROM system.mutations", script)
+                self.assertIn("is_done = 0 AND command LIKE '%MATERIALIZE TTL%'", script)
+                # Least-privilege auth split: app reads system.*, otelcollector runs ALTER
+                self.assertIn('app:${CLICKHOUSE_APP_PASSWORD}', script)
+                self.assertIn('otelcollector:${CLICKHOUSE_PASSWORD}', script)
                 # Idempotent pre-check & post-ALTER verification against raw system.tables DDL
                 self.assertIn("SELECT create_table_query FROM system.tables", script)
                 self.assertIn("FORMAT TSVRaw", script)
@@ -114,9 +154,10 @@ class TestClickStackStorageConfig(unittest.TestCase):
                     "toDateTime(coalesce(max_time, toDateTime64('2099-01-01 00:00:00', 3))) + toIntervalDay(15)",
                     script,
                 )
-                # Bounded curl timeouts, full HTTP error visibility, and retry/isolation
+                # Bounded curl timeouts (fit cleanly within activeDeadlineSeconds), full HTTP error visibility
+                self.assertIn("READ_MAX_TIME=10", script)
+                self.assertIn("ALTER_MAX_TIME=30", script)
                 self.assertIn("--connect-timeout 10", script)
-                self.assertIn("--max-time 60", script)
                 self.assertNotIn("curl -fsS", script)
                 self.assertIn("FAILED=1", script)
 
@@ -128,7 +169,7 @@ class TestClickStackStorageConfig(unittest.TestCase):
         )["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["command"][-1]
         self.assertEqual(prod_script, staging_script)
 
-    def test_metrics_ts_ttl_script_behavior_idempotency_retry_and_isolation(self) -> None:
+    def test_metrics_ts_ttl_script_behavior_idempotency_retry_materialize_and_rbac(self) -> None:
         if not shutil.which("curl") or not Path("/bin/sh").exists():
             self.skipTest("curl or /bin/sh unavailable")
 
@@ -153,20 +194,43 @@ class TestClickStackStorageConfig(unittest.TestCase):
                     "SETTINGS index_granularity = 8192, allow_dimensions_outside_sorting_key = 1"
                 ),
             },
+            "missing_parts": {samples_name: 0, tags_name: 10},
+            "active_mutations": {samples_name: 0, tags_name: 0},
             "fail_alters": {samples_name: 1},
-            "alter_queries": [],
+            "modify_queries": [],
+            "materialize_queries": [],
         }
 
         class _MockClickHouse(BaseHTTPRequestHandler):
             def log_message(self, format: str, *args: object) -> None:
                 return
 
+            def _auth_user(self) -> str:
+                auth = self.headers.get("Authorization", "")
+                if not auth.startswith("Basic "):
+                    return ""
+                decoded = base64.b64decode(auth.split(" ", 1)[1]).decode("utf-8")
+                return decoded.split(":", 1)[0]
+
             def do_POST(self) -> None:
+                user = self._auth_user()
                 length = int(self.headers.get("Content-Length", "0"))
                 sql = self.rfile.read(length).decode("utf-8").strip()
                 ddls: dict[str, str] = state["ddls"]  # type: ignore[assignment]
+                missing_parts: dict[str, int] = state["missing_parts"]  # type: ignore[assignment]
+                active_mutations: dict[str, int] = state["active_mutations"]  # type: ignore[assignment]
                 fail_alters: dict[str, int] = state["fail_alters"]  # type: ignore[assignment]
-                alter_queries: list[str] = state["alter_queries"]  # type: ignore[assignment]
+                modify_queries: list[str] = state["modify_queries"]  # type: ignore[assignment]
+                materialize_queries: list[str] = state["materialize_queries"]  # type: ignore[assignment]
+
+                # Enforce real ClickHouse grants: only `app` can SELECT system.parts / system.mutations,
+                # and only `otelcollector` can ALTER default.* tables.
+                if ("FROM system.parts" in sql or "FROM system.mutations" in sql) and user != "app":
+                    self._send(403, f"Code: 497. DB::Exception: {user}: Not enough privileges. (ACCESS_DENIED)\n")
+                    return
+                if sql.startswith("ALTER TABLE") and user != "otelcollector":
+                    self._send(403, f"Code: 497. DB::Exception: {user}: Not enough privileges. (ACCESS_DENIED)\n")
+                    return
 
                 if sql.startswith("SELECT name FROM system.tables"):
                     if ".inner_id.samples.%" in sql:
@@ -183,10 +247,25 @@ class TestClickStackStorageConfig(unittest.TestCase):
                     self._send(200, ddls.get(m.group(1), "") + "\n")
                     return
 
+                m_tbl = re.search(r"table = '([^']+)'", sql)
+                if "FROM system.parts" in sql and m_tbl:
+                    self._send(200, f"{missing_parts.get(m_tbl.group(1), 0)}\n")
+                    return
+
+                if "FROM system.mutations" in sql and m_tbl:
+                    self._send(200, f"{active_mutations.get(m_tbl.group(1), 0)}\n")
+                    return
+
                 if sql.startswith("ALTER TABLE default.`"):
-                    alter_queries.append(sql)
-                    m_tbl = re.match(r"ALTER TABLE default\.`([^`]+)`", sql)
-                    tbl = m_tbl.group(1) if m_tbl else ""
+                    m_alt = re.match(r"ALTER TABLE default\.`([^`]+)`", sql)
+                    tbl = m_alt.group(1) if m_alt else ""
+                    if "MATERIALIZE TTL" in sql:
+                        materialize_queries.append(sql)
+                        active_mutations[tbl] = active_mutations.get(tbl, 0) + 1
+                        self._send(200, "0\t0\tOK\t0\t0\n")
+                        return
+
+                    modify_queries.append(sql)
                     if fail_alters.get(tbl, 0) > 0:
                         fail_alters[tbl] -= 1
                         self._send(
@@ -228,9 +307,14 @@ class TestClickStackStorageConfig(unittest.TestCase):
             test_script = script.replace(PROD_CH_URL, f"http://127.0.0.1:{port}").replace(
                 "backoff=5", "backoff=0"
             )
-            env = {**os.environ, "CLICKHOUSE_PASSWORD": "test-password"}
+            env = {
+                **os.environ,
+                "CLICKHOUSE_PASSWORD": "test-otel-password",
+                "CLICKHOUSE_APP_PASSWORD": "test-app-password",
+            }
 
-            # Run 1: transient DEADLOCK_AVOIDED on samples attempt 1 -> retries and reconciles both tables
+            # Run 1: transient DEADLOCK_AVOIDED on samples attempt 1 -> retries and reconciles both tables;
+            # samples has missing_parts=0 (no MATERIALIZE TTL), tags has missing_parts=10 (queues 1 async MATERIALIZE TTL)
             res1 = subprocess.run(
                 ["/bin/sh", "-ecu", test_script],
                 env=env,
@@ -242,13 +326,26 @@ class TestClickStackStorageConfig(unittest.TestCase):
             self.assertIn("ClickHouse HTTP 500:", res1.stderr)
             self.assertIn("DEADLOCK_AVOIDED", res1.stderr)
             self.assertIn(f"Verified 14-day TTL on default.`{samples_name}`.", res1.stdout)
+            self.assertIn(
+                f"All active parts on default.`{samples_name}` already carry TTL info; skipping MATERIALIZE TTL.",
+                res1.stdout,
+            )
             self.assertIn(f"Verified 15-day TTL on default.`{tags_name}`.", res1.stdout)
-            alter_queries: list[str] = state["alter_queries"]  # type: ignore[assignment]
-            self.assertEqual(len(alter_queries), 3)
-            for q in alter_queries:
-                self.assertIn("materialize_ttl_after_modify = 0", q)
+            self.assertIn(f"Queued async MATERIALIZE TTL on default.`{tags_name}`.", res1.stdout)
 
-            # Run 2: idempotent steady state -> 0 ALTER statements issued
+            modify_queries: list[str] = state["modify_queries"]  # type: ignore[assignment]
+            materialize_queries: list[str] = state["materialize_queries"]  # type: ignore[assignment]
+            self.assertEqual(len(modify_queries), 3)
+            for q in modify_queries:
+                self.assertIn("materialize_ttl_after_modify = 0", q)
+                self.assertIn("alter_sync = 0", q)
+                self.assertIn("lock_acquire_timeout = 20", q)
+            self.assertEqual(len(materialize_queries), 1)
+            self.assertIn(tags_name, materialize_queries[0])
+            self.assertIn("mutations_sync = 0, lock_acquire_timeout = 20", materialize_queries[0])
+
+            # Run 2: tags MATERIALIZE TTL still in progress (active_mutations=1, missing_parts=4) -> 0 ALTERs, 0 duplicate mutations
+            state["missing_parts"] = {samples_name: 0, tags_name: 4}
             res2 = subprocess.run(
                 ["/bin/sh", "-ecu", test_script],
                 env=env,
@@ -257,18 +354,16 @@ class TestClickStackStorageConfig(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(res2.returncode, 0, msg=f"stdout={res2.stdout}\nstderr={res2.stderr}")
-            self.assertEqual(len(alter_queries), 3)
-            self.assertIn(f"14-day TTL already configured on default.`{samples_name}`; skipping ALTER.", res2.stdout)
-            self.assertIn(f"15-day TTL already configured on default.`{tags_name}`; skipping ALTER.", res2.stdout)
-
-            # Run 3: persistent failure on samples must NOT prevent tags reconciliation
-            ddls: dict[str, str] = state["ddls"]  # type: ignore[assignment]
-            ddls[samples_name] = ddls[samples_name].replace("toIntervalDay(14)", "toIntervalDay(30)")
-            ddls[tags_name] = ddls[tags_name].replace(
-                "TTL toDateTime(coalesce(max_time, toDateTime64('2099-01-01 00:00:00', 3))) + toIntervalDay(15) ",
-                "",
+            self.assertEqual(len(modify_queries), 3)
+            self.assertEqual(len(materialize_queries), 1)
+            self.assertIn(
+                f"MATERIALIZE TTL already in progress on default.`{tags_name}` (4 active part(s) pending); skipping duplicate mutation.",
+                res2.stdout,
             )
-            state["fail_alters"] = {samples_name: 10}
+
+            # Run 3: steady state after mutation completes (missing_parts=0, active_mutations=0) -> 0 ALTERs, 0 mutations
+            state["missing_parts"] = {samples_name: 0, tags_name: 0}
+            state["active_mutations"] = {samples_name: 0, tags_name: 0}
             res3 = subprocess.run(
                 ["/bin/sh", "-ecu", test_script],
                 env=env,
@@ -276,9 +371,46 @@ class TestClickStackStorageConfig(unittest.TestCase):
                 text=True,
                 check=False,
             )
-            self.assertEqual(res3.returncode, 1)
-            self.assertIn(f"Verified 15-day TTL on default.`{tags_name}`.", res3.stdout)
-            self.assertIn("metrics_ts TTL reconciliation finished with errors.", res3.stderr)
+            self.assertEqual(res3.returncode, 0, msg=f"stdout={res3.stdout}\nstderr={res3.stderr}")
+            self.assertEqual(len(modify_queries), 3)
+            self.assertEqual(len(materialize_queries), 1)
+            self.assertIn(
+                f"14-day TTL already configured on default.`{samples_name}`; skipping ALTER.",
+                res3.stdout,
+            )
+            self.assertIn(
+                f"15-day TTL already configured on default.`{tags_name}`; skipping ALTER.",
+                res3.stdout,
+            )
+            self.assertIn(
+                f"All active parts on default.`{tags_name}` already carry TTL info; skipping MATERIALIZE TTL.",
+                res3.stdout,
+            )
+
+            # Run 4: persistent failure on samples must NOT prevent tags TTL + async MATERIALIZE TTL
+            ddls: dict[str, str] = state["ddls"]  # type: ignore[assignment]
+            ddls[samples_name] = ddls[samples_name].replace("toIntervalDay(14)", "toIntervalDay(30)")
+            ddls[tags_name] = ddls[tags_name].replace(
+                "TTL toDateTime(coalesce(max_time, toDateTime64('2099-01-01 00:00:00', 3))) + toIntervalDay(15) ",
+                "",
+            )
+            state["missing_parts"] = {samples_name: 5, tags_name: 10}
+            state["active_mutations"] = {samples_name: 0, tags_name: 0}
+            state["fail_alters"] = {samples_name: 10}
+            res4 = subprocess.run(
+                ["/bin/sh", "-ecu", test_script],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res4.returncode, 1)
+            self.assertIn(f"Verified 15-day TTL on default.`{tags_name}`.", res4.stdout)
+            self.assertIn(f"Queued async MATERIALIZE TTL on default.`{tags_name}`.", res4.stdout)
+            # samples failed Phase 1 so it must NOT trigger MATERIALIZE TTL on samples
+            self.assertEqual(len(materialize_queries), 2)
+            self.assertIn(tags_name, materialize_queries[1])
+            self.assertIn("metrics_ts TTL reconciliation finished with errors.", res4.stderr)
         finally:
             server.shutdown()
             server.server_close()

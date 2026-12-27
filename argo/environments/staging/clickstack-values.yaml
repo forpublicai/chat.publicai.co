@@ -5604,9 +5604,12 @@ additionalManifests:
       jobTemplate:
         spec:
           backoffLimit: 2
-          activeDeadlineSeconds: 600
+          activeDeadlineSeconds: 900
           ttlSecondsAfterFinished: 3600
           template:
+            metadata:
+              annotations:
+                karpenter.sh/do-not-disrupt: "true"
             spec:
               restartPolicy: OnFailure
               containers:
@@ -5618,20 +5621,30 @@ additionalManifests:
                         secretKeyRef:
                           name: clickstack-secret
                           key: CLICKHOUSE_PASSWORD
+                    - name: CLICKHOUSE_APP_PASSWORD
+                      valueFrom:
+                        secretKeyRef:
+                          name: clickstack-secret
+                          key: CLICKHOUSE_APP_PASSWORD
                   command:
                     - /bin/sh
                     - -ecu
                     - |
                       CH_URL="http://clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:8123"
-                      ALTER_SETTINGS="materialize_ttl_after_modify = 0, lock_acquire_timeout = 20, distributed_ddl_task_timeout = 45"
-                      MAX_ATTEMPTS=4
+                      MODIFY_TTL_SETTINGS="materialize_ttl_after_modify = 0, alter_sync = 0, lock_acquire_timeout = 20"
+                      MATERIALIZE_TTL_SETTINGS="mutations_sync = 0, lock_acquire_timeout = 20"
+                      READ_MAX_TIME=10
+                      ALTER_MAX_TIME=30
+                      MAX_ATTEMPTS=3
                       NL='
                       '
 
                       ch_query() {
-                        sql="$1"
-                        if ! resp=$(curl -sS --connect-timeout 10 --max-time 60 \
-                          -u "otelcollector:${CLICKHOUSE_PASSWORD}" \
+                        creds="$1"
+                        max_time="$2"
+                        sql="$3"
+                        if ! resp=$(curl -sS --connect-timeout 10 --max-time "$max_time" \
+                          -u "$creds" \
                           -w '\n%{http_code}' \
                           "$CH_URL" --data-binary "$sql"); then
                           echo "ClickHouse request failed (curl transport error)." >&2
@@ -5653,12 +5666,20 @@ additionalManifests:
                         esac
                       }
 
-                      ch_query_retry() {
+                      ch_read() {
+                        ch_query "app:${CLICKHOUSE_APP_PASSWORD}" "$READ_MAX_TIME" "$1"
+                      }
+
+                      ch_alter() {
+                        ch_query "otelcollector:${CLICKHOUSE_PASSWORD}" "$ALTER_MAX_TIME" "$1"
+                      }
+
+                      ch_read_retry() {
                         sql="$1"
                         attempt=1
                         backoff=5
                         while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
-                          if out=$(ch_query "$sql"); then
+                          if out=$(ch_read "$sql"); then
                             if [ -n "$out" ]; then
                               printf '%s\n' "$out"
                             fi
@@ -5687,6 +5708,54 @@ additionalManifests:
                         esac
                       }
 
+                      is_uint() {
+                        case "$1" in
+                          ""|*[!0-9]*)
+                            return 1
+                            ;;
+                          *)
+                            return 0
+                            ;;
+                        esac
+                      }
+
+                      materialize_table_ttl_if_needed() {
+                        table="$1"
+                        attempt=1
+                        backoff=5
+                        while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
+                          if missing_parts=$(ch_read "SELECT count() FROM system.parts WHERE database = 'default' AND table = '${table}' AND active AND rows > 0 AND delete_ttl_info_min = toDateTime(0) AND delete_ttl_info_max = toDateTime(0) FORMAT TSVRaw"); then
+                            if ! is_uint "$missing_parts"; then
+                              echo "Unexpected missing_parts value '${missing_parts}' for default.\`${table}\`." >&2
+                            elif [ "$missing_parts" -eq 0 ]; then
+                              echo "All active parts on default.\`${table}\` already carry TTL info; skipping MATERIALIZE TTL."
+                              return 0
+                            elif active_mutations=$(ch_read "SELECT count() FROM system.mutations WHERE database = 'default' AND table = '${table}' AND is_done = 0 AND command LIKE '%MATERIALIZE TTL%' FORMAT TSVRaw"); then
+                              if ! is_uint "$active_mutations"; then
+                                echo "Unexpected active_mutations value '${active_mutations}' for default.\`${table}\`." >&2
+                              elif [ "$active_mutations" -gt 0 ]; then
+                                echo "MATERIALIZE TTL already in progress on default.\`${table}\` (${missing_parts} active part(s) pending); skipping duplicate mutation."
+                                return 0
+                              else
+                                echo "Triggering async MATERIALIZE TTL on default.\`${table}\` for ${missing_parts} active part(s) lacking TTL info (attempt ${attempt}/${MAX_ATTEMPTS})..."
+                                if ch_alter "ALTER TABLE default.\`${table}\` MATERIALIZE TTL SETTINGS ${MATERIALIZE_TTL_SETTINGS}" >/dev/null; then
+                                  echo "Queued async MATERIALIZE TTL on default.\`${table}\`."
+                                  return 0
+                                fi
+                              fi
+                            fi
+                          fi
+                          if [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+                            echo "Retrying MATERIALIZE TTL check for default.\`${table}\` in ${backoff}s..." >&2
+                            sleep "$backoff"
+                            backoff=$((backoff * 2))
+                          fi
+                          attempt=$((attempt + 1))
+                        done
+                        echo "ERROR: failed to materialize TTL on default.\`${table}\` after ${MAX_ATTEMPTS} attempts." >&2
+                        return 1
+                      }
+
                       reconcile_table_ttl() {
                         table="$1"
                         label="$2"
@@ -5700,22 +5769,25 @@ additionalManifests:
                         esac
                         attempt=1
                         backoff=5
+                        ttl_ready=0
                         while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
-                          if current_ddl=$(ch_query "SELECT create_table_query FROM system.tables WHERE database = 'default' AND name = '${table}' FORMAT TSVRaw"); then
+                          if current_ddl=$(ch_read "SELECT create_table_query FROM system.tables WHERE database = 'default' AND name = '${table}' FORMAT TSVRaw"); then
                             if [ -z "$current_ddl" ]; then
                               echo "Table default.\`${table}\` no longer exists; skipping."
                               return 0
                             fi
                             if has_expected_ttl "$current_ddl" "$canonical_ttl"; then
                               echo "${label} TTL already configured on default.\`${table}\`; skipping ALTER."
-                              return 0
+                              ttl_ready=1
+                              break
                             fi
                             echo "Applying ${label} TTL on default.\`${table}\` (attempt ${attempt}/${MAX_ATTEMPTS})..."
-                            if ch_query "ALTER TABLE default.\`${table}\` ${modify_ttl_clause} SETTINGS ${ALTER_SETTINGS}" >/dev/null; then
-                              if verified_ddl=$(ch_query "SELECT create_table_query FROM system.tables WHERE database = 'default' AND name = '${table}' FORMAT TSVRaw") \
+                            if ch_alter "ALTER TABLE default.\`${table}\` ${modify_ttl_clause} SETTINGS ${MODIFY_TTL_SETTINGS}" >/dev/null; then
+                              if verified_ddl=$(ch_read "SELECT create_table_query FROM system.tables WHERE database = 'default' AND name = '${table}' FORMAT TSVRaw") \
                                 && has_expected_ttl "$verified_ddl" "$canonical_ttl"; then
                                 echo "Verified ${label} TTL on default.\`${table}\`."
-                                return 0
+                                ttl_ready=1
+                                break
                               fi
                               echo "ALTER returned 2xx on default.\`${table}\` but expected TTL was not observed in system.tables." >&2
                             fi
@@ -5727,8 +5799,11 @@ additionalManifests:
                           fi
                           attempt=$((attempt + 1))
                         done
-                        echo "ERROR: failed to reconcile ${label} TTL on default.\`${table}\` after ${MAX_ATTEMPTS} attempts." >&2
-                        return 1
+                        if [ "$ttl_ready" -ne 1 ]; then
+                          echo "ERROR: failed to reconcile ${label} TTL on default.\`${table}\` after ${MAX_ATTEMPTS} attempts." >&2
+                          return 1
+                        fi
+                        materialize_table_ttl_if_needed "$table"
                       }
 
                       FAILED=0
@@ -5737,7 +5812,7 @@ additionalManifests:
                         label="$2"
                         modify_ttl_clause="$3"
                         canonical_ttl="$4"
-                        if ! tables=$(ch_query_retry "SELECT name FROM system.tables WHERE database = 'default' AND name LIKE '${like_pattern}' FORMAT TSVRaw"); then
+                        if ! tables=$(ch_read_retry "SELECT name FROM system.tables WHERE database = 'default' AND name LIKE '${like_pattern}' FORMAT TSVRaw"); then
                           echo "ERROR: failed to list tables matching ${like_pattern}." >&2
                           FAILED=1
                           return 0
