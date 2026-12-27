@@ -43,12 +43,15 @@ server:
     - name: litellm-metrics-auth
       mountPath: /etc/prometheus-litellm
       readOnly: true
-  # Mirror all Prometheus scraped series into ClickStack ClickHouse (native PromQL side-by-side)
-  remoteWrite:
-    - url: "http://clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:9363/write"
-      queue_config:
-        max_samples_per_send: 2000
-        batch_send_deadline: 5s
+  # Trigger a clean Recreate rollout on ConfigMap changes while enableConfigReloader is false.
+  podAnnotations:
+    prometheus.publicai.co/config-rev: "2"
+  # Do NOT remoteWrite to ClickStack ClickHouse (:9363/write): ClickStack's OTel Collector already
+  # scrapes all required targets directly (prometheus/publicai + k8s_cluster + OTLP). Mirroring
+  # Prometheus duplicated app scrapes (causing 2x PromQL double-counting) and flooded metrics_ts
+  # with ~11.8M samples/hr (~54% of volume, mostly unused apiserver/etcd/cadvisor histograms)
+  # plus ~9,300 small remote-write INSERTs/hr driving system.part_log/query_log bloat.
+  remoteWrite: []
 
 extraScrapeConfigs: |
   - job_name: 'litellm'

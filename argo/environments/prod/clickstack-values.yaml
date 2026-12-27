@@ -197,7 +197,7 @@ clickstack:
     # Run scheduled tasks (clickstack-check-alerts CronJob) in one-shot mode so each
     # Job exits after evaluation instead of looping indefinitely and blocking future runs.
     RUN_SCHEDULED_TASKS_EXTERNALLY: "true"
-    # Production ClickHouse retention limits (TTL) sized for 50Gi EBS volume.
+    # Production ClickHouse retention limits (TTL) sized for 150Gi EBS volume.
     # RECONCILE_TABLE_TTL=true ensures existing tables are ALTERed on collector startup.
     HYPERDX_OTEL_EXPORTER_TABLES_TTL: "30d"
     HYPERDX_OTEL_EXPORTER_LOGS_TTL: "14d"
@@ -4374,14 +4374,20 @@ clickhouse:
         storageClassName: ebs-sc
         resources:
           requests:
-            storage: 50Gi
+            storage: 150Gi
       settings:
+        # Console logging (stdout -> clickstack-log-agent -> otel_logs) stays unconditionally
+        # enabled in clickhouse-operator; disabling duplicate file logs avoids writing up to
+        # 2 GiB (10 x 100M .log + .err.log) onto the same ClickHouse data PVC.
+        logger:
+          level: information
+          logToFile: false
         extraConfig:
           # Cap ClickHouse at 80% of container memory limit (leaving 20% for OS page cache & jemalloc)
           # while keeping memory_worker_dynamic_hard_limit enabled (default).
           max_server_memory_usage_to_ram_ratio: 0.8
           # Shorten system.*_log retention (chart default 30d) and metric_log sampling (default 1s)
-          # to reduce disk and background merge pressure on the 50Gi PVC.
+          # to reduce disk and background merge pressure on the ClickHouse data PVC.
           query_log:
             ttl: event_date + INTERVAL 7 DAY DELETE
           part_log:
@@ -4394,7 +4400,7 @@ clickhouse:
             collect_interval_milliseconds: 5000
             ttl: event_date + INTERVAL 7 DAY DELETE
           merge_tree:
-            # Cap single background merge size proportionally to the 50Gi PVC (default 150GiB).
+            # Cap single background merge size to bound merge memory (10Gi container) and temp disk headroom (default 150GiB).
             max_bytes_to_merge_at_max_space_in_pool: 8589934592
             # Lower vertical merge threshold (default 131072) so wide 2,122-column system.metric_log
             # merges Vertically (~50-100MiB) instead of Horizontally (~1.5GiB).
@@ -4660,6 +4666,11 @@ additionalManifests:
                       value: "production"
                     - name: OTEL_SERVICE_NAME
                       value: "hdx-oss-task-check-alerts"
+                    # Disable OTel metric export on this 1-minute ephemeral CronJob (1,440 pods/day);
+                    # unique host_name/service_instance_id labels per run leaked ~114k dead v8js_*/nodejs_*
+                    # series/day (>2.1M dead rows in metrics_ts .inner_id.tags). Logs & traces stay active.
+                    - name: OTEL_METRICS_EXPORTER
+                      value: "none"
                     - name: APP_TYPE
                       value: "scheduled-task"
                     - name: MONGODB_PASSWORD
@@ -5727,8 +5738,10 @@ additionalManifests:
               configMap:
                 name: clickstack-alerts-config
 
-  # Enforce 30-day retention TTL on ClickHouse PromQL TimeSeries inner samples table
-  # (metrics_ts .inner_id.samples.* has no built-in TTL by default).
+  # Enforce retention TTLs on ClickHouse PromQL TimeSeries inner tables:
+  # - .inner_id.samples.* (30d): no built-in TTL by default
+  # - .inner_id.tags.* (31d, strictly > samples TTL and >> 1h tags deduplication cache):
+  #   prevents unbounded lifelong accumulation of dead series metadata (e.g. rotated pods/keys).
   - apiVersion: batch/v1
     kind: CronJob
     metadata:
@@ -5760,6 +5773,13 @@ additionalManifests:
                     - -ec
                     - |
                       CH_URL="http://clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:8123"
+                      TAG_TABLES=$(curl -fsS -u "otelcollector:${CLICKHOUSE_PASSWORD}" "$CH_URL" \
+                        --data-binary "SELECT name FROM system.tables WHERE database = 'default' AND name LIKE '.inner_id.tags.%'")
+                      for T in $TAG_TABLES; do
+                        echo "Ensuring 31-day TTL on default.\`${T}\`"
+                        curl -fsS -u "otelcollector:${CLICKHOUSE_PASSWORD}" "$CH_URL" \
+                          --data-binary "ALTER TABLE default.\`${T}\` MODIFY TTL toDateTime(ifNull(max_time, toDateTime64('2100-01-01 00:00:00', 3))) + INTERVAL 31 DAY"
+                      done
                       TABLES=$(curl -fsS -u "otelcollector:${CLICKHOUSE_PASSWORD}" "$CH_URL" \
                         --data-binary "SELECT name FROM system.tables WHERE database = 'default' AND name LIKE '.inner_id.samples.%'")
                       for T in $TABLES; do
