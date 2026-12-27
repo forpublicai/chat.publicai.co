@@ -197,12 +197,12 @@ clickstack:
     # Run scheduled tasks (clickstack-check-alerts CronJob) in one-shot mode so each
     # Job exits after evaluation instead of looping indefinitely and blocking future runs.
     RUN_SCHEDULED_TASKS_EXTERNALLY: "true"
-    # Production ClickHouse retention limits (TTL) sized for 50Gi EBS volume.
+    # Production ClickHouse retention limits (TTL) sized for durable headroom on the 200Gi EBS volume.
     # RECONCILE_TABLE_TTL=true ensures existing tables are ALTERed on collector startup.
-    HYPERDX_OTEL_EXPORTER_TABLES_TTL: "30d"
+    HYPERDX_OTEL_EXPORTER_TABLES_TTL: "14d"
     HYPERDX_OTEL_EXPORTER_LOGS_TTL: "14d"
     HYPERDX_OTEL_EXPORTER_TRACES_TTL: "14d"
-    HYPERDX_OTEL_EXPORTER_METRICS_TTL: "30d"
+    HYPERDX_OTEL_EXPORTER_METRICS_TTL: "14d"
     HYPERDX_OTEL_EXPORTER_SESSIONS_TTL: "14d"
     HYPERDX_OTEL_EXPORTER_RECONCILE_TABLE_TTL: "true"
 
@@ -4374,14 +4374,26 @@ clickhouse:
         storageClassName: ebs-sc
         resources:
           requests:
-            storage: 50Gi
+            storage: 200Gi
       settings:
+        # Emit warnings/errors to stdout only (collected by clickstack-log-agent).
+        # Disables redundant 10x100MiB file logs on the data PVC and prevents <Information>
+        # PrometheusRequestHandler/query chatter from feeding back into otel_logs.
+        logger:
+          level: warning
+          logToFile: false
         extraConfig:
           # Cap ClickHouse at 80% of container memory limit (leaving 20% for OS page cache & jemalloc)
           # while keeping memory_worker_dynamic_hard_limit enabled (default).
           max_server_memory_usage_to_ram_ratio: 0.8
+          # Reserve 2 GiB on the default disk so ClickHouse rejects inserts gracefully before
+          # ext4 hits 0 B free (errno 28 ENOSPC), preserving headroom for metadata and restarts.
+          storage_configuration:
+            disks:
+              default:
+                keep_free_space_bytes: 2147483648
           # Shorten system.*_log retention (chart default 30d) and metric_log sampling (default 1s)
-          # to reduce disk and background merge pressure on the 50Gi PVC.
+          # to keep ClickHouse diagnostic tables bounded.
           query_log:
             ttl: event_date + INTERVAL 7 DAY DELETE
           part_log:
@@ -4394,7 +4406,8 @@ clickhouse:
             collect_interval_milliseconds: 5000
             ttl: event_date + INTERVAL 7 DAY DELETE
           merge_tree:
-            # Cap single background merge size proportionally to the 50Gi PVC (default 150GiB).
+            # Cap single background merge size at 8 GiB (default 150 GiB) to bound merge scratch
+            # disk and memory overhead on the 10 GiB Guaranteed container.
             max_bytes_to_merge_at_max_space_in_pool: 8589934592
             # Lower vertical merge threshold (default 131072) so wide 2,122-column system.metric_log
             # merges Vertically (~50-100MiB) instead of Horizontally (~1.5GiB).
@@ -4419,6 +4432,11 @@ otel-collector:
   enabled: true
   mode: deployment
   replicaCount: 1
+  # Force Argo CD rollout when clickstack-config TTL env vars change (chart's
+  # rollout/release-revision stays 1 under helm template), so migrate applies
+  # ALTER TABLE ... MODIFY TTL on startup via HYPERDX_OTEL_EXPORTER_RECONCILE_TABLE_TTL.
+  podAnnotations:
+    clickstack.publicai.co/ttl-config-rev: "2"
   serviceAccount:
     create: true
     name: clickstack-otel-collector
@@ -4660,6 +4678,11 @@ additionalManifests:
                       value: "production"
                     - name: OTEL_SERVICE_NAME
                       value: "hdx-oss-task-check-alerts"
+                    # Disable OTel runtime metric export from ephemeral 1-minute CronJob pods:
+                    # each run generates a unique host_name + random UUID service_instance_id,
+                    # creating ~200K/day unbounded v8js_*/nodejs_* series in metrics_ts (.inner_id.tags).
+                    - name: OTEL_METRICS_EXPORTER
+                      value: "none"
                     - name: APP_TYPE
                       value: "scheduled-task"
                     - name: MONGODB_PASSWORD
@@ -5727,15 +5750,15 @@ additionalManifests:
               configMap:
                 name: clickstack-alerts-config
 
-  # Enforce 30-day retention TTL on ClickHouse PromQL TimeSeries inner samples table
-  # (metrics_ts .inner_id.samples.* has no built-in TTL by default).
+  # Enforce bounded retention TTL on ClickHouse PromQL TimeSeries inner tables
+  # (metrics_ts .inner_id.samples.* and .inner_id.tags.* have no built-in TTL by default).
   - apiVersion: batch/v1
     kind: CronJob
     metadata:
       name: clickstack-metrics-ts-ttl
       namespace: clickstack
     spec:
-      schedule: "15 3 * * *"
+      schedule: "15 */6 * * *"
       concurrencyPolicy: Forbid
       successfulJobsHistoryLimit: 2
       failedJobsHistoryLimit: 2
@@ -5760,12 +5783,19 @@ additionalManifests:
                     - -ec
                     - |
                       CH_URL="http://clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:8123"
-                      TABLES=$(curl -fsS -u "otelcollector:${CLICKHOUSE_PASSWORD}" "$CH_URL" \
+                      SAMPLE_TABLES=$(curl -fsS -u "otelcollector:${CLICKHOUSE_PASSWORD}" "$CH_URL" \
                         --data-binary "SELECT name FROM system.tables WHERE database = 'default' AND name LIKE '.inner_id.samples.%'")
-                      for T in $TABLES; do
-                        echo "Ensuring 30-day TTL on default.\`${T}\`"
+                      for T in $SAMPLE_TABLES; do
+                        echo "Ensuring 14-day TTL on default.\`${T}\`"
                         curl -fsS -u "otelcollector:${CLICKHOUSE_PASSWORD}" "$CH_URL" \
-                          --data-binary "ALTER TABLE default.\`${T}\` MODIFY TTL toDateTime(timestamp) + INTERVAL 30 DAY"
+                          --data-binary "ALTER TABLE default.\`${T}\` MODIFY TTL toDateTime(timestamp) + INTERVAL 14 DAY"
+                      done
+                      TAG_TABLES=$(curl -fsS -u "otelcollector:${CLICKHOUSE_PASSWORD}" "$CH_URL" \
+                        --data-binary "SELECT name FROM system.tables WHERE database = 'default' AND name LIKE '.inner_id.tags.%'")
+                      for T in $TAG_TABLES; do
+                        echo "Ensuring 15-day TTL on default.\`${T}\`"
+                        curl -fsS -u "otelcollector:${CLICKHOUSE_PASSWORD}" "$CH_URL" \
+                          --data-binary "ALTER TABLE default.\`${T}\` MODIFY TTL toDateTime(coalesce(max_time, toDateTime64('2099-01-01 00:00:00', 3))) + INTERVAL 15 DAY"
                       done
                       echo "metrics_ts TTL reconciliation complete."
 
