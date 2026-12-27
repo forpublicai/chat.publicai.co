@@ -45,21 +45,37 @@ singleBinary:
   replicas: 1
   resources:
     requests:
-      cpu: 200m
-      memory: 1Gi
+      cpu: 50m
+      memory: 384Mi
     limits:
-      cpu: 1000m
-      memory: 2Gi
+      cpu: 500m
+      memory: 1Gi
   persistence:
     enabled: true
     storageClass: ebs-sc
     size: 30Gi
+sidecar:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 96Mi
+    limits:
+      cpu: 200m
+      memory: 192Mi
 chunksCache:
   allocatedMemory: 512
-  allocatedCPU: 100m
+  allocatedCPU: 25m
 resultsCache:
-  allocatedMemory: 256
-  allocatedCPU: 100m
+  allocatedMemory: 64
+  allocatedCPU: 25m
+memcachedExporter:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 50m
+      memory: 64Mi
 gateway:
   enabled: false
 lokiCanary:
