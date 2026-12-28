@@ -263,7 +263,9 @@ healthcheck:
     apiUrl: "https://api.publicai.co"
     emailInbox: "publicaitests@agentmail.to"
     testModel: "swiss-ai/apertus-v1.5-8b"
-    timeoutSeconds: 240
+    timeoutSeconds: 480
+    chatModelTimeoutSeconds: 30
+    chatStepTimeoutSeconds: 300
     lagoApiUrl: "https://lago-api.publicai.co"
     zuploAccountName: "maroon_confused_gopher"
     zuploProjectName: "dev-portal-with-api-keys"

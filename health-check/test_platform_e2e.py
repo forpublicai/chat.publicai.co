@@ -581,6 +581,500 @@ class PlatformE2EUnitTests(unittest.TestCase):
         self.assertIn("ui_balance=$0.00", msg)
         self.assertIn("reloads=", msg)
 
+    def test_select_chat_models_ordering_filtering_and_deduplication(self):
+        listed = [
+            "org/text-embed-v1",
+            "BSC-LT/ALIA-40b-instruct",
+            "org/whisper-large",
+            "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+            "swiss-ai/apertus-v1.5-70b",
+            "BSC-LT/ALIA-40b-instruct",
+            "org/rerank-v2",
+        ]
+        # Preferred model listed -> goes first, followed by remaining chat-capable models in list order
+        self.assertEqual(
+            e2e.select_chat_models(listed, "swiss-ai/apertus-v1.5-70b"),
+            [
+                "swiss-ai/apertus-v1.5-70b",
+                "BSC-LT/ALIA-40b-instruct",
+                "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+            ],
+        )
+        self.assertEqual(
+            e2e.select_chat_model(listed, "swiss-ai/apertus-v1.5-70b"),
+            "swiss-ai/apertus-v1.5-70b",
+        )
+
+        # Preferred model NOT listed (prod swiss-ai/apertus-v1.5-8b case) -> unlisted preferred is omitted
+        self.assertEqual(
+            e2e.select_chat_models(listed, "swiss-ai/apertus-v1.5-8b"),
+            [
+                "BSC-LT/ALIA-40b-instruct",
+                "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+                "swiss-ai/apertus-v1.5-70b",
+            ],
+        )
+
+        # Only non-chat models listed -> falls back to all listed models in order
+        self.assertEqual(
+            e2e.select_chat_models(["org/embed-1", "org/audio-2"], "missing/model"),
+            ["org/embed-1", "org/audio-2"],
+        )
+
+        with self.assertRaises(ValueError):
+            e2e.select_chat_models([], "swiss-ai/apertus-v1.5-8b")
+
+    def test_run_chat_completion_with_fallback_recovers_in_order_when_preferred_unlisted(self):
+        # Reproduces the prod outage where preferred swiss-ai/apertus-v1.5-8b is unlisted,
+        # BSC-LT/ALIA-40b-instruct returns HTTP 403 (inactive nextbit256 key), and the next model works.
+        seen_requests: list[tuple[str, bool]] = []
+        secret_key = "zpka_live_secret_token_99999"
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            model_id = body["model"]
+            seen_requests.append((model_id, bool(body.get("stream"))))
+            if model_id == "BSC-LT/ALIA-40b-instruct":
+                return httpx.Response(
+                    403,
+                    json={
+                        "error": {
+                            "message": f"Invalid or inactive API key (leaked {secret_key})",
+                            "type": "authentication_error",
+                        }
+                    },
+                )
+            if model_id == "aisingapore/Gemma-SEA-LION-v4-27B-IT":
+                sse = 'data: {"choices":[{"delta":{"content":"hello"}}]}\n\ndata: [DONE]\n\n'
+                return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+            return httpx.Response(500, text="should not be reached")
+
+        models = [
+            "BSC-LT/ALIA-40b-instruct",
+            "org/text-embed-001",
+            "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+            "swiss-ai/apertus-v1.5-70b",
+        ]
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            outcome = e2e.run_chat_completion_with_fallback(
+                client,
+                "https://api.publicai.co",
+                secret_key,
+                models,
+                preferred_model="swiss-ai/apertus-v1.5-8b",
+                per_model_timeout_seconds=10.0,
+                total_timeout_seconds=60.0,
+                extra_secrets=[secret_key],
+            )
+
+        self.assertTrue(outcome.success)
+        self.assertEqual(outcome.served_model, "aisingapore/Gemma-SEA-LION-v4-27B-IT")
+        self.assertIsNotNone(outcome.ttft)
+        self.assertIsNone(outcome.error)
+        # HTTP 403 must NOT trigger a redundant non-streaming retry; 3rd chat model must NOT be called
+        self.assertEqual(
+            seen_requests,
+            [
+                ("BSC-LT/ALIA-40b-instruct", True),
+                ("aisingapore/Gemma-SEA-LION-v4-27B-IT", True),
+            ],
+        )
+        self.assertEqual(len(outcome.attempts), 2)
+        self.assertEqual(outcome.attempts[0]["model"], "BSC-LT/ALIA-40b-instruct")
+        self.assertFalse(outcome.attempts[0]["success"])
+        self.assertIn("HTTP Error 403", outcome.attempts[0]["error"])
+        self.assertIn("Invalid or inactive API key", outcome.attempts[0]["error"])
+        self.assertNotIn(secret_key, outcome.attempts[0]["error"])
+        self.assertEqual(outcome.attempts[1]["model"], "aisingapore/Gemma-SEA-LION-v4-27B-IT")
+        self.assertTrue(outcome.attempts[1]["success"])
+        self.assertIsNone(outcome.attempts[1]["error"])
+
+    def test_run_chat_completion_with_fallback_tries_preferred_first_then_remaining_in_order(self):
+        seen_models: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            model_id = body["model"]
+            seen_models.append(model_id)
+            if model_id == "swiss-ai/apertus-v1.5-70b":
+                return httpx.Response(503, text="upstream overloaded")
+            if model_id == "BSC-LT/ALIA-40b-instruct":
+                return httpx.Response(403, text="Invalid or inactive API key")
+            sse = 'data: {"choices":[{"delta":{"content":"hello"}}]}\n\ndata: [DONE]\n\n'
+            return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+
+        models = [
+            "BSC-LT/ALIA-40b-instruct",
+            "org/rerank-v1",
+            "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+            "swiss-ai/apertus-v1.5-70b",
+        ]
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            outcome = e2e.run_chat_completion_with_fallback(
+                client,
+                "https://api.publicai.co",
+                "zpka_test_key_12345678",
+                models,
+                preferred_model="swiss-ai/apertus-v1.5-70b",
+                per_model_timeout_seconds=10.0,
+                total_timeout_seconds=60.0,
+            )
+
+        self.assertTrue(outcome.success)
+        self.assertEqual(outcome.served_model, "aisingapore/Gemma-SEA-LION-v4-27B-IT")
+        self.assertEqual(
+            seen_models,
+            [
+                "swiss-ai/apertus-v1.5-70b",
+                "BSC-LT/ALIA-40b-instruct",
+                "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+            ],
+        )
+        self.assertEqual([a["model"] for a in outcome.attempts], seen_models)
+        self.assertEqual([a["success"] for a in outcome.attempts], [False, False, True])
+
+    def test_run_chat_completion_with_fallback_all_models_fail_reports_no_served_model(self):
+        seen_models: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            model_id = body["model"]
+            seen_models.append(model_id)
+            if model_id == "m/preferred":
+                return httpx.Response(403, text="Invalid or inactive API key")
+            if model_id == "m/second":
+                raise httpx.ReadTimeout("timed out reading response")
+            if model_id == "m/third":
+                return httpx.Response(502, text="Bad Gateway")
+            return httpx.Response(500, text="unexpected")
+
+        models = ["m/second", "m/embed-skip", "m/preferred", "m/third"]
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            outcome = e2e.run_chat_completion_with_fallback(
+                client,
+                "https://api.publicai.co",
+                "zpka_test_key_12345678",
+                models,
+                preferred_model="m/preferred",
+                per_model_timeout_seconds=5.0,
+                total_timeout_seconds=60.0,
+            )
+
+        self.assertFalse(outcome.success)
+        self.assertIsNone(outcome.served_model)
+        self.assertIsNone(outcome.ttft)
+        self.assertEqual(seen_models, ["m/preferred", "m/second", "m/third"])
+        self.assertEqual(len(outcome.attempts), 3)
+        self.assertTrue(all(not a["success"] for a in outcome.attempts))
+        self.assertIn("HTTP Error 403", outcome.attempts[0]["error"])
+        self.assertIn("Timed out", outcome.attempts[1]["error"])
+        self.assertIn("HTTP Error 502", outcome.attempts[2]["error"])
+        self.assertIsNotNone(outcome.error)
+        self.assertIn("All 3 eligible chat models failed", outcome.error)
+        self.assertIn("m/preferred", outcome.error)
+        self.assertIn("m/second", outcome.error)
+        self.assertIn("m/third", outcome.error)
+
+    def test_call_chat_completion_non_stream_fallback_policy_and_timeout(self):
+        # 1. HTTP 400 (stream unsupported) falls back once to non-streaming within the same budget
+        stream_flags_400: list[bool] = []
+
+        def handler_400(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            stream_flags_400.append(bool(body.get("stream")))
+            if body.get("stream"):
+                return httpx.Response(400, text="streaming not supported for this model")
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": "hello"}}]},
+            )
+
+        with httpx.Client(transport=httpx.MockTransport(handler_400)) as client:
+            latency = e2e.call_chat_completion(
+                client,
+                "https://api.publicai.co",
+                "zpka_test_key_12345678",
+                "m/non-stream",
+                timeout_seconds=5.0,
+            )
+        self.assertGreaterEqual(latency, 0.0)
+        self.assertEqual(stream_flags_400, [True, False])
+
+        # 2. HTTP 200 empty SSE stream falls back once to non-streaming
+        stream_flags_empty: list[bool] = []
+
+        def handler_empty_stream(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            stream_flags_empty.append(bool(body.get("stream")))
+            if body.get("stream"):
+                return httpx.Response(200, text="data: [DONE]\n\n")
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": "hello"}}]},
+            )
+
+        with httpx.Client(transport=httpx.MockTransport(handler_empty_stream)) as client:
+            latency = e2e.call_chat_completion(
+                client,
+                "https://api.publicai.co",
+                "zpka_test_key_12345678",
+                "m/empty-sse",
+                timeout_seconds=5.0,
+            )
+        self.assertGreaterEqual(latency, 0.0)
+        self.assertEqual(stream_flags_empty, [True, False])
+
+        # 3. Timeout fails immediately without sending a second non-streaming request
+        timeout_calls: list[bool] = []
+
+        def handler_timeout(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            timeout_calls.append(bool(body.get("stream")))
+            raise httpx.ReadTimeout("stream timed out")
+
+        with httpx.Client(transport=httpx.MockTransport(handler_timeout)) as client:
+            with self.assertRaises(TimeoutError):
+                e2e.call_chat_completion(
+                    client,
+                    "https://api.publicai.co",
+                    "zpka_test_key_12345678",
+                    "m/slow",
+                    timeout_seconds=2.0,
+                )
+        self.assertEqual(timeout_calls, [True])
+
+    def test_run_chat_completion_with_fallback_enforces_per_model_and_step_time_budget(self):
+        recorded_timeouts: list[tuple[str, float]] = []
+
+        def slow_failing_call(
+            client: httpx.Client,
+            api_url: str,
+            api_key: str,
+            model_id: str,
+            *,
+            timeout_seconds: float,
+        ) -> float:
+            recorded_timeouts.append((model_id, timeout_seconds))
+            import time as _time
+
+            _time.sleep(0.08)
+            raise TimeoutError(f"Timed out after {timeout_seconds:.2f}s on {model_id}")
+
+        with httpx.Client() as client:
+            outcome = e2e.run_chat_completion_with_fallback(
+                client,
+                "https://api.publicai.co",
+                "zpka_test_key_12345678",
+                ["m/1", "m/2", "m/3", "m/4"],
+                preferred_model="",
+                per_model_timeout_seconds=0.10,
+                total_timeout_seconds=0.18,
+                call_fn=slow_failing_call,
+            )
+
+        self.assertFalse(outcome.success)
+        self.assertIsNone(outcome.served_model)
+        # Budget (~0.18s) should stop before attempting all 4 slow models
+        self.assertLess(len(outcome.attempts), 4)
+        self.assertGreaterEqual(len(outcome.attempts), 2)
+        for _, to_val in recorded_timeouts:
+            self.assertLessEqual(to_val, 0.10 + 1e-6)
+        self.assertIn("untried after", outcome.error or "")
+
+    def test_main_formats_and_logs_platform_e2e_chosen_model_and_attempts(self):
+        hc_main.failure_streaks["platform_e2e"] = {}
+        attempts = [
+            {
+                "model": "BSC-LT/ALIA-40b-instruct",
+                "success": False,
+                "ttft": None,
+                "duration_seconds": 26.3,
+                "error": "HTTP Error 403: Invalid or inactive API key",
+            },
+            {
+                "model": "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+                "success": True,
+                "ttft": 2.75,
+                "duration_seconds": 2.75,
+                "error": None,
+            },
+        ]
+        results = [
+            {
+                "step": "api_chat_completion",
+                "model": "api_chat_completion",
+                "success": True,
+                "skipped": False,
+                "ttft": 2.75,
+                "duration_seconds": 29.05,
+                "error": None,
+                "chosen_model": "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+                "attempted_models": attempts,
+            }
+        ]
+        hc_main.update_failure_streaks("platform_e2e", results, 1700000000.0)
+        formatted = hc_main.format_layer_results(
+            "platform_e2e",
+            results,
+            1700000000.0,
+            None,
+            3600.0,
+            extra_fields={
+                "total_duration_seconds": 67.2,
+                "core_success": True,
+                "cleanup_success": True,
+                "chosen_model": "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+                "attempted_models": attempts,
+            },
+        )
+        self.assertEqual(formatted["chosen_model"], "aisingapore/Gemma-SEA-LION-v4-27B-IT")
+        self.assertEqual(formatted["attempted_models"], attempts)
+        step = formatted["results"][0]
+        self.assertEqual(step["chosen_model"], "aisingapore/Gemma-SEA-LION-v4-27B-IT")
+        self.assertEqual(step["attempted_models"], attempts)
+
+        with self.assertLogs("health-check", level="INFO") as logs:
+            hc_main.log_check_results("platform-e2e", results, None, default_api_base="https://platform.publicai.co")
+        self.assertTrue(
+            any("WARNING" in line and "succeeded via fallback model aisingapore/Gemma-SEA-LION-v4-27B-IT" in line for line in logs.output)
+        )
+        self.assertFalse(any("ERROR" in line for line in logs.output))
+
+    def test_run_chat_completion_with_fallback_preferred_succeeds_first_without_fallback(self):
+        seen_models: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            seen_models.append(body["model"])
+            sse = 'data: {"choices":[{"delta":{"content":"hello"}}]}\n\ndata: [DONE]\n\n'
+            return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            outcome = e2e.run_chat_completion_with_fallback(
+                client,
+                "https://api.publicai.co",
+                "zpka_test_key_12345678",
+                ["BSC-LT/ALIA-40b-instruct", "swiss-ai/apertus-v1.5-70b"],
+                preferred_model="swiss-ai/apertus-v1.5-70b",
+                per_model_timeout_seconds=10.0,
+                total_timeout_seconds=60.0,
+            )
+
+        self.assertTrue(outcome.success)
+        self.assertEqual(outcome.served_model, "swiss-ai/apertus-v1.5-70b")
+        self.assertEqual(seen_models, ["swiss-ai/apertus-v1.5-70b"])
+        self.assertEqual(len(outcome.attempts), 1)
+        self.assertTrue(outcome.attempts[0]["success"])
+        self.assertIsNone(outcome.attempts[0]["error"])
+
+        # Direct first-attempt success must NOT emit a fallback WARNING log
+        results = [
+            {
+                "step": "api_chat_completion",
+                "model": "api_chat_completion",
+                "success": True,
+                "skipped": False,
+                "ttft": outcome.ttft,
+                "duration_seconds": 0.1,
+                "error": None,
+                "chosen_model": outcome.served_model,
+                "attempted_models": outcome.attempts,
+            }
+        ]
+        with self.assertLogs("health-check", level="INFO") as logs:
+            hc_main.log_check_results("platform-e2e", results, None, default_api_base="https://platform.publicai.co")
+        self.assertFalse(any("WARNING" in line for line in logs.output))
+        self.assertFalse(any("ERROR" in line for line in logs.output))
+
+    def test_e2e_config_reads_chat_timeout_env_vars(self):
+        orig = {
+            k: os.environ.get(k)
+            for k in (
+                "PLATFORM_E2E_TIMEOUT_SECONDS",
+                "PLATFORM_E2E_CHAT_MODEL_TIMEOUT_SECONDS",
+                "PLATFORM_E2E_CHAT_STEP_TIMEOUT_SECONDS",
+            )
+        }
+        try:
+            os.environ["PLATFORM_E2E_TIMEOUT_SECONDS"] = "420"
+            os.environ["PLATFORM_E2E_CHAT_MODEL_TIMEOUT_SECONDS"] = "22"
+            os.environ["PLATFORM_E2E_CHAT_STEP_TIMEOUT_SECONDS"] = "210"
+            cfg = e2e.E2EConfig.from_env()
+            self.assertEqual(cfg.pipeline_timeout_seconds, 420.0)
+            self.assertEqual(cfg.chat_model_timeout_seconds, 22.0)
+            self.assertEqual(cfg.chat_step_timeout_seconds, 210.0)
+        finally:
+            for k, v in orig.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_run_platform_e2e_check_stores_chosen_model_and_attempted_models(self):
+        from unittest import mock
+
+        payload = {
+            "success": True,
+            "core_success": True,
+            "cleanup_success": True,
+            "total_duration_seconds": 42.5,
+            "chosen_model": "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+            "attempted_models": [
+                {
+                    "model": "BSC-LT/ALIA-40b-instruct",
+                    "success": False,
+                    "ttft": None,
+                    "duration_seconds": 26.1,
+                    "error": "HTTP Error 403: Invalid or inactive API key",
+                },
+                {
+                    "model": "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+                    "success": True,
+                    "ttft": 2.6,
+                    "duration_seconds": 2.6,
+                    "error": None,
+                },
+            ],
+            "error": None,
+            "results": [
+                {
+                    "step": "api_chat_completion",
+                    "model": "api_chat_completion",
+                    "success": True,
+                    "skipped": False,
+                    "ttft": 2.6,
+                    "duration_seconds": 28.7,
+                    "error": None,
+                    "chosen_model": "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+                    "attempted_models": [
+                        {
+                            "model": "BSC-LT/ALIA-40b-instruct",
+                            "success": False,
+                            "ttft": None,
+                            "duration_seconds": 26.1,
+                            "error": "HTTP Error 403: Invalid or inactive API key",
+                        },
+                        {
+                            "model": "aisingapore/Gemma-SEA-LION-v4-27B-IT",
+                            "success": True,
+                            "ttft": 2.6,
+                            "duration_seconds": 2.6,
+                            "error": None,
+                        },
+                    ],
+                }
+            ],
+        }
+
+        fake_proc = mock.MagicMock()
+        fake_proc.communicate.return_value = (json.dumps(payload), "")
+        with mock.patch.object(hc_main.subprocess, "Popen", return_value=fake_proc):
+            hc_main.run_platform_e2e_check()
+
+        self.assertEqual(hc_main.platform_e2e_chosen_model, "aisingapore/Gemma-SEA-LION-v4-27B-IT")
+        self.assertEqual(len(hc_main.platform_e2e_attempted_models), 2)
+        self.assertIsNone(hc_main.platform_e2e_last_error)
+
 
 if __name__ == "__main__":
     unittest.main()

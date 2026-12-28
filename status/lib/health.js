@@ -199,6 +199,31 @@ function buildDiagnosis(suppliersLayer, routerLayer, zuploLayer) {
     .sort((a, b) => a.model.localeCompare(b.model));
 }
 
+function sanitizeAttemptedModels(rawAttempts) {
+  if (!Array.isArray(rawAttempts)) return null;
+  return rawAttempts
+    .filter((attempt) => attempt && typeof attempt === "object" && attempt.model)
+    .map((attempt) => {
+      const ok = Boolean(attempt.success);
+      const rawDur =
+        typeof attempt.duration_seconds === "number" &&
+        Number.isFinite(attempt.duration_seconds)
+          ? Number(attempt.duration_seconds.toFixed(3))
+          : null;
+      const rawTtft =
+        typeof attempt.ttft === "number" && Number.isFinite(attempt.ttft)
+          ? Number(attempt.ttft.toFixed(3))
+          : null;
+      return {
+        model: String(attempt.model),
+        status: ok ? "ok" : "error",
+        ttft_seconds: ok ? rawTtft : null,
+        duration_seconds: rawDur,
+        error: ok ? null : sanitizeError(attempt.error),
+      };
+    });
+}
+
 function buildE2ELayer(rawLayer, { nowSec }) {
   const intervalSeconds = Number(rawLayer?.interval_seconds) || 3600;
   const lastRunTs = Number(rawLayer?.last_run_timestamp) || 0;
@@ -220,7 +245,7 @@ function buildE2ELayer(rawLayer, { nowSec }) {
           : null;
     const durationSeconds = rawDur !== null ? Number(rawDur.toFixed(3)) : null;
 
-    return {
+    const stepEntry = {
       step: String(item.step || item.model || ""),
       status: skipped ? "skipped" : ok ? "ok" : "error",
       duration_seconds: durationSeconds,
@@ -229,6 +254,21 @@ function buildE2ELayer(rawLayer, { nowSec }) {
         ok || skipped ? 0 : Number(item.consecutive_failures) || 1,
       failing_since: ok || skipped ? null : item.failing_since || null,
     };
+
+    if ("chosen_model" in item) {
+      const rawChosen =
+        ok && typeof item.chosen_model === "string"
+          ? item.chosen_model.trim()
+          : "";
+      stepEntry.chosen_model = rawChosen || null;
+    }
+
+    const stepAttempts = sanitizeAttemptedModels(item.attempted_models);
+    if (stepAttempts !== null) {
+      stepEntry.attempted_models = stepAttempts;
+    }
+
+    return stepEntry;
   });
 
   const failed = steps.filter((s) => s.status === "error").length;
@@ -241,16 +281,36 @@ function buildE2ELayer(rawLayer, { nowSec }) {
       ? Number(rawTotalDur.toFixed(3))
       : null;
 
-  return {
+  const chatStep = steps.find((s) => s.step === "api_chat_completion");
+  const rawLayerChosen =
+    typeof rawLayer?.chosen_model === "string"
+      ? rawLayer.chosen_model.trim()
+      : "";
+  const chosenModel =
+    chatStep && chatStep.status !== "ok"
+      ? null
+      : rawLayerChosen || (chatStep && chatStep.chosen_model) || null;
+  const layerAttempts =
+    sanitizeAttemptedModels(rawLayer?.attempted_models) ||
+    (chatStep && Array.isArray(chatStep.attempted_models)
+      ? chatStep.attempted_models
+      : null);
+
+  const result = {
     last_run_at: rawLayer?.last_run_at || null,
     age_seconds: ageSeconds,
     interval_seconds: intervalSeconds,
     stale,
     check_error: sanitizeCheckError(rawLayer?.check_error),
     total_duration_seconds: totalDurationSeconds,
+    chosen_model: chosenModel,
     counts: { total: steps.length, passed, failed, skipped },
     steps,
   };
+  if (layerAttempts !== null) {
+    result.attempted_models = layerAttempts;
+  }
+  return result;
 }
 
 export function shapeHealthPayload(rawPayload, nowSec = Date.now() / 1000) {

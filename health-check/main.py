@@ -60,6 +60,22 @@ def log_check_results(check_type, results, last_error, default_api_base=None):
     
     if active_results:
         passed_count = len(active_results) - len(failed_items)
+        for item in active_results:
+            if item.get("success", False) and isinstance(item.get("attempted_models"), list):
+                failed_attempts = [a for a in item["attempted_models"] if not a.get("success", False)]
+                if failed_attempts:
+                    step_name = item.get("step") or item.get("model_name") or item.get("model")
+                    chosen = item.get("chosen_model")
+                    logger.warning(
+                        f"Health check {step_name} succeeded via fallback model {chosen} "
+                        f"after {len(failed_attempts)} model(s) failed",
+                        extra={
+                            "type": check_type,
+                            "model_name": step_name,
+                            "chosen_model": chosen,
+                            "attempted_models": item["attempted_models"],
+                        },
+                    )
         if failed_items:
             for item in failed_items:
                 model_name = item.get("step") or item.get("model_name") or item.get("model")
@@ -76,6 +92,8 @@ def log_check_results(check_type, results, last_error, default_api_base=None):
                     extra_payload["supplier"] = supplier
                 if api_base:
                     extra_payload["api_base"] = api_base
+                if isinstance(item.get("attempted_models"), list):
+                    extra_payload["attempted_models"] = item["attempted_models"]
                     
                 logger.error(
                     f"Health check endpoint failed for {model_name or check_type}",
@@ -92,15 +110,20 @@ def log_check_results(check_type, results, last_error, default_api_base=None):
                 }
             )
         else:
+            summary_extra = {
+                "type": check_type,
+                "status": "success",
+                "total": len(active_results),
+                "passed": passed_count,
+                "failed": 0
+            }
+            for item in active_results:
+                if item.get("chosen_model"):
+                    summary_extra["chosen_model"] = item["chosen_model"]
+                    break
             logger.info(
                 f"{check_type} health check completed successfully ({passed_count}/{len(active_results)} passed)",
-                extra={
-                    "type": check_type,
-                    "status": "success",
-                    "total": len(active_results),
-                    "passed": passed_count,
-                    "failed": 0
-                }
+                extra=summary_extra
             )
     elif last_error:
         extra_payload = {
@@ -187,6 +210,10 @@ def emit_otlp_check_trace(check_type, start_ts, end_ts, results, last_error):
                 ]
                 if item.get("supplier"):
                     attrs.append(_otlp_attr("gen_ai.system", str(item["supplier"])))
+                if item.get("chosen_model"):
+                    attrs.append(_otlp_attr("gen_ai.response.model", str(item["chosen_model"])))
+                if isinstance(item.get("attempted_models"), list):
+                    attrs.append(_otlp_attr("check.attempted_models_count", len(item["attempted_models"])))
                 if isinstance(ttft, (int, float)):
                     attrs.append(_otlp_attr("gen_ai.server.time_to_first_token", float(ttft)))
                 if not ok and item.get("error"):
@@ -250,6 +277,8 @@ platform_e2e_last_error = None
 platform_e2e_total_duration_seconds = None
 platform_e2e_core_success = True
 platform_e2e_cleanup_success = True
+platform_e2e_chosen_model = None
+platform_e2e_attempted_models = []
 
 # Consecutive failure streak tracking per layer and model key
 failure_streaks = {
@@ -262,7 +291,7 @@ failure_streaks = {
 MINUTELY_INTERVAL_SECONDS = 300.0
 HOURLY_INTERVAL_SECONDS = 3600.0
 CHECK_TIMEOUT_SECONDS = int(os.environ.get("CHECK_TIMEOUT_SECONDS", 100))
-PLATFORM_E2E_TIMEOUT_SECONDS = int(os.environ.get("PLATFORM_E2E_TIMEOUT_SECONDS", 240))
+PLATFORM_E2E_TIMEOUT_SECONDS = int(os.environ.get("PLATFORM_E2E_TIMEOUT_SECONDS", 480))
 ZUPLO_5XX_MAX_RETRIES = int(os.environ.get("ZUPLO_5XX_MAX_RETRIES", 3))
 ZUPLO_5XX_RETRY_DELAY_SECONDS = float(os.environ.get("ZUPLO_5XX_RETRY_DELAY_SECONDS", 300.0))
 _HTTP_5XX_RE = re.compile(r"\bHTTP Error 5\d{2}\b", re.IGNORECASE)
@@ -343,6 +372,10 @@ def format_layer_results(layer, results, last_run_ts, last_error, interval_secon
             entry["model_name"] = item.get("model_name")
         if "supplier" in item:
             entry["supplier"] = item.get("supplier")
+        if "chosen_model" in item:
+            entry["chosen_model"] = item.get("chosen_model")
+        if "attempted_models" in item:
+            entry["attempted_models"] = item.get("attempted_models")
         formatted.append(entry)
 
     # Only report check_error when the check script itself failed to produce results
@@ -528,6 +561,7 @@ def run_zuplo_check(max_retries=None, retry_delay_seconds=None, sleep_fn=time.sl
 def run_platform_e2e_check():
     global platform_e2e_results, platform_e2e_last_run_timestamp, platform_e2e_last_error
     global platform_e2e_total_duration_seconds, platform_e2e_core_success, platform_e2e_cleanup_success
+    global platform_e2e_chosen_model, platform_e2e_attempted_models
 
     e2e_script = "/app/platform_e2e.py"
     if not os.path.exists(e2e_script):
@@ -552,6 +586,9 @@ def run_platform_e2e_check():
                 platform_e2e_total_duration_seconds = data.get("total_duration_seconds")
                 platform_e2e_core_success = bool(data.get("core_success", data.get("success", False)))
                 platform_e2e_cleanup_success = bool(data.get("cleanup_success", True))
+                platform_e2e_chosen_model = data.get("chosen_model")
+                raw_attempts = data.get("attempted_models")
+                platform_e2e_attempted_models = raw_attempts if isinstance(raw_attempts, list) else []
                 update_failure_streaks("platform_e2e", platform_e2e_results, platform_e2e_last_run_timestamp)
                 error_obj = data.get("error")
                 if error_obj:
@@ -566,6 +603,8 @@ def run_platform_e2e_check():
                 platform_e2e_total_duration_seconds = None
                 platform_e2e_core_success = False
                 platform_e2e_cleanup_success = False
+                platform_e2e_chosen_model = None
+                platform_e2e_attempted_models = []
                 platform_e2e_last_error = (
                     f"Invalid JSON output from platform_e2e.py. "
                     f"Stdout: {stdout_data[:400]} Stderr: {stderr_data[:400]}"
@@ -584,6 +623,8 @@ def run_platform_e2e_check():
             platform_e2e_total_duration_seconds = float(PLATFORM_E2E_TIMEOUT_SECONDS)
             platform_e2e_core_success = False
             platform_e2e_cleanup_success = False
+            platform_e2e_chosen_model = None
+            platform_e2e_attempted_models = []
             platform_e2e_last_error = f"Platform E2E health check timed out after {PLATFORM_E2E_TIMEOUT_SECONDS}s"
         log_check_results("platform-e2e", [], platform_e2e_last_error, default_api_base=default_url)
     except Exception as e:
@@ -593,6 +634,8 @@ def run_platform_e2e_check():
             platform_e2e_total_duration_seconds = None
             platform_e2e_core_success = False
             platform_e2e_cleanup_success = False
+            platform_e2e_chosen_model = None
+            platform_e2e_attempted_models = []
             platform_e2e_last_error = f"Exception running platform_e2e.py: {e}"
         log_check_results("platform-e2e", [], platform_e2e_last_error, default_api_base=default_url)
 
@@ -834,6 +877,8 @@ class MetricsHandler(BaseHTTPRequestHandler):
                             "total_duration_seconds": platform_e2e_total_duration_seconds,
                             "core_success": platform_e2e_core_success,
                             "cleanup_success": platform_e2e_cleanup_success,
+                            "chosen_model": platform_e2e_chosen_model,
+                            "attempted_models": platform_e2e_attempted_models,
                         },
                     )
                 payload = {
@@ -888,6 +933,8 @@ class MetricsHandler(BaseHTTPRequestHandler):
                         "total_duration_seconds": platform_e2e_total_duration_seconds,
                         "core_success": platform_e2e_core_success,
                         "cleanup_success": platform_e2e_cleanup_success,
+                        "chosen_model": platform_e2e_chosen_model,
+                        "attempted_models": platform_e2e_attempted_models,
                         "success": platform_e2e_last_error is None,
                     }
             self.wfile.write(json.dumps(status, indent=2).encode("utf-8"))
