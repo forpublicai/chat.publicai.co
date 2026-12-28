@@ -22,6 +22,7 @@ Public AI operates an open-source inference utility on Amazon EKS deployed via H
 2. **Secrets & External Secrets Operator (ESO)**:
    - Credentials are NOT stored in Git.
    - External Secrets Operator pulls API keys from AWS Secrets Manager and creates the Kubernetes Secret `litellm-secrets`.
+   - **Auto-derived per environment:** Helm (`litellm.providerApiKeys` in [`templates/_helpers.tpl`](/charts/platform/charts/litellm/templates/_helpers.tpl)) automatically scans active `models/**/*.yaml` and `passthrough/**/*.yaml` files for `os.environ/<KEY>` references and wires only those keys into `ExternalSecret` (`secrets.yaml`) and the `litellm` container env (`deployment.yaml`). Unused provider secrets are never fetched or injected into pods.
 
 3. **Lago Billing Engine** (`platform` namespace, [`charts/platform/charts/lago`](/charts/platform/charts/lago)):
    - Meters token usage.
@@ -41,8 +42,9 @@ Public AI operates an open-source inference utility on Amazon EKS deployed via H
 ## ⚠️ Critical Rules & Gotchas (Read Before Making Changes!)
 
 1. **MANDATORY PREREQUISITE: AWS Secrets Manager MUST be updated FIRST**:
-   - You **MUST** add the provider's API key to AWS Secrets Manager **before** pushing code or syncing Argo CD.
-   - **Why:** If `secrets.yaml` references a key that doesn't exist in AWS Secrets Manager, ESO will fail with `SecretSyncedError`. The target Kubernetes Secret will not be created/updated, LiteLLM pods will crash or fail to start, and the deployment will break.
+   - You **MUST** add the provider's API key to AWS Secrets Manager **before** pushing code or syncing Argo CD, in every region whose environment lists the model (`staging` → `us-east-1`, `prod` → `eu-central-2`).
+   - **Why:** Helm automatically adds every `os.environ/<KEY>` referenced by an active model/passthrough to `secrets.yaml`. If that key doesn't exist in AWS Secrets Manager for that environment, ESO will fail with `SecretSyncedError`. The target Kubernetes Secret will not be created/updated, LiteLLM pods will crash or fail to start, and the deployment will break.
+   - *(If a model is `environments: [prod]` only, Helm will NOT wire its key in staging, so you only need the key in `prod/publicai/litellm/manual-secrets`.)*
 2. **`access_groups` is Required on Every Model**:
    - Every model in `models/**/*.yaml` must have `model_info.access_groups` defined as a YAML list:
      - `["api"]`: Developer API only.
@@ -138,30 +140,18 @@ fallbacks:
 
 ---
 
-### Step 2: Wire Secret into Kubernetes via ESO
+### Step 2: Secret Wiring via ESO (Automatic!)
 
-1. **Update [`charts/platform/charts/litellm/templates/secrets.yaml`](/charts/platform/charts/litellm/templates/secrets.yaml)**:
-   - Add template mapping under `spec.target.template.data`:
-     ```yaml
-     my_provider_api_key: '{{ "{{ .MY_PROVIDER_API_KEY }}" }}'
-     ```
-   - Add remote reference under `spec.data` (do **not** set `optional: true` on `remoteRef` — ESO `external-secrets.io/v1` strips it and causes Argo CD `OutOfSync`):
-     ```yaml
-     - secretKey: MY_PROVIDER_API_KEY
-       remoteRef:
-         key: {{ .Values.secrets.manualSecretsName }}
-         property: MY_PROVIDER_API_KEY
-     ```
+**No manual edits to `secrets.yaml` or `deployment.yaml` are required** for standard provider API keys:
 
-2. **Update [`charts/platform/charts/litellm/templates/deployment.yaml`](/charts/platform/charts/litellm/templates/deployment.yaml)**:
-   - Expose the environment variable to the container under `spec.template.spec.containers[0].env`:
-     ```yaml
-     - name: MY_PROVIDER_API_KEY
-       valueFrom:
-         secretKeyRef:
-           name: {{ .Values.secrets.name }}
-           key: my_provider_api_key
-     ```
+- Helm's `litellm.providerApiKeys` helper ([`charts/platform/charts/litellm/templates/_helpers.tpl`](/charts/platform/charts/litellm/templates/_helpers.tpl)) automatically extracts every `os.environ/<KEY>` reference from the active `models/**/*.yaml` and `passthrough/**/*.yaml` files for the target environment (`staging` or `prod`).
+- Both [`secrets.yaml`](/charts/platform/charts/litellm/templates/secrets.yaml) (`ExternalSecret` `spec.data` + `spec.target.template.data`) and [`deployment.yaml`](/charts/platform/charts/litellm/templates/deployment.yaml) (`containers[0].env`) loop over that derived set.
+- As a result, adding a model automatically wires its secret, and removing/commenting out a model (or restricting it to `environments: [prod]`) automatically stops ESO from fetching that secret and keeps it out of pods.
+
+**Optional escape hatches in [`charts/platform/charts/litellm/values.yaml`](/charts/platform/charts/litellm/values.yaml):**
+- `secrets.extraProviderApiKeys`: Add a key here **only** if a provider reads an implicit environment variable that is not referenced via `os.environ/<KEY>` in `models/` or `passthrough/`.
+- `secrets.providerKeyOptions.<KEY>.defaultEmpty: true`: Use if a key is intentionally allowed to be absent from AWS Secrets Manager (renders `{{ .KEY | default "" }}` in the ESO template).
+- *(Do **not** set `optional: true` on `remoteRef` in `secrets.yaml` — ESO `external-secrets.io/v1` strips it and causes Argo CD `OutOfSync`.)*
 
 ---
 

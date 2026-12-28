@@ -170,6 +170,7 @@ class ModelCodeChecker:
         # Step 2: Parse secrets.yaml, deployment.yaml, custom_lago_callback.py, and lago-catalog.yaml
         self._parse_secrets_yaml()
         self._parse_deployment_yaml()
+        self._parse_provider_api_keys()
         self._parse_lago_callback()
         self._parse_lago_catalog()
 
@@ -286,6 +287,75 @@ class ModelCodeChecker:
                         self.deployment_env_vars[env_name] = key_m.group(1)
                     else:
                         self.deployment_env_vars[env_name] = ""
+
+    def _parse_provider_api_keys(self):
+        """Mirrors Helm's ``litellm.providerApiKeys`` auto-derivation in templates/_helpers.tpl.
+
+        ``secrets.yaml`` and ``deployment.yaml`` both derive provider credentials from the
+        ``os.environ/<KEY>`` references in active ``models/**/*.yaml`` and ``passthrough/**/*.yaml``
+        files (plus any ``secrets.extraProviderApiKeys`` in ``values.yaml``). Verifying that the
+        templates invoke ``litellm.providerApiKeys`` and expanding those derived keys here keeps
+        the secrets-pipeline validation and orphaned-config check aligned with Helm rendering.
+        """
+        helpers_path = os.path.join(self.litellm_chart_dir, "templates", "_helpers.tpl")
+        if not os.path.isfile(helpers_path):
+            return
+        with open(helpers_path, "r") as f:
+            helpers_content = f.read()
+        if 'define "litellm.providerApiKeys"' not in helpers_content:
+            return
+
+        with open(self.secrets_yaml_path, "r") as f:
+            secrets_uses_helper = 'include "litellm.providerApiKeys"' in f.read()
+        with open(self.deployment_yaml_path, "r") as f:
+            deployment_uses_helper = 'include "litellm.providerApiKeys"' in f.read()
+
+        derived_keys: Set[str] = set()
+        scan_dirs = [
+            (self.models_dir, "models"),
+            (os.path.join(self.litellm_chart_dir, "passthrough"), "pass_through_endpoints"),
+        ]
+        for base_dir, field_name in scan_dirs:
+            if not os.path.isdir(base_dir):
+                continue
+            for root_dir, _, files in os.walk(base_dir):
+                for fname in files:
+                    if not fname.endswith((".yaml", ".yml")):
+                        continue
+                    fpath = os.path.join(root_dir, fname)
+                    try:
+                        with open(fpath, "r") as f:
+                            data = yaml.safe_load(f) or {}
+                    except yaml.YAMLError:
+                        continue
+                    if not isinstance(data, dict):
+                        continue
+                    items = data.get(field_name)
+                    if not items:
+                        continue
+                    for key in re.findall(r"os\.environ/([A-Za-z0-9_]+)", yaml.safe_dump(items)):
+                        derived_keys.add(key)
+
+        values_path = os.path.join(self.litellm_chart_dir, "values.yaml")
+        if os.path.isfile(values_path):
+            try:
+                with open(values_path, "r") as f:
+                    values = yaml.safe_load(f) or {}
+            except yaml.YAMLError:
+                values = {}
+            extra_keys = (values.get("secrets") or {}).get("extraProviderApiKeys") or []
+            for item in extra_keys:
+                name = item.get("name") if isinstance(item, dict) else item
+                if isinstance(name, str) and name:
+                    derived_keys.add(name)
+
+        for name in sorted(derived_keys):
+            k8s_key = name.lower()
+            if secrets_uses_helper:
+                self.external_secret_spec_data.setdefault(name, name)
+                self.external_secret_template_data.setdefault(k8s_key, [name])
+            if deployment_uses_helper:
+                self.deployment_env_vars.setdefault(name, k8s_key)
 
     def _parse_lago_callback(self):
         """Extracts model_mapping dict or dynamic mapping configuration from custom_lago_callback.py."""

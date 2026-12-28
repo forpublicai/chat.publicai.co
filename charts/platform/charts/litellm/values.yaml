@@ -116,6 +116,25 @@ secrets:
   dbPasswordArn: ""
   redisUrlProperty: "REDIS_URL"
   redisHostProperty: "REDIS_HOST"
+  # Upstream provider credentials are auto-derived at Helm render time from
+  # `os.environ/<KEY>` references in the active `models/**/*.yaml` and
+  # `passthrough/**/*.yaml` files for `.Values.global.environment`
+  # (see `litellm.providerApiKeys` in templates/_helpers.tpl).
+  #
+  # Because both ExternalSecret (`templates/secrets.yaml`) and the Deployment
+  # container env (`templates/deployment.yaml`) iterate over that derived set,
+  # unused provider credentials are never fetched into `litellm-secrets` and
+  # never injected into pods.
+  #
+  # Optional escape hatch for any provider credential not referenced via
+  # `os.environ/<KEY>` in models/ or passthrough/ (list of strings or
+  # `{ name: KEY, defaultEmpty: true }` maps).
+  extraProviderApiKeys: []
+  # Optional per-key rendering flags applied when a key is derived.
+  providerKeyOptions:
+    # SWISSCOM_API_KEY is tolerated as absent upstream (opted out of the trial).
+    SWISSCOM_API_KEY:
+      defaultEmpty: true
 
 
 # Environment variables

@@ -1,4 +1,3 @@
 environments:
-  - staging
   - prod
 models: []

@@ -1,5 +1,4 @@
 environments:
-  - staging
   - prod
 models:
 - model_name: speakleash/Bielik-11B-v3.2-Instruct

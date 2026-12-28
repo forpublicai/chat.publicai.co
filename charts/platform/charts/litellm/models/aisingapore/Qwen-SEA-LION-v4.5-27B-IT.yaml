@@ -1,5 +1,4 @@
 environments:
-  - staging
   - prod
 models:
 - model_name: aisingapore/Qwen-SEA-LION-v4.5-27B-IT
