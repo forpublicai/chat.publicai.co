@@ -1,5 +1,4 @@
 environments:
-  - staging
   - prod
 models:
 - model_name: Qwen/Qwen3.8-27B

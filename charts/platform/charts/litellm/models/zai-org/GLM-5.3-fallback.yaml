@@ -1,5 +1,4 @@
 environments:
-  - staging
   - prod
 models:
 - model_name: zai-org/GLM-5.3-fallback

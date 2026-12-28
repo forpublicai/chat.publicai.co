@@ -1,5 +1,4 @@
 environments:
-  - staging
   - prod
 models:
 - model_name: mistralai/mistral-medium-3-5-fallback

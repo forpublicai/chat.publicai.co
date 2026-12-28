@@ -1,5 +1,4 @@
 environments:
-  - staging
   - prod
 #models:
 #- model_name: swiss-ai/apertus-v1.5-8b-thinking

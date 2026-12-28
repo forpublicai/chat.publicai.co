@@ -1,5 +1,4 @@
 environments:
-  - staging
   - prod
 # DISABLED 2026-12-10: PLGrid llmlab.plgrid.pl Bielik-11B 100% TimeoutError since 2026-12-05T03:24Z.
 # Re-enable by uncommenting the models block once PLGrid recovers (status.publicai.co).

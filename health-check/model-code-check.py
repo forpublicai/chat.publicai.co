@@ -170,6 +170,7 @@ class ModelCodeChecker:
         # Step 2: Parse secrets.yaml, deployment.yaml, custom_lago_callback.py, and lago-catalog.yaml
         self._parse_secrets_yaml()
         self._parse_deployment_yaml()
+        self._parse_provider_api_keys()
         self._parse_lago_callback()
         self._parse_lago_catalog()
 
@@ -286,6 +287,32 @@ class ModelCodeChecker:
                         self.deployment_env_vars[env_name] = key_m.group(1)
                     else:
                         self.deployment_env_vars[env_name] = ""
+
+    def _parse_provider_api_keys(self):
+        """Adds chart-level provider credentials (``secrets.providerApiKeys``) to the parsed wiring.
+
+        ``secrets.yaml`` and ``deployment.yaml`` render every provider credential from the single
+        ``secrets.providerApiKeys`` list, so the textual parsers above only see the range loop and
+        not the individual keys. Expanding the list here keeps the secrets-pipeline validation and
+        the orphaned-config check aware of each provider key without duplicating it in templates.
+        """
+        values_path = os.path.join(self.litellm_chart_dir, "values.yaml")
+        if not os.path.isfile(values_path):
+            return
+        try:
+            with open(values_path, "r") as f:
+                values = yaml.safe_load(f) or {}
+        except yaml.YAMLError:
+            return
+        provider_keys = (values.get("secrets") or {}).get("providerApiKeys") or []
+        for item in provider_keys:
+            name = item.get("name") if isinstance(item, dict) else item
+            if not isinstance(name, str) or not name:
+                continue
+            k8s_key = name.lower()
+            self.external_secret_spec_data.setdefault(name, name)
+            self.external_secret_template_data.setdefault(k8s_key, [name])
+            self.deployment_env_vars.setdefault(name, k8s_key)
 
     def _parse_lago_callback(self):
         """Extracts model_mapping dict or dynamic mapping configuration from custom_lago_callback.py."""

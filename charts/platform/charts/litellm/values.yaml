@@ -116,6 +116,39 @@ secrets:
   dbPasswordArn: ""
   redisUrlProperty: "REDIS_URL"
   redisHostProperty: "REDIS_HOST"
+  # Upstream provider credentials that this deployment actually needs.
+  #
+  # This single list drives BOTH sides of the wiring:
+  #   * the ExternalSecret fetches only these properties from AWS Secrets Manager
+  #     (`manualSecretsName`) and materialises them as lower-cased keys of the
+  #     `litellm-secrets` Secret, and
+  #   * the Deployment injects only these keys into the litellm container env.
+  # A provider key that is not listed is therefore neither stored in the Secret nor
+  # passed into the pod, so an environment never carries credentials for models it
+  # does not route. Environments trim the list in
+  # argo/environments/<env>/platform-values.yaml (chart default = every provider).
+  # Deleting a key here is safe: ESO reconciles the target Secret to the rendered
+  # key set, and the env injection is `optional: true`.
+  providerApiKeys:
+    - name: SEALION_API_KEY
+    - name: VLLM_API_KEY_INTEL
+    - name: INFOMANIAK_API_KEY
+    - name: FEATHERLESS_API_KEY
+    - name: PHOENIQS_API_KEY
+    - name: BIELIK_API_KEY
+    - name: NEXBIT_API_KEY
+    - name: CSCS_API_KEY
+    - name: JUELICH_API_KEY
+    - name: IMPOSSIBL_API_KEY
+    - name: CLOUDFLARE_API_KEY
+    - name: CLOUDFLARE_ACCOUNT_ID
+    - name: HF_TOKEN
+    - name: OPENROUTER_API_KEY
+    - name: MISTRAL_API_KEY
+    - name: SCALEWAY_API_KEY
+    # SWISSCOM_API_KEY is tolerated as absent upstream (opted out of the trial).
+    - name: SWISSCOM_API_KEY
+      defaultEmpty: true
 
 
 # Environment variables

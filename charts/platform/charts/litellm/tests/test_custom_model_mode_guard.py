@@ -390,22 +390,27 @@ class TestHelmRenderedCohereConfig(unittest.TestCase):
                 models_by_name = {
                     m["model_name"]: m for m in config["model_list"]
                 }
-                embed = models_by_name["Cohere/Cohere-embed-multilingual-v3.0"]
-                rerank = models_by_name["Cohere/rerank-v3.5"]
-                self.assertEqual(embed["model_info"]["mode"], "embedding")
-                self.assertEqual(embed["model_info"]["access_groups"], ["chat-private"])
-                self.assertEqual(rerank["model_info"]["mode"], "rerank")
-                self.assertEqual(rerank["model_info"]["access_groups"], ["chat-private"])
+                cohere_groups = {
+                    "Cohere/Cohere-embed-multilingual-v3.0",
+                    "Cohere/rerank-v3.5",
+                }
+                if env == "prod":
+                    embed = models_by_name["Cohere/Cohere-embed-multilingual-v3.0"]
+                    rerank = models_by_name["Cohere/rerank-v3.5"]
+                    self.assertEqual(embed["model_info"]["mode"], "embedding")
+                    self.assertEqual(embed["model_info"]["access_groups"], ["chat-private"])
+                    self.assertEqual(rerank["model_info"]["mode"], "rerank")
+                    self.assertEqual(rerank["model_info"]["access_groups"], ["chat-private"])
+                else:
+                    # Staging runs a reduced model set and deliberately does not serve the
+                    # Cohere embedding/rerank deployments, so the guard has nothing to scope.
+                    self.assertEqual(cohere_groups & set(models_by_name), set())
 
                 # Chat models remain mode-unset unless explicitly specified
                 unscoped_models = [
                     m
                     for name, m in models_by_name.items()
-                    if name
-                    not in {
-                        "Cohere/Cohere-embed-multilingual-v3.0",
-                        "Cohere/rerank-v3.5",
-                    }
+                    if name not in cohere_groups
                     and "mode" not in (m.get("model_info") or {})
                 ]
                 self.assertGreater(

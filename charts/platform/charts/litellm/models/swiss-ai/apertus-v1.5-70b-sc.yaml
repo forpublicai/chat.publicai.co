@@ -1,0 +1,13 @@
+environments:
+  - prod
+models:
+- model_name: swiss-ai/apertus-v1.5-70b-sc
+  litellm_params:
+    model: openai/swiss-ai/Apertus-v1.5-70B
+    api_base: https://api.swisscom.com/products/swiss-ai-platform/free-trial/v1
+    api_key: os.environ/SWISSCOM_API_KEY
+  model_info:
+    input_cost_per_token: 0.00000082
+    output_cost_per_token: 0.00000292
+    access_groups: ["alpha-private"]
+    huggingface_repo: "swiss-ai/Apertus-v1.5-70B"
