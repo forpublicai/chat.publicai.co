@@ -74,7 +74,7 @@ memcachedExporter:
       cpu: 10m
       memory: 32Mi
     limits:
-      cpu: 50m
+      cpu: 200m
       memory: 64Mi
 gateway:
   enabled: false

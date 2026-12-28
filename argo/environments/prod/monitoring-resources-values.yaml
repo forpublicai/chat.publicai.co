@@ -35,6 +35,6 @@ status:
       cpu: "100m"
       memory: "256Mi"
     limits:
-      cpu: "1000m"
+      cpu: "1500m"
       memory: "512Mi"
 

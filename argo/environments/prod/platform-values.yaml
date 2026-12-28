@@ -173,7 +173,7 @@ lago:
     resources:
       requests:
         memory: "5Gi"
-        cpu: "500m"
+        cpu: "600m"
       limits:
         memory: "10Gi"
         cpu: "1500m"
@@ -205,7 +205,7 @@ lago:
         cpu: "50m"
       limits:
         memory: "512Mi"
-        cpu: "250m"
+        cpu: "1000m"
   clockWorker:
     extraEnv:
       OTEL_EXPORTER: "otlp"
@@ -214,7 +214,7 @@ lago:
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
     resources:
       requests:
-        memory: "512Mi"
+        memory: "640Mi"
         cpu: "50m"
       limits:
         memory: "1Gi"
@@ -317,6 +317,15 @@ lago:
               namespaces:
                 - chat
               topologyKey: kubernetes.io/hostname
+  job:
+    migrate:
+      resources:
+        requests:
+          memory: "384Mi"
+          cpu: "100m"
+        limits:
+          memory: "1Gi"
+          cpu: "1000m"
 
 grafana:
   secretsName: "prod/publicai/grafana/secrets"
@@ -355,6 +364,13 @@ modellist:
     tag: "sha-4f8522c"
   litellmEndpoint: "http://litellm-service.platform.svc.cluster.local:4000"
   excludeModels: "cohere,mock"
+  resources:
+    requests:
+      memory: "64Mi"
+      cpu: "25m"
+    limits:
+      memory: "128Mi"
+      cpu: "200m"
   secrets:
     manualSecretsName: "prod/publicai/litellm/manual-secrets"
 
