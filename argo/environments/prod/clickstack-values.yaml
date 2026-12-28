@@ -4474,6 +4474,61 @@ otel-collector:
         secretKeyRef:
           name: clickstack-litellm-auth
           key: LITELLM_MASTER_KEY
+  # Wait for ClickHouse DNS + HTTP /ping + native TCP port before starting the collector container.
+  # The upstream entrypoint runs `migrate /etc/otel/schema/seed` which calls db.PingContext() once
+  # with zero retries and exits 1 immediately if ClickHouse is restarting / headless DNS is empty,
+  # causing CrashLoopBackOff during simultaneous ClickHouse + collector rollouts.
+  initContainers:
+    - name: wait-for-clickhouse
+      image: '{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}'
+      imagePullPolicy: IfNotPresent
+      envFrom:
+        - configMapRef:
+            name: clickstack-config
+      command:
+        - /bin/sh
+        - -c
+        - |
+          ENDPOINT="${CLICKHOUSE_SERVER_ENDPOINT:-clickstack-clickhouse-clickhouse-headless:9000}"
+          HOST="${ENDPOINT%:*}"
+          NATIVE_PORT="${ENDPOINT##*:}"
+          echo "Waiting for ClickHouse (${HOST}:8123/ping and ${HOST}:${NATIVE_PORT})..."
+          until wget -q -T 3 --spider "http://${HOST}:8123/ping" >/dev/null 2>&1 && nc -z -w 3 "${HOST}" "${NATIVE_PORT}" >/dev/null 2>&1; do
+            echo "$(date -u +%H:%M:%S) ClickHouse not ready yet; retrying in 2s..."
+            sleep 2
+          done
+          echo "$(date -u +%H:%M:%S) ClickHouse is ready."
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
+  # Protect ClickHouse schema seed + TTL reconciliation (~17s healthy, longer under load or
+  # goose retries) from the liveness probe budget. Budget: 5s + 60 * 5s = 305s (< 600s deadline).
+  startupProbe:
+    httpGet:
+      path: /
+      port: 13133
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 60
+  livenessProbe:
+    httpGet:
+      path: /
+      port: 13133
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /
+      port: 13133
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
   resources:
     requests:
       cpu: 250m
