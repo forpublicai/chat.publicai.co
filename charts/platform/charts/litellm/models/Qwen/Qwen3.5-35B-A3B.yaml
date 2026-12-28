@@ -4,7 +4,10 @@ environments:
 models:
 - model_name: Qwen/Qwen3.5-35B-A3B
   litellm_params:
-    model: huggingface/Qwen/Qwen3.5-35B-A3B:deepinfra
+    # Unpinned HF Router model ID: delegates provider selection and failover to
+    # router.huggingface.co rather than pinning a single upstream (e.g. :deepinfra),
+    # which returns 400 model_not_supported when removed from the HF Router provider mapping.
+    model: huggingface/Qwen/Qwen3.5-35B-A3B
     api_base: https://router.huggingface.co/v1
     api_key: os.environ/HF_TOKEN
     extra_headers:
