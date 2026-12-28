@@ -178,10 +178,12 @@ spec:
             - name: LAGO_API_CHARGE_BY
               value: "{{ .Values.lago.chargeBy }}"
             {{- end }}
-            {{- /* Provider model credentials: injected only when the key is listed in
-                   secrets.providerApiKeys. Each environment trims that list to the models it
-                   actually serves, so no pod carries credentials for models it cannot route. */}}
-            {{- range .Values.secrets.providerApiKeys }}
+            {{- /* Provider model credentials: auto-derived from os.environ/<KEY> references in
+                   the active models/ and passthrough/ YAML files for this environment
+                   (plus any secrets.extraProviderApiKeys), so no pod carries credentials for models
+                   or endpoints it does not route. */}}
+            {{- $providerApiKeys := (include "litellm.providerApiKeys" . | fromYaml).keys }}
+            {{- range $providerApiKeys }}
             - name: {{ .name }}
               valueFrom:
                 secretKeyRef:

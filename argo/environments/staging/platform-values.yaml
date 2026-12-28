@@ -33,18 +33,6 @@ litellm:
     dbPasswordArn: "staging/aichat/database/password"
     redisUrlProperty: "LITELLM_REDIS_URL"
     redisHostProperty: "LITELLM_REDIS_HOST"
-    # Staging only serves swiss-ai/apertus-v1.5-70b and BSC-LT/ALIA-40b-instruct, so it only
-    # carries those credentials. Keys omitted here are neither fetched from Secrets Manager by
-    # the ExternalSecret nor injected into the litellm container. The cloudflare/impossibl
-    # entries are pass-through endpoints (passthrough/), not model deployments.
-    providerApiKeys:
-      - name: INFOMANIAK_API_KEY
-      - name: PHOENIQS_API_KEY
-      - name: JUELICH_API_KEY
-      - name: NEXBIT_API_KEY
-      - name: IMPOSSIBL_API_KEY
-      - name: CLOUDFLARE_API_KEY
-      - name: CLOUDFLARE_ACCOUNT_ID
   prometheus:
     enabled: true
   env:

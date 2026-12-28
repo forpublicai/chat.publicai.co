@@ -141,32 +141,13 @@ Add the key/value pair (e.g. `MY_PROVIDER_API_KEY: "sk-..."`) to the manual secr
 >   --secret-string file://current_secrets.json
 > ```
 
-### Step 2b. Map in ExternalSecret (`secrets.yaml`)
+### Step 2b. Automatic ESO & Deployment Wiring
 
-Once the secret exists in AWS Secrets Manager, update [`charts/platform/charts/litellm/templates/secrets.yaml`](/charts/platform/charts/litellm/templates/secrets.yaml):
-- Map the secret key under `spec.target.template.data`:
-  ```yaml
-  my_provider_api_key: '{{ "{{ .MY_PROVIDER_API_KEY }}" }}'
-  ```
-- Reference the key from `manualSecretsName` under `spec.data`:
-  ```yaml
-  - secretKey: MY_PROVIDER_API_KEY
-    remoteRef:
-      key: {{ .Values.secrets.manualSecretsName }}
-      property: MY_PROVIDER_API_KEY
-  ```
+**No manual edits to `secrets.yaml` or `deployment.yaml` are required** for provider keys referenced as `os.environ/<KEY>` in `models/**/*.yaml` or `passthrough/**/*.yaml`:
 
-### Step 2c. Expose Environment Variable in Container (`deployment.yaml`)
-
-Expose the secret to LiteLLM's container environment in [`charts/platform/charts/litellm/templates/deployment.yaml`](/charts/platform/charts/litellm/templates/deployment.yaml#L102-L200):
-```yaml
-- name: MY_PROVIDER_API_KEY
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.secrets.name }}
-      key: my_provider_api_key
-      optional: true
-```
+- Helm's `litellm.providerApiKeys` helper ([`charts/platform/charts/litellm/templates/_helpers.tpl`](/charts/platform/charts/litellm/templates/_helpers.tpl)) automatically derives the required provider keys for the target environment (`staging` or `prod`).
+- Both [`secrets.yaml`](/charts/platform/charts/litellm/templates/secrets.yaml) (`ExternalSecret`) and [`deployment.yaml`](/charts/platform/charts/litellm/templates/deployment.yaml) (`containers[0].env`) iterate over that derived list, so unused provider credentials are never fetched into `litellm-secrets` or injected into pods.
+- If a provider ever requires an implicit env var not written as `os.environ/<KEY>`, add it to `secrets.extraProviderApiKeys` in [`charts/platform/charts/litellm/values.yaml`](/charts/platform/charts/litellm/values.yaml). If a key should tolerate being absent upstream, set `secrets.providerKeyOptions.<KEY>.defaultEmpty: true`.
 
 *(Optional)* If the model is tested in the health-check deployment, also add the key to [`health-check-secrets.yaml`](/charts/platform/templates/health-check-secrets.yaml#L15-L39).
 

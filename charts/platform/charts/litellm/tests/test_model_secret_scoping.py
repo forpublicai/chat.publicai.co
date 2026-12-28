@@ -1,12 +1,15 @@
 """Helm template tests for per-environment model and credential scoping.
 
-Staging intentionally serves a reduced model set (``swiss-ai/apertus-v1.5-70b`` and
-``BSC-LT/ALIA-40b-instruct``) and trims ``secrets.providerApiKeys`` accordingly, so the
-rendered ``litellm-secrets`` ExternalSecret and the litellm container env must not carry
-credentials for models the environment does not route. Production keeps the full set.
+Provider credentials are auto-derived at Helm render time from ``os.environ/<KEY>``
+references in the active ``models/**/*.yaml`` and ``passthrough/**/*.yaml`` files
+for ``.Values.global.environment`` (plus any ``secrets.extraProviderApiKeys``).
+Neither ``litellm-secrets`` (ExternalSecret) nor the ``litellm`` container env
+may carry credentials for models or pass-through endpoints that the environment
+does not route.
 """
 
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import unittest
@@ -22,7 +25,22 @@ STAGING_MODEL_GROUPS = {
     "BSC-LT/ALIA-40b-instruct",
 }
 
-# Provider credentials staging must not carry any more (models are prod-only there).
+# Infrastructure / alerting secrets wired independently of active model files.
+INFRA_SECRET_KEYS = {
+    "DB_PASSWORD",
+    "DB_HOST",
+    "DATABASE_URL",
+    "REDIS_URL",
+    "REDIS_HOST",
+    "LITELLM_MASTER_KEY",
+    "LITELLM_SALT_KEY",
+    "LAGO_API_KEY",
+    "HF_CURRENT_AI_CREDITS",
+    "SLACK_WEBHOOK_URL",
+    "PAI_STAGING_ROUTER_API_KEY",
+}
+
+# Provider credentials staging must not carry (prod-only or unused everywhere).
 STAGING_ABSENT_KEYS = {
     "MISTRAL_API_KEY",
     "SCALEWAY_API_KEY",
@@ -34,9 +52,10 @@ STAGING_ABSENT_KEYS = {
     "FEATHERLESS_API_KEY",
     "HF_TOKEN",
     "SWISSCOM_API_KEY",
+    "CLOUDFLARE_ACCOUNT_ID",
 }
 
-# Credentials the surviving staging groups (and enabled pass-through endpoints) still need.
+# Credentials the surviving staging groups (and enabled pass-through endpoints) need.
 STAGING_REQUIRED_KEYS = {
     "INFOMANIAK_API_KEY",
     "PHOENIQS_API_KEY",
@@ -47,14 +66,12 @@ STAGING_REQUIRED_KEYS = {
 }
 
 
-def _render_platform(env: str) -> list[dict]:
+def _render_platform(env: str, extra_args: list[str] | None = None) -> list[dict]:
     values_file = REPO_ROOT / f"argo/environments/{env}/platform-values.yaml"
-    proc = subprocess.run(
-        ["helm", "template", "platform", str(PLATFORM_CHART_DIR), "-f", str(values_file)],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    cmd = ["helm", "template", "platform", str(PLATFORM_CHART_DIR), "-f", str(values_file)]
+    if extra_args:
+        cmd.extend(extra_args)
+    proc = subprocess.run(cmd, check=True, capture_output=True, text=True)
     return [d for d in yaml.safe_load_all(proc.stdout) if isinstance(d, dict)]
 
 
@@ -80,7 +97,25 @@ def _litellm_container_env(docs: list[dict]) -> dict[str, dict]:
 
 
 def _litellm_externalsecret(docs: list[dict]) -> dict:
-    return next(d for d in docs if d.get("kind") == "ExternalSecret")
+    return next(
+        d
+        for d in docs
+        if d.get("kind") == "ExternalSecret"
+        and d.get("metadata", {}).get("name") == "litellm-secrets"
+    )
+
+
+def _referenced_provider_keys_in_config(config: dict) -> set[str]:
+    """Extract all os.environ/<KEY> provider refs from rendered model_list & pass_through_endpoints."""
+    sections = {
+        "model_list": config.get("model_list") or [],
+        "pass_through_endpoints": (config.get("general_settings") or {}).get(
+            "pass_through_endpoints"
+        )
+        or [],
+    }
+    found = set(re.findall(r"os\.environ/([A-Za-z0-9_]+)", yaml.safe_dump(sections)))
+    return found - INFRA_SECRET_KEYS
 
 
 @unittest.skipUnless(shutil.which("helm"), "helm binary is required")
@@ -115,30 +150,71 @@ class TestStagingModelScoping(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("helm"), "helm binary is required")
 class TestProviderSecretScoping(unittest.TestCase):
-    def test_staging_container_env_excludes_unused_provider_credentials(self) -> None:
-        env = _litellm_container_env(_render_platform("staging"))
-        self.assertEqual(STAGING_ABSENT_KEYS & set(env), set())
-        self.assertTrue(STAGING_REQUIRED_KEYS.issubset(set(env)))
+    def test_provider_secrets_match_active_config_in_every_environment(self) -> None:
+        """Universal invariant: neither ExternalSecret nor pod env carries unused provider keys."""
+        for env in ("staging", "prod"):
+            with self.subTest(env=env):
+                docs = _render_platform(env)
+                config = _litellm_config(docs)
+                expected_provider_keys = _referenced_provider_keys_in_config(config)
 
-    def test_staging_externalsecret_does_not_fetch_unused_provider_credentials(self) -> None:
-        external_secret = _litellm_externalsecret(_render_platform("staging"))
+                external_secret = _litellm_externalsecret(docs)
+                es_data_provider_keys = {
+                    item["secretKey"] for item in external_secret["spec"]["data"]
+                } - INFRA_SECRET_KEYS
+                es_template_provider_keys = {
+                    key.upper() for key in external_secret["spec"]["target"]["template"]["data"]
+                } - INFRA_SECRET_KEYS
+
+                container_env = _litellm_container_env(docs)
+                env_secret_provider_keys = {
+                    name
+                    for name, spec in container_env.items()
+                    if "valueFrom" in spec
+                    and "secretKeyRef" in spec["valueFrom"]
+                    and spec["valueFrom"]["secretKeyRef"].get("name") == "litellm-secrets"
+                } - INFRA_SECRET_KEYS
+
+                self.assertEqual(es_data_provider_keys, expected_provider_keys)
+                self.assertEqual(es_template_provider_keys, expected_provider_keys)
+                self.assertEqual(env_secret_provider_keys, expected_provider_keys)
+
+    def test_staging_excludes_unused_provider_credentials(self) -> None:
+        docs = _render_platform("staging")
+        env = _litellm_container_env(docs)
+        external_secret = _litellm_externalsecret(docs)
         materialised = {item["secretKey"] for item in external_secret["spec"]["data"]}
         template_keys = {
             key.upper() for key in external_secret["spec"]["target"]["template"]["data"]
         }
+
+        self.assertEqual(STAGING_ABSENT_KEYS & set(env), set())
         self.assertEqual(STAGING_ABSENT_KEYS & materialised, set())
         self.assertEqual(STAGING_ABSENT_KEYS & template_keys, set())
+        self.assertTrue(STAGING_REQUIRED_KEYS.issubset(set(env)))
         self.assertTrue(STAGING_REQUIRED_KEYS.issubset(materialised))
         self.assertTrue(STAGING_REQUIRED_KEYS.issubset(template_keys))
 
-    def test_prod_keeps_the_full_credential_set(self) -> None:
-        docs = _render_platform("prod")
+    def test_swisscom_default_empty_option_applies_only_where_active(self) -> None:
+        prod_es = _litellm_externalsecret(_render_platform("prod"))
+        prod_tpl = prod_es["spec"]["target"]["template"]["data"]
+        self.assertIn("swisscom_api_key", prod_tpl)
+        self.assertIn('default ""', prod_tpl["swisscom_api_key"])
+
+        staging_es = _litellm_externalsecret(_render_platform("staging"))
+        self.assertNotIn("swisscom_api_key", staging_es["spec"]["target"]["template"]["data"])
+
+    def test_extra_provider_api_keys_escape_hatch(self) -> None:
+        docs = _render_platform(
+            "staging",
+            extra_args=["--set", "litellm.secrets.extraProviderApiKeys[0]=CUSTOM_IMPLICIT_API_KEY"],
+        )
         env = _litellm_container_env(docs)
-        materialised = {
-            item["secretKey"] for item in _litellm_externalsecret(docs)["spec"]["data"]
-        }
-        self.assertTrue(STAGING_ABSENT_KEYS.issubset(set(env)))
-        self.assertTrue(STAGING_ABSENT_KEYS.issubset(materialised))
+        es = _litellm_externalsecret(docs)
+        es_data_keys = {item["secretKey"] for item in es["spec"]["data"]}
+        self.assertIn("CUSTOM_IMPLICIT_API_KEY", env)
+        self.assertIn("CUSTOM_IMPLICIT_API_KEY", es_data_keys)
+        self.assertIn("custom_implicit_api_key", es["spec"]["target"]["template"]["data"])
 
     def test_every_injected_secret_key_is_materialised_by_the_externalsecret(self) -> None:
         # An env var that references a Secret key nothing materialises silently disappears
@@ -147,7 +223,6 @@ class TestProviderSecretScoping(unittest.TestCase):
             with self.subTest(env=env):
                 docs = _render_platform(env)
                 container_env = _litellm_container_env(docs)
-                # With target.template set, the Secret's keys are exactly the template keys.
                 external_secret = _litellm_externalsecret(docs)
                 materialised = {
                     key.lower() for key in external_secret["spec"]["target"]["template"]["data"]

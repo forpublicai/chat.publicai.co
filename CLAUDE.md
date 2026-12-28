@@ -27,7 +27,7 @@ For super-admin user credit gifting (Lago) and API rate-limit tier updates (Zupl
 
 2. **External Secrets Operator (ESO)**:
    - Syncs credentials from AWS Secrets Manager into Kubernetes Secrets (`litellm-secrets`).
-   - Defined in `charts/platform/charts/litellm/templates/secrets.yaml`.
+   - Provider API keys referenced via `os.environ/<KEY>` in active `models/**/*.yaml` and `passthrough/**/*.yaml` files are **auto-derived per environment** by `litellm.providerApiKeys` in `charts/platform/charts/litellm/templates/_helpers.tpl` and wired into both `secrets.yaml` and `deployment.yaml` automatically (unused provider secrets are never fetched or injected into pods).
 
 3. **Lago Billing System** (`platform` namespace, `charts/platform/charts/lago/`):
    - Token metering events are automatically emitted by `custom_lago_callback.py` (which parses `/app/config.yaml` dynamically; **never edit this callback manually**).
