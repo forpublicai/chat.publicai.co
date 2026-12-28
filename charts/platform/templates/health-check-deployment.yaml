@@ -20,6 +20,9 @@ spec:
       labels:
         app: health-check
     spec:
+      # Share the pod PID namespace so the Kubernetes pause container runs as PID 1
+      # and reaps orphaned Playwright/Chromium headless_shell child processes.
+      shareProcessNamespace: true
       volumes:
         - name: dshm
           emptyDir:
