@@ -4,7 +4,7 @@ global:
 
 open-webui:
   app:
-    replicas: 1
+    replicas: 2
     image:
       repository: ghcr.io/open-webui/open-webui
       tag: v0.12.5
@@ -21,10 +21,10 @@ open-webui:
     resources:
       requests:
         memory: "1Gi"
-        cpu: "100m"
+        cpu: "250m"
       limits:
         memory: "2Gi"
-        cpu: "1000m"
+        cpu: "1500m"
     otel:
       enabled: true
       tracesEnabled: true
@@ -51,6 +51,9 @@ open-webui:
       # Exclude Kubernetes/ALB health probes from OpenWebUI FastAPI OTel traces
       - name: OTEL_PYTHON_FASTAPI_EXCLUDED_URLS
         value: "health,healthz,ready,metrics"
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
   autoscaling:
     enabled: false
   serviceAccount:
