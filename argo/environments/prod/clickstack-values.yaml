@@ -4359,6 +4359,38 @@ clickhouse:
             storage: 5Gi
   cluster:
     spec:
+      podTemplate:
+        initContainers:
+          # Ensure PVC subPath mount roots are owned by clickhouse (101:101) rather than root,
+          # eliminating the recurring ClickHouseWarning startup event while preserving Guaranteed QoS.
+          - name: fix-data-dir-owner
+            image: clickhouse/clickhouse-server:26.8.51.4-alpine
+            command:
+              - sh
+              - -c
+              - chown 101:101 /var/lib/clickhouse /var/log/clickhouse-server
+            securityContext:
+              runAsUser: 0
+              runAsGroup: 0
+              runAsNonRoot: false
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: ["ALL"]
+                add: ["CHOWN"]
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                cpu: 50m
+                memory: 64Mi
+            volumeMounts:
+              - name: clickhouse-storage-volume
+                mountPath: /var/lib/clickhouse
+                subPath: var-lib-clickhouse
+              - name: clickhouse-storage-volume
+                mountPath: /var/log/clickhouse-server
+                subPath: var-log-clickhouse
       containerTemplate:
         image:
           repository: clickhouse/clickhouse-server

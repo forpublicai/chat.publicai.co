@@ -428,6 +428,63 @@ class TestClickStackStorageConfig(unittest.TestCase):
         }
         self.assertEqual(env_map.get("OTEL_METRICS_EXPORTER"), "none")
 
+    def test_clickhouse_init_container_fixes_data_dir_owner_with_guaranteed_qos(
+        self,
+    ) -> None:
+        for env in ("prod", "staging"):
+            with self.subTest(env=env):
+                values = _load_values(env)
+                cluster_spec = values["clickhouse"]["cluster"]["spec"]
+                server_img = cluster_spec["containerTemplate"]["image"]
+                expected_image = f"{server_img['repository']}:{server_img['tag']}"
+
+                init_containers = cluster_spec["podTemplate"]["initContainers"]
+                fixer = next(
+                    c for c in init_containers if c["name"] == "fix-data-dir-owner"
+                )
+                self.assertEqual(fixer["image"], expected_image)
+                self.assertEqual(
+                    fixer["command"],
+                    [
+                        "sh",
+                        "-c",
+                        "chown 101:101 /var/lib/clickhouse /var/log/clickhouse-server",
+                    ],
+                )
+
+                sec = fixer["securityContext"]
+                self.assertEqual(sec["runAsUser"], 0)
+                self.assertEqual(sec["runAsGroup"], 0)
+                self.assertIs(sec["runAsNonRoot"], False)
+                self.assertIs(sec["allowPrivilegeEscalation"], False)
+                self.assertEqual(sec["capabilities"], {"drop": ["ALL"], "add": ["CHOWN"]})
+
+                # Equal CPU/memory requests & limits preserve Guaranteed QoS on ClickHouse pods.
+                res = fixer["resources"]
+                self.assertEqual(res["requests"], res["limits"])
+                self.assertIn("cpu", res["requests"])
+                self.assertIn("memory", res["requests"])
+
+                mounts = {
+                    (m["name"], m["mountPath"], m["subPath"])
+                    for m in fixer["volumeMounts"]
+                }
+                self.assertEqual(
+                    mounts,
+                    {
+                        (
+                            "clickhouse-storage-volume",
+                            "/var/lib/clickhouse",
+                            "var-lib-clickhouse",
+                        ),
+                        (
+                            "clickhouse-storage-volume",
+                            "/var/log/clickhouse-server",
+                            "var-log-clickhouse",
+                        ),
+                    },
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
