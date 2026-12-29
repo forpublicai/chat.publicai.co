@@ -1,5 +1,5 @@
 environments:
-  - staging
+  - prod
 models:
 - model_name: BSC-LT/ALIA-40b-instruct
   litellm_params:
