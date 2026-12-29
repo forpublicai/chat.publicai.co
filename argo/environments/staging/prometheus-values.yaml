@@ -59,9 +59,7 @@ extraScrapeConfigs: |
   - job_name: 'health-check'
     static_configs:
       - targets: ['health-check-service.platform.svc.cluster.local:8000']
-  - job_name: 'model-list'
-    static_configs:
-      - targets: ['model-list-service.platform.svc.cluster.local:8000']
+  # model-list scrape omitted: modellist.enabled is false in staging.
   - job_name: 'argocd-application-controller'
     static_configs:
       - targets: ['argocd-application-controller-metrics.argocd.svc.cluster.local:8082']

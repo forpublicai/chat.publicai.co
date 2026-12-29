@@ -244,6 +244,17 @@ class TestClickStackOtelCollectorConfig(unittest.TestCase):
         self.assertIn("litellm", jobs)
         self.assertIn("searxng", jobs)
 
+        staging_prom = yaml.safe_load(
+            (REPO_ROOT / "argo/environments/staging/prometheus-values.yaml").read_text(
+                encoding="utf-8"
+            )
+        )
+        prom_jobs = {
+            j["job_name"]
+            for j in yaml.safe_load(staging_prom["extraScrapeConfigs"])
+        }
+        self.assertNotIn("model-list", prom_jobs)
+
 
 if __name__ == "__main__":
     unittest.main()
