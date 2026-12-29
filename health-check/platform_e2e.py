@@ -54,6 +54,7 @@ _URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+")
 _WALLET_PRIMARY_USD_RE = re.compile(r"\$(-?\d+(?:\.\d{1,2})?)\s*USD\b", re.IGNORECASE)
 _WALLET_REMAINING_RE = re.compile(r"Remaining\s+balance:\s*\$(-?\d+(?:\.\d{1,2})?)", re.IGNORECASE)
 _NON_CHAT_TOKENS = ("embed", "rerank", "whisper", "tts", "moderation", "image", "audio")
+_NON_STREAM_FALLBACK_STATUS_CODES: frozenset[int] = frozenset({400, 422, 501})
 
 
 def load_env(env_path: str, verbose: bool = False) -> None:
@@ -243,17 +244,48 @@ def extract_api_key_artifacts(payload: Any) -> tuple[str | None, str | None, str
     return found_key, found_uuid, found_sub
 
 
+def _is_chat_capable_model(model_id: str) -> bool:
+    low = model_id.lower()
+    return not any(tok in low for tok in _NON_CHAT_TOKENS)
+
+
+def select_chat_models(model_ids: list[str], preferred_model: str) -> list[str]:
+    """Return ordered eligible chat-capable model IDs to attempt.
+
+    Places ``preferred_model`` first when it is present in ``model_ids``, followed
+    by all remaining listed chat-capable models in their original list order.
+    Falls back to all listed models in order only if none appear chat-capable.
+    """
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for raw_id in model_ids:
+        mid = str(raw_id or "").strip()
+        if mid and mid not in seen:
+            seen.add(mid)
+            deduped.append(mid)
+
+    if not deduped:
+        raise ValueError("Cannot select chat model from empty model list.")
+
+    pref = (preferred_model or "").strip()
+    ordered: list[str] = []
+    if pref and pref in seen:
+        ordered.append(pref)
+
+    for mid in deduped:
+        if mid == pref:
+            continue
+        if _is_chat_capable_model(mid):
+            ordered.append(mid)
+
+    if not ordered:
+        return deduped
+    return ordered
+
+
 def select_chat_model(model_ids: list[str], preferred_model: str) -> str:
     """Pick preferred_model if listed, otherwise first chat-capable model ID."""
-    if not model_ids:
-        raise ValueError("Cannot select chat model from empty model list.")
-    if preferred_model and preferred_model in model_ids:
-        return preferred_model
-    for mid in model_ids:
-        low = mid.lower()
-        if not any(tok in low for tok in _NON_CHAT_TOKENS):
-            return mid
-    return model_ids[0]
+    return select_chat_models(model_ids, preferred_model)[0]
 
 
 def extract_wallet_ui_balance_usd(main_text: str) -> float | None:
@@ -400,6 +432,9 @@ class E2EConfig:
     agentmail_api_base: str = "https://api.agentmail.to/v0"
     expected_balance_usd: float = 2.0
     preferred_model: str = "swiss-ai/apertus-v1.5-8b"
+    chat_model_timeout_seconds: float = 30.0
+    chat_step_timeout_seconds: float = 300.0
+    pipeline_timeout_seconds: float | None = None
     email_poll_timeout_seconds: float = 90.0
     email_poll_interval_seconds: float = 3.0
     lago_api_url: str = "https://lago-api.publicai.co"
@@ -444,6 +479,8 @@ class E2EConfig:
             or os.environ.get("ZP_DEVELOPER_API_KEY")
             or ""
         ).strip()
+        raw_pipeline_timeout = (os.environ.get("PLATFORM_E2E_TIMEOUT_SECONDS") or "").strip()
+        pipeline_timeout = float(raw_pipeline_timeout) if raw_pipeline_timeout else None
         return cls(
             base_url=(os.environ.get("PLATFORM_E2E_BASE_URL") or "https://platform.publicai.co").rstrip("/"),
             api_url=(os.environ.get("PLATFORM_E2E_API_URL") or "https://api.publicai.co").rstrip("/"),
@@ -456,6 +493,13 @@ class E2EConfig:
                 or os.environ.get("PLATFORM_E2E_TEST_MODEL")
                 or "swiss-ai/apertus-v1.5-8b"
             ).strip(),
+            chat_model_timeout_seconds=float(
+                os.environ.get("PLATFORM_E2E_CHAT_MODEL_TIMEOUT_SECONDS") or "30"
+            ),
+            chat_step_timeout_seconds=float(
+                os.environ.get("PLATFORM_E2E_CHAT_STEP_TIMEOUT_SECONDS") or "300"
+            ),
+            pipeline_timeout_seconds=pipeline_timeout,
             email_poll_timeout_seconds=float(os.environ.get("PLATFORM_E2E_EMAIL_TIMEOUT_SECONDS") or "90"),
             email_poll_interval_seconds=float(os.environ.get("PLATFORM_E2E_EMAIL_POLL_SECONDS") or "3"),
             lago_api_url=(os.environ.get("LAGO_API_URL") or "https://lago-api.publicai.co").rstrip("/"),
@@ -501,6 +545,16 @@ class RunArtifacts:
     consumer_uuid: str | None = None
     auth0_sub: str | None = None
     chosen_model: str | None = None
+    attempted_models: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class ChatCompletionOutcome:
+    success: bool
+    served_model: str | None
+    ttft: float | None
+    attempts: list[dict[str, Any]]
+    error: str | None = None
 
 
 def poll_agentmail_for_verification_url(
@@ -528,7 +582,11 @@ def poll_agentmail_for_verification_url(
     rejected_ids: set[str] = set()
 
     while time.monotonic() < deadline:
-        resp = client.get(list_url, headers=headers, params={"limit": 25})
+        resp = client.get(
+            list_url,
+            headers=headers,
+            params={"limit": 25, "include_spam": "true"},
+        )
         if resp.status_code >= 400:
             raise RuntimeError(
                 f"AgentMail list messages failed (HTTP {resp.status_code}): {resp.text[:240]}"
@@ -613,8 +671,17 @@ def call_chat_completion(
     api_url: str,
     api_key: str,
     model_id: str,
+    *,
+    timeout_seconds: float = 30.0,
 ) -> float:
-    """Call POST /v1/chat/completions (streaming TTFT with non-streaming fallback) and return latency."""
+    """Call POST /v1/chat/completions within a bounded wall-clock timeout and return latency.
+
+    Uses streaming TTFT first, and only falls back to non-streaming when the stream ends
+    without tokens or returns an HTTP status indicating streaming is unsupported (400/422/501)
+    and time remains in ``timeout_seconds``. Auth/provider errors (e.g. 401/403/404/429/5xx)
+    and timeouts fail immediately so multi-model fallback does not double-wait on dead models.
+    """
+    budget = max(0.05, float(timeout_seconds))
     url = f"{api_url}/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -629,10 +696,20 @@ def call_chat_completion(
     }
 
     t0 = time.monotonic()
+    deadline = t0 + budget
+    stream_failure: str | None = None
+    allow_non_stream_fallback = False
+
     try:
-        with client.stream("POST", url, headers=headers, json=payload, timeout=35.0) as resp:
+        remaining = max(0.05, deadline - time.monotonic())
+        with client.stream("POST", url, headers=headers, json=payload, timeout=remaining) as resp:
             if resp.status_code == 200:
                 for raw_line in resp.iter_lines():
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(
+                            f"Timed out after {budget:.1f}s waiting for stream token on "
+                            f"POST /v1/chat/completions ({model_id})"
+                        )
                     line = raw_line.strip()
                     if not line.startswith("data:"):
                         continue
@@ -648,25 +725,58 @@ def call_chat_completion(
                         delta = choices[0].get("delta") or {}
                         if delta.get("content") or delta.get("reasoning_content") or delta.get("text"):
                             return time.monotonic() - t0
+                stream_failure = f"POST /v1/chat/completions ({model_id}) stream ended without content tokens."
+                allow_non_stream_fallback = True
             else:
                 err_body = resp.read().decode("utf-8", errors="replace")[:240]
-                raise httpx.HTTPStatusError(
-                    f"HTTP Error {resp.status_code}: {err_body}",
-                    request=resp.request,
-                    response=resp,
+                stream_failure = (
+                    f"HTTP Error {resp.status_code} on POST /v1/chat/completions ({model_id}): {err_body}"
                 )
-    except Exception:
-        # Retry once in non-streaming mode (matching health-check/zuplo.py behavior)
-        pass
+                allow_non_stream_fallback = resp.status_code in _NON_STREAM_FALLBACK_STATUS_CODES
+                if not allow_non_stream_fallback:
+                    raise RuntimeError(stream_failure)
+    except httpx.TimeoutException as exc:
+        raise TimeoutError(
+            f"Timed out after {budget:.1f}s on POST /v1/chat/completions ({model_id}): {exc}"
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise RuntimeError(
+            f"Request error on POST /v1/chat/completions ({model_id}): {exc}"
+        ) from exc
+
+    if not allow_non_stream_fallback:
+        raise RuntimeError(stream_failure or f"POST /v1/chat/completions ({model_id}) failed.")
+
+    remaining = deadline - time.monotonic()
+    if remaining <= 0.05:
+        raise TimeoutError(
+            f"Timed out after {budget:.1f}s before non-streaming fallback on "
+            f"POST /v1/chat/completions ({model_id})"
+        )
 
     payload["stream"] = False
     t1 = time.monotonic()
-    resp2 = client.post(url, headers=headers, json=payload, timeout=35.0)
+    try:
+        resp2 = client.post(url, headers=headers, json=payload, timeout=remaining)
+    except httpx.TimeoutException as exc:
+        raise TimeoutError(
+            f"Timed out after {budget:.1f}s on POST /v1/chat/completions ({model_id}): {exc}"
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise RuntimeError(
+            f"Request error on POST /v1/chat/completions ({model_id}): {exc}"
+        ) from exc
+
     if resp2.status_code != 200:
         raise RuntimeError(
             f"HTTP Error {resp2.status_code} on POST /v1/chat/completions ({model_id}): {resp2.text[:240]}"
         )
-    data = resp2.json()
+    try:
+        data = resp2.json()
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            f"POST /v1/chat/completions ({model_id}) returned invalid JSON."
+        ) from exc
     choices = data.get("choices") or []
     if not choices:
         raise RuntimeError(f"POST /v1/chat/completions ({model_id}) returned no choices.")
@@ -674,6 +784,126 @@ def call_chat_completion(
     if not (msg.get("content") or msg.get("reasoning_content") or choices[0].get("text")):
         raise RuntimeError(f"POST /v1/chat/completions ({model_id}) returned empty message content.")
     return time.monotonic() - t1
+
+
+def _compact_attempt_reason(model_id: str, error: str | None, *, max_len: int = 80) -> str:
+    """Produce a concise per-model failure fragment for multi-model summary errors."""
+    text = (error or "unknown error").strip()
+    redundant = f" on POST /v1/chat/completions ({model_id})"
+    text = text.replace(redundant, "")
+    if len(text) > max_len:
+        text = text[: max_len - 3].rstrip() + "..."
+    return text
+
+
+def run_chat_completion_with_fallback(
+    client: httpx.Client,
+    api_url: str,
+    api_key: str,
+    model_ids: list[str],
+    *,
+    preferred_model: str,
+    per_model_timeout_seconds: float = 30.0,
+    total_timeout_seconds: float | None = 300.0,
+    extra_secrets: list[str] | None = None,
+    call_fn: Any = None,
+    log_fn: Any = None,
+) -> ChatCompletionOutcome:
+    """Attempt eligible chat-capable models in order until one succeeds or all fail.
+
+    Keeps ``preferred_model`` first when it is present in ``model_ids``, then tries
+    all remaining listed chat-capable models in order. Bounds both per-model wall-clock
+    time and optional overall step time, recording every attempted model and its
+    sanitized failure reason.
+    """
+    candidates = select_chat_models(model_ids, preferred_model)
+    per_model_cap = max(0.05, float(per_model_timeout_seconds))
+    step_budget = max(0.05, float(total_timeout_seconds)) if total_timeout_seconds is not None else None
+    step_deadline = (time.monotonic() + step_budget) if step_budget is not None else None
+    completion_fn = call_fn or call_chat_completion
+
+    attempts: list[dict[str, Any]] = []
+    skipped_budget_models: list[str] = []
+
+    for idx, candidate in enumerate(candidates):
+        if step_deadline is not None:
+            remaining_total = step_deadline - time.monotonic()
+            if remaining_total <= 0.05 and attempts:
+                skipped_budget_models = candidates[idx:]
+                break
+            model_timeout = min(per_model_cap, max(0.05, remaining_total))
+        else:
+            model_timeout = per_model_cap
+
+        t_attempt = time.monotonic()
+        try:
+            ttft = completion_fn(
+                client,
+                api_url,
+                api_key,
+                candidate,
+                timeout_seconds=model_timeout,
+            )
+            dur = round(max(0.0, time.monotonic() - t_attempt), 4)
+            rounded_ttft = round(max(0.0, float(ttft)), 4)
+            attempts.append(
+                {
+                    "model": candidate,
+                    "success": True,
+                    "ttft": rounded_ttft,
+                    "duration_seconds": dur,
+                    "error": None,
+                }
+            )
+            if log_fn and idx > 0:
+                log_fn(
+                    f"[api_chat_completion] Succeeded via fallback model {candidate} "
+                    f"(attempt {idx + 1}/{len(candidates)}, ttft={rounded_ttft:.2f}s)"
+                )
+            return ChatCompletionOutcome(
+                success=True,
+                served_model=candidate,
+                ttft=rounded_ttft,
+                attempts=attempts,
+                error=None,
+            )
+        except Exception as exc:
+            dur = round(max(0.0, time.monotonic() - t_attempt), 4)
+            clean_err = sanitize_error_message(exc, extra_secrets=extra_secrets, max_len=240)
+            attempts.append(
+                {
+                    "model": candidate,
+                    "success": False,
+                    "ttft": None,
+                    "duration_seconds": dur,
+                    "error": clean_err,
+                }
+            )
+            if log_fn:
+                log_fn(
+                    f"[api_chat_completion] Model {candidate} failed "
+                    f"(attempt {idx + 1}/{len(candidates)}, {dur:.2f}s): {clean_err}"
+                )
+
+    details = "; ".join(
+        f"{a['model']} ({_compact_attempt_reason(a['model'], a['error'])})"
+        for a in attempts
+    )
+    if skipped_budget_models and step_budget is not None:
+        summary = (
+            f"Chat completion failed across {len(attempts)}/{len(candidates)} eligible models "
+            f"({len(skipped_budget_models)} untried after {step_budget:.1f}s step budget): {details}"
+        )
+    else:
+        summary = f"All {len(attempts)} eligible chat models failed: {details}"
+
+    return ChatCompletionOutcome(
+        success=False,
+        served_model=None,
+        ttft=None,
+        attempts=attempts,
+        error=summary,
+    )
 
 
 def resolve_zuplo_bucket(client: httpx.Client, cfg: E2EConfig) -> str:
@@ -1248,6 +1478,7 @@ async def run_e2e_pipeline(cfg: E2EConfig, *, log_fn: Any = None) -> dict[str, A
         error: str | None = None,
         skipped: bool = False,
         ttft: float | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> None:
         clean_err = (
             sanitize_error_message(error, extra_secrets=extra_secrets)
@@ -1256,7 +1487,7 @@ async def run_e2e_pipeline(cfg: E2EConfig, *, log_fn: Any = None) -> dict[str, A
         )
         rounded_dur = round(max(0.0, duration), 4)
         rounded_ttft = round(max(0.0, ttft), 4) if ttft is not None else (rounded_dur if success else None)
-        step_records[step] = {
+        record: dict[str, Any] = {
             "step": step,
             "model": step,
             "success": success,
@@ -1265,8 +1496,12 @@ async def run_e2e_pipeline(cfg: E2EConfig, *, log_fn: Any = None) -> dict[str, A
             "duration_seconds": rounded_dur,
             "error": clean_err,
         }
+        if extra:
+            record.update(extra)
+        step_records[step] = record
         status_label = "SKIPPED" if skipped else ("SUCCESS" if success else "FAILED")
-        _log(f"[{step}] {status_label} ({rounded_dur:.2f}s){' - ' + clean_err if clean_err else ''}")
+        model_note = f" [model={record['chosen_model']}]" if record.get("chosen_model") else ""
+        _log(f"[{step}] {status_label} ({rounded_dur:.2f}s){model_note}{' - ' + clean_err if clean_err else ''}")
 
     http_client = httpx.Client(timeout=30.0, follow_redirects=True)
     browser = None
@@ -1575,24 +1810,67 @@ async def run_e2e_pipeline(cfg: E2EConfig, *, log_fn: Any = None) -> dict[str, A
         if not failed_core_step and artifacts.api_key and model_ids:
             t0 = time.monotonic()
             try:
-                chosen = select_chat_model(model_ids, cfg.preferred_model)
-                artifacts.chosen_model = chosen
-                ttft = await asyncio.to_thread(
-                    call_chat_completion,
+                effective_step_timeout = cfg.chat_step_timeout_seconds
+                if cfg.pipeline_timeout_seconds is not None and cfg.pipeline_timeout_seconds > 0:
+                    cleanup_reserve_seconds = 25.0
+                    elapsed = time.monotonic() - t_pipeline_start
+                    remaining_for_chat = (
+                        cfg.pipeline_timeout_seconds - elapsed - cleanup_reserve_seconds
+                    )
+                    effective_step_timeout = min(
+                        effective_step_timeout,
+                        max(5.0, remaining_for_chat),
+                    )
+                outcome = await asyncio.to_thread(
+                    run_chat_completion_with_fallback,
                     http_client,
                     cfg.api_url,
                     artifacts.api_key,
-                    chosen,
+                    model_ids,
+                    preferred_model=cfg.preferred_model,
+                    per_model_timeout_seconds=cfg.chat_model_timeout_seconds,
+                    total_timeout_seconds=effective_step_timeout,
+                    extra_secrets=extra_secrets,
+                    log_fn=_log,
                 )
+                artifacts.chosen_model = outcome.served_model
+                artifacts.attempted_models = outcome.attempts
+                if outcome.success:
+                    _record_step(
+                        "api_chat_completion",
+                        success=True,
+                        duration=time.monotonic() - t0,
+                        ttft=outcome.ttft,
+                        extra={
+                            "chosen_model": outcome.served_model,
+                            "attempted_models": outcome.attempts,
+                        },
+                    )
+                else:
+                    failed_core_step = "api_chat_completion"
+                    _record_step(
+                        "api_chat_completion",
+                        success=False,
+                        duration=time.monotonic() - t0,
+                        error=outcome.error or "All eligible chat models failed.",
+                        extra={
+                            "chosen_model": None,
+                            "attempted_models": outcome.attempts,
+                        },
+                    )
+            except Exception as exc:
+                artifacts.chosen_model = None
+                failed_core_step = "api_chat_completion"
                 _record_step(
                     "api_chat_completion",
-                    success=True,
+                    success=False,
                     duration=time.monotonic() - t0,
-                    ttft=ttft,
+                    error=str(exc),
+                    extra={
+                        "chosen_model": None,
+                        "attempted_models": artifacts.attempted_models,
+                    },
                 )
-            except Exception as exc:
-                failed_core_step = "api_chat_completion"
-                _record_step("api_chat_completion", success=False, duration=time.monotonic() - t0, error=str(exc))
 
     finally:
         # Ensure browser resources are closed if an unexpected exception escaped
@@ -1704,6 +1982,7 @@ async def run_e2e_pipeline(cfg: E2EConfig, *, log_fn: Any = None) -> dict[str, A
         "cleanup_success": cleanup_ok,
         "total_duration_seconds": total_duration,
         "chosen_model": artifacts.chosen_model,
+        "attempted_models": artifacts.attempted_models,
         "error": error_obj,
         "results": ordered_results,
     }
@@ -1721,7 +2000,11 @@ def main() -> None:
         action="store_true",
         help="Skip deleting the synthetic test account at the end of the run",
     )
-    parser.add_argument("--model", default=None, help="Override model ID for /v1/chat/completions")
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Override preferred model ID for /v1/chat/completions",
+    )
     args = parser.parse_args()
 
     json_mode = bool(args.json)
@@ -1749,11 +2032,12 @@ def main() -> None:
         if json_mode:
             print(json.dumps(report, indent=2))
         else:
+            model_note = f", model={report['chosen_model']}" if report.get("chosen_model") else ""
             print(
                 f"Platform E2E finished in {report['total_duration_seconds']:.2f}s — "
                 f"overall={'PASS' if report['success'] else 'FAIL'} "
                 f"(core={'PASS' if report['core_success'] else 'FAIL'}, "
-                f"cleanup={'PASS' if report['cleanup_success'] else 'FAIL'})"
+                f"cleanup={'PASS' if report['cleanup_success'] else 'FAIL'}{model_note})"
             )
         sys.exit(0 if report["success"] else 1)
     except Exception as exc:
@@ -1764,6 +2048,8 @@ def main() -> None:
                 "core_success": False,
                 "cleanup_success": False,
                 "total_duration_seconds": 0.0,
+                "chosen_model": None,
+                "attempted_models": [],
                 "error": {"code": "RUNNER_EXCEPTION", "message": clean_msg},
                 "results": [],
             }

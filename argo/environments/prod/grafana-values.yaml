@@ -72,6 +72,13 @@ dashboards:
       datasource: Prometheus
 
 sidecar:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 96Mi
+    limits:
+      cpu: 200m
+      memory: 192Mi
   dashboards:
     enabled: true
     label: grafana_dashboard

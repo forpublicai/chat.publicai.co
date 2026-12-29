@@ -1,10 +1,11 @@
 FROM mcr.microsoft.com/playwright/python:v1.52.0-noble
 
-# Install curl, jq, and git (required for dynamic repo updates)
+# Install curl, jq, git (required for dynamic repo updates), and tini (reaper for Playwright/Chromium)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     jq \
     git \
+    tini \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -24,5 +25,7 @@ COPY health-check/platform_e2e.py /app/platform_e2e.py
 
 EXPOSE 8000
 
-# Set main.py as the entry point
+# Use tini as init/subreaper (-s) so orphaned Playwright/Chromium child processes are reaped
+# both when running standalone as PID 1 and under Kubernetes shareProcessNamespace: true
+ENTRYPOINT ["/usr/bin/tini", "-s", "--"]
 CMD ["python", "-u", "main.py"]

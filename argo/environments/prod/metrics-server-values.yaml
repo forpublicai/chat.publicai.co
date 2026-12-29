@@ -5,8 +5,8 @@ args:
 
 resources:
   requests:
-    cpu: 100m
-    memory: 200Mi
+    cpu: 50m
+    memory: 128Mi
   limits:
     cpu: 250m
-    memory: 500Mi
+    memory: 256Mi

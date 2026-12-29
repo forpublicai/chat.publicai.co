@@ -25,6 +25,11 @@ STAGING_MODEL_GROUPS = {
     "BSC-LT/ALIA-40b-instruct",
 }
 
+# Staging-only model groups intentionally excluded from prod (commit 91250f4).
+STAGING_ONLY_MODEL_GROUPS = {
+    "BSC-LT/ALIA-40b-instruct",
+}
+
 # Infrastructure / alerting secrets wired independently of active model files.
 INFRA_SECRET_KEYS = {
     "DB_PASSWORD",
@@ -40,7 +45,7 @@ INFRA_SECRET_KEYS = {
     "PAI_STAGING_ROUTER_API_KEY",
 }
 
-# Provider credentials staging must not carry (prod-only or unused everywhere).
+# Provider credentials staging must not carry (prod-only, disabled, or unused everywhere).
 STAGING_ABSENT_KEYS = {
     "MISTRAL_API_KEY",
     "SCALEWAY_API_KEY",
@@ -53,13 +58,13 @@ STAGING_ABSENT_KEYS = {
     "HF_TOKEN",
     "SWISSCOM_API_KEY",
     "CLOUDFLARE_ACCOUNT_ID",
-}
-
-# Credentials the surviving staging groups (and enabled pass-through endpoints) need.
-STAGING_REQUIRED_KEYS = {
-    "INFOMANIAK_API_KEY",
     "PHOENIQS_API_KEY",
     "JUELICH_API_KEY",
+}
+
+# Credentials the surviving active staging deployments (and enabled pass-through endpoints) need.
+STAGING_REQUIRED_KEYS = {
+    "INFOMANIAK_API_KEY",
     "NEXBIT_API_KEY",
     "IMPOSSIBL_API_KEY",
     "CLOUDFLARE_API_KEY",
@@ -141,9 +146,15 @@ class TestStagingModelScoping(unittest.TestCase):
         prod_groups = {
             entry["model_name"] for entry in _litellm_config(_render_platform("prod"))["model_list"]
         }
+        shared_groups = STAGING_MODEL_GROUPS - STAGING_ONLY_MODEL_GROUPS
         self.assertTrue(
-            STAGING_MODEL_GROUPS.issubset(prod_groups),
-            "prod must keep serving the groups staging retains",
+            shared_groups.issubset(prod_groups),
+            "prod must keep serving the shared groups staging retains",
+        )
+        self.assertEqual(
+            STAGING_ONLY_MODEL_GROUPS & prod_groups,
+            set(),
+            "staging-only model groups must not be served in prod",
         )
         self.assertGreater(len(prod_groups), len(STAGING_MODEL_GROUPS))
 

@@ -234,7 +234,7 @@ healthcheck:
   replicaCount: 1
   image:
     repository: "ghcr.io/forpublicai/chat.publicai.co/health-check"
-    tag: "build-18"
+    tag: "build-24"
     pullPolicy: "Always"
   port: 8000
   modelsDir: ""
@@ -263,7 +263,9 @@ healthcheck:
     apiUrl: "https://api.publicai.co"
     emailInbox: "publicaitests@agentmail.to"
     testModel: "swiss-ai/apertus-v1.5-8b"
-    timeoutSeconds: 240
+    timeoutSeconds: 480
+    chatModelTimeoutSeconds: 30
+    chatStepTimeoutSeconds: 300
     lagoApiUrl: "https://lago-api.publicai.co"
     zuploAccountName: "maroon_confused_gopher"
     zuploProjectName: "dev-portal-with-api-keys"
@@ -328,7 +330,7 @@ lagoMetricsExporter:
   pollIntervalSeconds: 60
   image:
     repository: "ghcr.io/forpublicai/litellm-v2"
-    tag: "pai-v1.108.35-b25"
+    tag: "pai-v1.108.35-b27"
   otel:
     enabled: false
     serviceName: "lago-business-exporter"

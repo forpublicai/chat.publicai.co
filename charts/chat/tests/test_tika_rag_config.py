@@ -94,6 +94,21 @@ class TestChatTikaAndRagHelmConfig(unittest.TestCase):
                     "http://litellm-service.platform.svc.cluster.local:4000/v1/rerank",
                 )
 
+    def test_config_syncer_redis_key_prefix_matches_openwebui(self):
+        for env_file in self.ENV_FILES:
+            with self.subTest(env=env_file):
+                docs = render_chat_chart(env_file)
+                ow_deploy = next(
+                    d for d in docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "openwebui"
+                )
+                ow_env = env_map(ow_deploy["spec"]["template"]["spec"]["containers"][0])
+                sync_job = next(
+                    d for d in docs if d.get("kind") == "Job" and d["metadata"]["name"].endswith("-config-syncer")
+                )
+                sync_env = env_map(sync_job["spec"]["template"]["spec"]["containers"][0])
+                self.assertEqual(sync_env.get("REDIS_KEY_PREFIX"), ow_env.get("REDIS_KEY_PREFIX"))
+                self.assertEqual(sync_env.get("REDIS_KEY_PREFIX"), "{open-webui}")
+
 
 class TestSyncOpenWebUIConfig(unittest.TestCase):
     def _load_sync_module(self):
@@ -152,6 +167,60 @@ class TestSyncOpenWebUIConfig(unittest.TestCase):
         self.assertEqual(
             upserts.get("rag.external_reranker_url"),
             "http://litellm-service.platform.svc.cluster.local:4000/v1/rerank",
+        )
+
+    def test_sync_config_scopes_redis_invalidation_and_deletes_per_key(self):
+        mod = self._load_sync_module()
+
+        class FakeCursor:
+            def execute(self, sql, params=None):
+                pass
+
+            def close(self):
+                pass
+
+        class FakeConn:
+            def cursor(self):
+                return FakeCursor()
+
+            def commit(self):
+                pass
+
+            def close(self):
+                pass
+
+        scan_patterns: list[str] = []
+        delete_calls: list[tuple] = []
+
+        class FakeRedisClient:
+            def scan_iter(self, match=None):
+                scan_patterns.append(match)
+                return iter([b"{open-webui}:models", b"{open-webui}:models:signature"])
+
+            def delete(self, *args):
+                delete_calls.append(args)
+                return len(args)
+
+        fake_redis_mod = types.ModuleType("redis")
+        fake_redis_cls = types.SimpleNamespace(from_url=mock.Mock(return_value=FakeRedisClient()))
+        fake_redis_mod.Redis = fake_redis_cls
+
+        env = {
+            "DATABASE_URL": "postgresql://stub/openwebui",
+            "REDIS_URL": "redis://stub:6379/0",
+            "LITELLM_ENDPOINT": "http://litellm-service.platform.svc.cluster.local:4000/v1",
+            "MODELS_CONFIG_FILE": "/nonexistent/models.yaml",
+        }
+        with mock.patch.dict(sys.modules, {"redis": fake_redis_mod}):
+            with mock.patch.dict(os.environ, env, clear=True):
+                with mock.patch.object(mod, "wait_for_database_and_tables", return_value=FakeConn()):
+                    mod.sync_config()
+
+        self.assertEqual(scan_patterns, ["{open-webui}:*models*"])
+        self.assertEqual(
+            delete_calls,
+            [(b"{open-webui}:models",), (b"{open-webui}:models:signature",)],
+            "Keys must be deleted individually to avoid Redis Cluster CROSSSLOT errors",
         )
 
 

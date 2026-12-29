@@ -286,13 +286,16 @@ def sync_config():
             import redis
             print("Connecting to Redis to clear cached model listings...")
             r = redis.Redis.from_url(redis_url)
-            pattern = "*models*"
+            redis_key_prefix = os.environ.get("REDIS_KEY_PREFIX", "{open-webui}").rstrip(":")
+            pattern = f"{redis_key_prefix}:*models*" if redis_key_prefix else "*models*"
             keys = list(r.scan_iter(match=pattern))
             if keys:
-                r.delete(*keys)
-                print(f"Cleared {len(keys)} model cache keys in Redis.")
+                deleted = 0
+                for key in keys:
+                    deleted += r.delete(key)
+                print(f"Cleared {deleted} model cache keys in Redis (pattern={pattern}).")
             else:
-                print("No model cache keys found in Redis.")
+                print(f"No model cache keys found in Redis (pattern={pattern}).")
         except Exception as e:
             print(f"Notice: Redis cache invalidation error (non-fatal): {e}")
 

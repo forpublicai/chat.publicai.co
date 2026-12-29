@@ -49,6 +49,8 @@ spec:
               name: {{ (index .Values "open-webui").secrets.name }}
               key: REDIS_URL
               optional: true
+        - name: REDIS_KEY_PREFIX
+          value: {{ if and (hasKey (index .Values "open-webui") "app") (hasKey (index .Values "open-webui").app "redis") (index .Values "open-webui").app.redis.keyPrefix }}{{ (index .Values "open-webui").app.redis.keyPrefix | quote }}{{ else }}"{open-webui}"{{ end }}
         - name: LITELLM_ENDPOINT
           value: {{ if and (hasKey (index .Values "open-webui") "openai") (index .Values "open-webui").openai.baseUrl }}{{ (index .Values "open-webui").openai.baseUrl | quote }}{{ else }}{{ printf "http://litellm-service.%s.svc.cluster.local:4000/v1" (.Values.global.platformNamespace | default "platform") | quote }}{{ end }}
         - name: LITELLM_API_KEY

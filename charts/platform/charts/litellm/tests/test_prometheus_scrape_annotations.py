@@ -160,15 +160,13 @@ class TestPrometheusScrapeAnnotations(unittest.TestCase):
                 )
 
 
-class TestStagingClickStackOtelCollectorConfig(unittest.TestCase):
-    def _load_custom_config(self) -> dict:
-        values_file = REPO_ROOT / "argo/environments/staging/clickstack-values.yaml"
+class TestClickStackOtelCollectorConfig(unittest.TestCase):
+    def _load_custom_config(self, env: str) -> dict:
+        values_file = REPO_ROOT / f"argo/environments/{env}/clickstack-values.yaml"
         values = yaml.safe_load(values_file.read_text(encoding="utf-8"))
         return yaml.safe_load(values["global"]["otelCollector"]["customConfig"])
 
-    def test_staging_pipelines_use_custom_memory_limiter_and_grpc_size_limit(
-        self,
-    ) -> None:
+    def test_all_pipelines_use_custom_memory_limiter_and_grpc_size_limit(self) -> None:
         expected_pipelines = {
             "traces",
             "metrics",
@@ -177,53 +175,67 @@ class TestStagingClickStackOtelCollectorConfig(unittest.TestCase):
             "logs/out-rrweb",
             "metrics/infra_and_apps",
         }
-        cfg = self._load_custom_config()
-        grpc_cfg = cfg["receivers"]["otlp/hyperdx"]["protocols"]["grpc"]
-        self.assertGreaterEqual(grpc_cfg["max_recv_msg_size_mib"], 16)
+        for env in ("staging", "prod"):
+            with self.subTest(env=env):
+                cfg = self._load_custom_config(env)
+                grpc_cfg = cfg["receivers"]["otlp/hyperdx"]["protocols"]["grpc"]
+                self.assertGreaterEqual(grpc_cfg["max_recv_msg_size_mib"], 16)
 
-        ml = cfg["processors"]["memory_limiter/custom"]
-        self.assertEqual(ml["check_interval"], "1s")
-        self.assertEqual(ml["limit_percentage"], 75)
-        self.assertEqual(ml["spike_limit_percentage"], 15)
+                ml = cfg["processors"]["memory_limiter/custom"]
+                self.assertEqual(ml["check_interval"], "1s")
+                self.assertEqual(ml["limit_percentage"], 75)
+                self.assertEqual(ml["spike_limit_percentage"], 15)
 
-        pipelines = cfg["service"]["pipelines"]
-        self.assertTrue(expected_pipelines.issubset(pipelines.keys()))
-        for name, pipeline in pipelines.items():
-            procs = pipeline.get("processors", [])
-            self.assertIn(
-                "memory_limiter/custom",
-                procs,
-                f"staging pipeline {name} must use memory_limiter/custom",
-            )
-            self.assertNotIn(
-                "memory_limiter",
-                procs,
-                f"staging pipeline {name} must not use built-in memory_limiter",
-            )
+                pipelines = cfg["service"]["pipelines"]
+                self.assertTrue(expected_pipelines.issubset(pipelines.keys()))
+                for name, pipeline in pipelines.items():
+                    procs = pipeline.get("processors", [])
+                    self.assertIn(
+                        "memory_limiter/custom",
+                        procs,
+                        f"{env} pipeline {name} must use memory_limiter/custom",
+                    )
+                    self.assertNotIn(
+                        "memory_limiter",
+                        procs,
+                        f"{env} pipeline {name} must not use built-in memory_limiter",
+                    )
 
-        # Privacy and noise-filtering guardrails must remain intact
-        strip_stmts = cfg["processors"]["transform/strip_prompts"][
-            "trace_statements"
-        ][0]["statements"]
-        self.assertIn(
-            'delete_key(attributes, "db.statement") where attributes["db.system"] == "redis"',
-            strip_stmts,
-        )
-        self.assertIn("truncate_all(attributes, 2048)", strip_stmts)
-        filter_cfg = cfg["processors"]["filter/drop_health_probes"]
-        self.assertIn(
-            'IsMatch(name, "^HTTP /ws websocket (receive|send)$")',
-            filter_cfg["traces"]["span"],
-        )
-        self.assertTrue(
-            all(
-                "severity_number < 17" in rule
-                for rule in filter_cfg["logs"]["log_record"]
-            )
-        )
+                # Privacy and noise-filtering guardrails must remain intact
+                strip_stmts = cfg["processors"]["transform/strip_prompts"][
+                    "trace_statements"
+                ][0]["statements"]
+                self.assertIn(
+                    'delete_key(attributes, "db.statement") where attributes["db.system"] == "redis"',
+                    strip_stmts,
+                )
+                self.assertIn("truncate_all(attributes, 2048)", strip_stmts)
+                filter_cfg = cfg["processors"]["filter/drop_health_probes"]
+                self.assertIn(
+                    'IsMatch(name, "^HTTP /ws websocket (receive|send)$")',
+                    filter_cfg["traces"]["span"],
+                )
+                self.assertTrue(
+                    all(
+                        "severity_number < 17" in rule
+                        for rule in filter_cfg["logs"]["log_record"]
+                    )
+                )
+
+    def test_prod_omits_broken_scrape_targets(self) -> None:
+        cfg = self._load_custom_config("prod")
+        jobs = {
+            j["job_name"]
+            for j in cfg["receivers"]["prometheus/publicai"]["config"]["scrape_configs"]
+        }
+        self.assertNotIn("searxng", jobs)
+        self.assertNotIn("model-list", jobs)
+        self.assertIn("litellm", jobs)
+        self.assertIn("health-check", jobs)
+        self.assertIn("status-page", jobs)
 
     def test_staging_omits_disabled_model_list_scrape_target(self) -> None:
-        cfg = self._load_custom_config()
+        cfg = self._load_custom_config("staging")
         jobs = {
             j["job_name"]
             for j in cfg["receivers"]["prometheus/publicai"]["config"]["scrape_configs"]

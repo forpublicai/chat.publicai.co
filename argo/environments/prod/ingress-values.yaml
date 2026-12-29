@@ -92,6 +92,8 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /health/readiness
       alb.ingress.kubernetes.io/group.name: admin-group
+      # TEMPORARY EMERGENCY LOCKDOWN: remove or replace with admin IP/VPN CIDRs to unlock
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     targetService:
       name: litellm-service
       port: 4000
@@ -108,6 +110,8 @@ ingresses:
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/group.name: admin-group
+      # TEMPORARY EMERGENCY LOCKDOWN: remove or replace with admin IP/VPN CIDRs to unlock
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     targetService:
       name: platform-front-svc
       port: 80
@@ -151,6 +155,8 @@ ingresses:
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/group.name: admin-group
+      # TEMPORARY EMERGENCY LOCKDOWN: remove or replace with admin IP/VPN CIDRs to unlock
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     targetService:
       name: argocd-server
       port: 80
@@ -167,6 +173,8 @@ ingresses:
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/group.name: admin-group
+      # TEMPORARY EMERGENCY LOCKDOWN: remove or replace with admin IP/VPN CIDRs to unlock
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     targetService:
       name: grafana
       port: 80
@@ -183,6 +191,8 @@ ingresses:
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/group.name: admin-group
+      # TEMPORARY EMERGENCY LOCKDOWN: remove or replace with admin IP/VPN CIDRs to unlock
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     targetService:
       name: prometheus-server
       port: 80
@@ -199,7 +209,7 @@ ingresses:
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /api/health
-      alb.ingress.kubernetes.io/group.name: admin-group
+      alb.ingress.kubernetes.io/group.name: public-group
       alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400
     targetService:
       name: clickstack-app
@@ -234,6 +244,8 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /health
       alb.ingress.kubernetes.io/group.name: admin-group
+      # TEMPORARY EMERGENCY LOCKDOWN: remove or replace with admin IP/VPN CIDRs to unlock
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     targetService:
       name: listmonk-service
       port: 9000
