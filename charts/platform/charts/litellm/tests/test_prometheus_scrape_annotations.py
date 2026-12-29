@@ -229,10 +229,18 @@ class TestClickStackOtelCollectorConfig(unittest.TestCase):
             for j in cfg["receivers"]["prometheus/publicai"]["config"]["scrape_configs"]
         }
         self.assertNotIn("searxng", jobs)
-        self.assertNotIn("model-list", jobs)
+        self.assertIn("model-list", jobs)
         self.assertIn("litellm", jobs)
         self.assertIn("health-check", jobs)
         self.assertIn("status-page", jobs)
+
+        prod_platform = yaml.safe_load(
+            (REPO_ROOT / "argo/environments/prod/platform-values.yaml").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertTrue(prod_platform["modellist"]["enabled"])
+        self.assertNotEqual(prod_platform["modellist"]["image"]["tag"], "sha-4f8522c")
 
     def test_staging_omits_disabled_model_list_scrape_target(self) -> None:
         cfg = self._load_custom_config("staging")
@@ -243,6 +251,17 @@ class TestClickStackOtelCollectorConfig(unittest.TestCase):
         self.assertNotIn("model-list", jobs)
         self.assertIn("litellm", jobs)
         self.assertIn("searxng", jobs)
+
+        staging_prom = yaml.safe_load(
+            (REPO_ROOT / "argo/environments/staging/prometheus-values.yaml").read_text(
+                encoding="utf-8"
+            )
+        )
+        prom_jobs = {
+            j["job_name"]
+            for j in yaml.safe_load(staging_prom["extraScrapeConfigs"])
+        }
+        self.assertNotIn("model-list", prom_jobs)
 
 
 if __name__ == "__main__":
