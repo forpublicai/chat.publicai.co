@@ -7,6 +7,7 @@ app:
   image:
     repository: ghcr.io/open-webui/open-webui
     tag: v0.11.3
+    pullPolicy: IfNotPresent
   port: 8080
   webuiUrl: "http://localhost:8080" # Base local default. Override in env-specific values.yaml (e.g. staging/prod)
   corsAllowOrigin: "" # Defaults to webuiUrl in deployment.yaml. Override with semicolon-separated origins if needed
@@ -24,14 +25,25 @@ app:
     rollingUpdate:
       maxUnavailable: 0
       maxSurge: 1
-  progressDeadlineSeconds: 300
+  progressDeadlineSeconds: 600
   minReadySeconds: 10
+  terminationGracePeriodSeconds: 45
+  preStop:
+    enabled: true
+    sleepSeconds: 5
 
   # Health & Readiness Probes
   probes:
-    readiness:
+    startup:
       enabled: true
       path: /health
+      initialDelaySeconds: 15
+      periodSeconds: 5
+      timeoutSeconds: 5
+      failureThreshold: 36
+    readiness:
+      enabled: true
+      path: /ready
       initialDelaySeconds: 15
       periodSeconds: 10
       timeoutSeconds: 5
@@ -42,7 +54,7 @@ app:
       initialDelaySeconds: 30
       periodSeconds: 15
       timeoutSeconds: 5
-      failureThreshold: 3
+      failureThreshold: 5
 
   # Affinity settings for production
   affinity:
@@ -140,6 +152,10 @@ service:
   type: ClusterIP
 
 # Ingress removed - now handled by load-balancer chart
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
 
 autoscaling:
   enabled: true

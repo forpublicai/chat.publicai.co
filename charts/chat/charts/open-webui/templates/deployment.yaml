@@ -14,7 +14,7 @@ spec:
       maxUnavailable: {{ .Values.app.strategy.rollingUpdate.maxUnavailable | default 0 }}
       maxSurge: {{ .Values.app.strategy.rollingUpdate.maxSurge | default 1 }}
     {{- end }}
-  progressDeadlineSeconds: {{ .Values.app.progressDeadlineSeconds | default 300 }}
+  progressDeadlineSeconds: {{ .Values.app.progressDeadlineSeconds | default 600 }}
   minReadySeconds: {{ .Values.app.minReadySeconds | default 10 }}
   selector:
     matchLabels:
@@ -25,6 +25,7 @@ spec:
         app: {{ .Values.app.name }}
     spec:
       serviceAccountName: {{ .Values.serviceAccount.name }}
+      terminationGracePeriodSeconds: {{ .Values.app.terminationGracePeriodSeconds | default 45 }}
       {{- if .Values.app.affinity.enabled }}
       affinity:
         podAntiAffinity:
@@ -62,7 +63,7 @@ spec:
       containers:
       - name: {{ .Values.app.name }}
         image: {{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}
-        imagePullPolicy: Always
+        imagePullPolicy: {{ .Values.app.image.pullPolicy | default "IfNotPresent" }}
         ports:
         - containerPort: {{ .Values.app.port }}
         env:
@@ -353,10 +354,29 @@ spec:
           limits:
             memory: "{{ .Values.app.resources.limits.memory }}"
             cpu: "{{ .Values.app.resources.limits.cpu }}"
+        {{- if and .Values.app.preStop .Values.app.preStop.enabled }}
+        lifecycle:
+          preStop:
+            exec:
+              command:
+              - /bin/sh
+              - -c
+              - "sleep {{ .Values.app.preStop.sleepSeconds | default 5 }}"
+        {{- end }}
+        {{- if and .Values.app.probes.startup .Values.app.probes.startup.enabled }}
+        startupProbe:
+          httpGet:
+            path: {{ .Values.app.probes.startup.path | default "/health" }}
+            port: {{ .Values.app.port }}
+          initialDelaySeconds: {{ .Values.app.probes.startup.initialDelaySeconds | default 15 }}
+          periodSeconds: {{ .Values.app.probes.startup.periodSeconds | default 5 }}
+          timeoutSeconds: {{ .Values.app.probes.startup.timeoutSeconds | default 5 }}
+          failureThreshold: {{ .Values.app.probes.startup.failureThreshold | default 36 }}
+        {{- end }}
         {{- if .Values.app.probes.readiness.enabled }}
         readinessProbe:
           httpGet:
-            path: {{ .Values.app.probes.readiness.path | default "/health" }}
+            path: {{ .Values.app.probes.readiness.path | default "/ready" }}
             port: {{ .Values.app.port }}
           initialDelaySeconds: {{ .Values.app.probes.readiness.initialDelaySeconds | default 15 }}
           periodSeconds: {{ .Values.app.probes.readiness.periodSeconds | default 10 }}
@@ -371,5 +391,5 @@ spec:
           initialDelaySeconds: {{ .Values.app.probes.liveness.initialDelaySeconds | default 30 }}
           periodSeconds: {{ .Values.app.probes.liveness.periodSeconds | default 15 }}
           timeoutSeconds: {{ .Values.app.probes.liveness.timeoutSeconds | default 5 }}
-          failureThreshold: {{ .Values.app.probes.liveness.failureThreshold | default 3 }}
+          failureThreshold: {{ .Values.app.probes.liveness.failureThreshold | default 5 }}
         {{- end }}

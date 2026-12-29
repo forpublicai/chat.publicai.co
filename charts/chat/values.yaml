@@ -34,7 +34,7 @@ open-webui:
         memory: "10Gi"
         cpu: "2000m"
 
-    # Anti-affinity settings to avoid co-locating with background workers
+    # Anti-affinity settings to avoid co-locating with background workers or ClickHouse
     affinity:
       enabled: true
       hard: false
@@ -47,6 +47,14 @@ open-webui:
                   operator: Exists
             namespaces:
               - platform
+            topologyKey: kubernetes.io/hostname
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: clickhouse-server
+            namespaces:
+              - clickstack
             topologyKey: kubernetes.io/hostname
 
     # OpenTelemetry configuration
