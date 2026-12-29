@@ -1,0 +1,20 @@
+# Production Cloudflare Tunnel connector for admin UIs.
+# Production-only: this Argo Application exists only under argo/apps/production/.
+#
+# Published Application Routes configured in Cloudflare Zero Trust (gated by Cloudflare Access):
+#   - argo.publicai.co       -> http://argocd-server.argocd.svc.cluster.local:80
+#   - litellm.publicai.co    -> http://litellm-service.platform.svc.cluster.local:4000
+#   - lago.publicai.co       -> http://platform-front-svc.platform.svc.cluster.local:80
+#   - grafana.publicai.co    -> http://grafana.monitoring.svc.cluster.local:80
+#   - prometheus.publicai.co -> http://prometheus-server.monitoring.svc.cluster.local:80
+#   - listmonk.publicai.co   -> http://listmonk-service.listmonk.svc.cluster.local:9000
+#
+# Note: clickstack.publicai.co remains served on the public-group ALB (see ingress-values.yaml).
+# Application-level authentication remains enabled on all admin services behind Cloudflare Access.
+
+replicaCount: 2
+
+externalSecret:
+  enabled: true
+  remoteSecretName: "prod/publicai/cloudflared/tunnel-token"
+  remoteProperty: "token"
