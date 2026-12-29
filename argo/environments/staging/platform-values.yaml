@@ -324,7 +324,7 @@ modellist:
     httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
   image:
     repository: "ghcr.io/forpublicai/chat.publicai.co/model-list"
-    tag: "sha-4f8522c"
+    tag: "build-3"
   litellmEndpoint: "http://litellm-service.platform.svc.cluster.local:4000"
   excludeModels: "cohere,mock"
   secrets:
