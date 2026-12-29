@@ -7,7 +7,16 @@ open-webui:
     replicas: 2
     image:
       repository: ghcr.io/open-webui/open-webui
-      tag: v0.12.5
+      tag: v0.14.3
+    # Upstream v0.13.x-v0.14.3 Alembic migrations mutate chat history and API keys in place
+    # and are incompatible with concurrent old/new pods during RollingUpdate.
+    # Recreate terminates old pods before new pods boot while preserving replicas: 2 + PDB
+    # for steady-state node-consolidation resilience.
+    strategy:
+      type: Recreate
+    migrations:
+      initContainer:
+        enabled: true
     webuiUrl: "https://chat.ai-staging.chat"
     auth:
       signoutRedirectUrl: "https://chat.ai-staging.chat/auth"
