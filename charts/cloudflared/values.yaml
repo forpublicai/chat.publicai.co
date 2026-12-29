@@ -1,0 +1,35 @@
+# Default values for cloudflared (remotely-managed Cloudflare Tunnel).
+# Tunnel routes and Cloudflare Access policies are managed in Cloudflare Zero Trust.
+
+replicaCount: 2
+
+image:
+  repository: cloudflare/cloudflared
+  tag: "2026.12.2"
+  pullPolicy: IfNotPresent
+
+metricsPort: 2000
+
+# Additional flags passed to `cloudflared tunnel ... run`
+extraArgs: []
+
+externalSecret:
+  enabled: true
+  secretStoreName: aws-secretsmanager
+  secretStoreKind: ClusterSecretStore
+  refreshInterval: 1h
+  remoteSecretName: ""
+  remoteProperty: token
+  targetSecretName: cloudflared-tunnel-token
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
