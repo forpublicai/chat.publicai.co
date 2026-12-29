@@ -60,6 +60,82 @@ spec:
           matchLabels:
             app: {{ .Values.app.name }}
       {{- end }}
+      {{- $migrationInit := and .Values.app.migrations .Values.app.migrations.initContainer .Values.app.migrations.initContainer.enabled }}
+      {{- if $migrationInit }}
+      initContainers:
+      - name: db-migrations
+        image: {{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}
+        imagePullPolicy: {{ .Values.app.image.pullPolicy | default "IfNotPresent" }}
+        command:
+        - python3
+        - -c
+        - |
+          import os
+          from pathlib import Path
+          import psycopg2
+          from alembic import command
+          from alembic.config import Config as AlembicConfig
+          from open_webui.env import OPEN_WEBUI_DIR
+          from open_webui.internal.db import extract_ssl_params_from_url, reattach_ssl_params_to_url
+
+          db_url = os.environ["DATABASE_URL"].replace("postgres://", "postgresql://")
+          base_url, ssl_params = extract_ssl_params_from_url(db_url)
+          if ssl_params:
+              db_url = reattach_ssl_params_to_url(base_url, ssl_params)
+
+          lock_key = int(os.environ.get("MIGRATION_ADVISORY_LOCK_KEY", "7482910451928374"))
+          conn = psycopg2.connect(
+              db_url,
+              keepalives=1,
+              keepalives_idle=30,
+              keepalives_interval=10,
+              keepalives_count=5,
+          )
+          conn.autocommit = True
+          try:
+              with conn.cursor() as cur:
+                  print(f"Acquiring PostgreSQL advisory lock {lock_key} for OpenWebUI migrations...", flush=True)
+                  cur.execute("SELECT pg_advisory_lock(%s)", (lock_key,))
+              print("Advisory lock acquired; running Alembic upgrade head...", flush=True)
+              alembic_cfg = AlembicConfig(str(Path(OPEN_WEBUI_DIR) / "alembic.ini"))
+              alembic_cfg.set_main_option("script_location", str(Path(OPEN_WEBUI_DIR) / "migrations"))
+              command.upgrade(alembic_cfg, "head")
+              print("OpenWebUI Alembic migrations completed.", flush=True)
+          finally:
+              try:
+                  with conn.cursor() as cur:
+                      cur.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+              finally:
+                  conn.close()
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secrets.name }}
+              key: DATABASE_URL
+        - name: WEBUI_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secrets.name }}
+              key: WEBUI_SECRET_KEY
+        - name: ENABLE_DB_MIGRATIONS
+          value: "false"
+        - name: ENABLE_OTEL
+          value: "false"
+        - name: ENABLE_OTEL_LOGS
+          value: "false"
+        - name: ENABLE_ORJSON
+          value: "{{ if hasKey .Values.app "enableOrjson" }}{{ .Values.app.enableOrjson }}{{ else }}false{{ end }}"
+        - name: MIGRATION_ADVISORY_LOCK_KEY
+          value: {{ .Values.app.migrations.initContainer.lockKey | default "7482910451928374" | quote }}
+        resources:
+          requests:
+            memory: "{{ .Values.app.resources.requests.memory }}"
+            cpu: "{{ .Values.app.resources.requests.cpu }}"
+          limits:
+            memory: "{{ .Values.app.resources.limits.memory }}"
+            cpu: "{{ .Values.app.resources.limits.cpu }}"
+      {{- end }}
       containers:
       - name: {{ .Values.app.name }}
         image: {{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}
@@ -83,6 +159,12 @@ spec:
           value: "{{ .Values.app.webuiUrl }}"
         - name: CORS_ALLOW_ORIGIN
           value: "{{ .Values.app.corsAllowOrigin | default .Values.app.webuiUrl }}"
+        - name: FORWARDED_ALLOW_IPS
+          value: {{ .Values.app.forwardedAllowIps | default "*" | quote }}
+        {{- if $migrationInit }}
+        - name: ENABLE_DB_MIGRATIONS
+          value: "false"
+        {{- end }}
 
         # Managed Database
         - name: DATABASE_URL
@@ -231,6 +313,32 @@ spec:
           value: "{{ .Values.app.auth.enableAdminChatAccess }}"
         - name: USER_PERMISSIONS_CHAT_CONTROLS
           value: "{{ .Values.app.auth.userPermissionsChatControls }}"
+        {{- $cookieSecure := "" }}
+        {{- if and .Values.app.session (hasKey .Values.app.session "cookieSecure") }}
+          {{- $cookieSecure = toString .Values.app.session.cookieSecure }}
+        {{- end }}
+        {{- if eq $cookieSecure "" }}
+          {{- $cookieSecure = ternary "true" "false" (hasPrefix "https://" (.Values.app.webuiUrl | default "")) }}
+        {{- end }}
+        {{- $cookieSameSite := "lax" }}
+        {{- if and .Values.app.session .Values.app.session.cookieSameSite }}
+          {{- $cookieSameSite = .Values.app.session.cookieSameSite }}
+        {{- end }}
+        # Browser Session & HTTP-only Cookie Configuration (v0.14.2+)
+        - name: WEBUI_SESSION_COOKIE_SECURE
+          value: {{ $cookieSecure | quote }}
+        - name: WEBUI_AUTH_COOKIE_SECURE
+          value: {{ $cookieSecure | quote }}
+        - name: WEBUI_SESSION_COOKIE_SAME_SITE
+          value: {{ $cookieSameSite | quote }}
+        - name: WEBUI_AUTH_COOKIE_SAME_SITE
+          value: {{ $cookieSameSite | quote }}
+        - name: BROWSER_SESSION_MAX_AGE
+          value: {{ dig "session" "browserSessionMaxAge" "4w" .Values.app | quote }}
+        - name: SESSION_MAX_AGE
+          value: {{ dig "session" "sessionMaxAge" "90d" .Values.app | quote }}
+        - name: ENABLE_BROWSER_SESSION_BINDING
+          value: {{ dig "session" "enableBrowserSessionBinding" "true" .Values.app | toString | quote }}
         - name: DEFAULT_MODELS
           value: "{{ .Values.app.defaultModels }}"
 
@@ -325,23 +433,41 @@ spec:
           value: {{ toJson .Values.openai.apiConfigs | quote }}
         {{- end }}
 
-        # Embedding Engine & Reranking Models
+        # Embedding Engine & Reranking Models (emit canonical v0.14+ names alongside legacy RAG_* fallbacks)
         {{- if .Values.app.rag }}
+        {{- $ragApiBase := .Values.app.rag.openaiApiBaseUrl | default (.Values.openai.baseUrl | default (printf "http://litellm-service.%s.svc.cluster.local:4000/v1" (.Values.global.platformNamespace | default "platform"))) }}
+        {{- $ragRerankerUrl := .Values.app.rag.externalRerankerUrl | default (printf "%s/rerank" ((.Values.openai.baseUrl | default (printf "http://litellm-service.%s.svc.cluster.local:4000/v1" (.Values.global.platformNamespace | default "platform"))) | trimSuffix "/")) }}
+        - name: EMBEDDING_ENGINE
+          value: {{ .Values.app.rag.embeddingEngine | default "openai" | quote }}
         - name: RAG_EMBEDDING_ENGINE
           value: {{ .Values.app.rag.embeddingEngine | default "openai" | quote }}
+        - name: EMBEDDING_MODEL
+          value: {{ .Values.app.rag.embeddingModel | default "Cohere/Cohere-embed-multilingual-v3.0" | quote }}
         - name: RAG_EMBEDDING_MODEL
           value: {{ .Values.app.rag.embeddingModel | default "Cohere/Cohere-embed-multilingual-v3.0" | quote }}
+        - name: EMBEDDING_OPENAI_API_BASE_URL
+          value: {{ $ragApiBase | quote }}
         - name: RAG_OPENAI_API_BASE_URL
-          value: {{ .Values.app.rag.openaiApiBaseUrl | default (.Values.openai.baseUrl | default (printf "http://litellm-service.%s.svc.cluster.local:4000/v1" (.Values.global.platformNamespace | default "platform"))) | quote }}
+          value: {{ $ragApiBase | quote }}
+        - name: RERANKING_ENGINE
+          value: {{ .Values.app.rag.rerankingEngine | default "external" | quote }}
         - name: RAG_RERANKING_ENGINE
           value: {{ .Values.app.rag.rerankingEngine | default "external" | quote }}
+        - name: RERANKING_MODEL
+          value: {{ .Values.app.rag.rerankingModel | default "Cohere/rerank-v3.5" | quote }}
         - name: RAG_RERANKING_MODEL
           value: {{ .Values.app.rag.rerankingModel | default "Cohere/rerank-v3.5" | quote }}
+        - name: EXTERNAL_RERANKER_URL
+          value: {{ $ragRerankerUrl | quote }}
         - name: RAG_EXTERNAL_RERANKER_URL
-          value: {{ .Values.app.rag.externalRerankerUrl | default (printf "%s/rerank" ((.Values.openai.baseUrl | default (printf "http://litellm-service.%s.svc.cluster.local:4000/v1" (.Values.global.platformNamespace | default "platform"))) | trimSuffix "/")) | quote }}
+          value: {{ $ragRerankerUrl | quote }}
         {{- end }}
 
-        # Task Models
+        # System / Task Models (SYSTEM_MODEL* in v0.14+, TASK_MODEL* kept for v0.12.x compatibility)
+        - name: SYSTEM_MODEL
+          value: {{ .Values.app.taskModel | default "swiss-ai/apertus-v1.5-70b" | quote }}
+        - name: SYSTEM_MODEL_EXTERNAL
+          value: {{ .Values.app.taskModelExternal | default "swiss-ai/apertus-v1.5-70b" | quote }}
         - name: TASK_MODEL
           value: {{ .Values.app.taskModel | default "swiss-ai/apertus-v1.5-70b" | quote }}
         - name: TASK_MODEL_EXTERNAL

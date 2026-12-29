@@ -140,6 +140,16 @@ def sync_config():
 
     now = int(time.time())
 
+    # OpenWebUI v0.14+ renamed task.model.* config keys to system_model.* at startup.
+    # Detect which key namespace is active so v0.14+ does not accumulate stale task.model.* rows
+    # while v0.12.x continues syncing task.model.*.
+    uses_system_model_keys = False
+    try:
+        cur.execute("SELECT 1 FROM config WHERE key LIKE 'system_model.%' LIMIT 1")
+        uses_system_model_keys = cur.fetchone() is not None
+    except Exception:
+        uses_system_model_keys = False
+
     # 1. Synchronize connection settings and RAG defaults in config table
     print(f"Syncing connection settings to LiteLLM endpoint: {litellm_endpoint}")
     config_updates = {
@@ -163,9 +173,13 @@ def sync_config():
         "rag.tika_server_version": tika_server_version,
         "ui.default_models": default_model,
         "ui.default_pinned_models": default_model,
-        "task.model.default": default_model,
-        "task.model.external": default_model
     }
+    if uses_system_model_keys:
+        config_updates["system_model.default"] = default_model
+        config_updates["system_model.external"] = default_model
+    else:
+        config_updates["task.model.default"] = default_model
+        config_updates["task.model.external"] = default_model
 
     if litellm_api_key:
         print("Configuring LiteLLM API key for OpenAI and RAG connections.")

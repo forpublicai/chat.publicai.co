@@ -6,18 +6,37 @@ app:
   replicas: 2
   image:
     repository: ghcr.io/open-webui/open-webui
-    tag: v0.11.3
+    tag: v0.14.3
     pullPolicy: IfNotPresent
   port: 8080
   webuiUrl: "http://localhost:8080" # Base local default. Override in env-specific values.yaml (e.g. staging/prod)
   corsAllowOrigin: "" # Defaults to webuiUrl in deployment.yaml. Override with semicolon-separated origins if needed
+  # Trust forwarded proxy headers (X-Forwarded-Proto/For/Host) from the cluster-internal ALB
+  forwardedAllowIps: "*"
   vectorDb: pgvector
   enableVersionUpdateCheck: "false"
   enablePersistentConfig: "true"
   # Disable orjson JSON codec (CVE-2026-120505 / CVE-2026-111186 / CVE-2026-120506 heap buffer
-  # overflow in orjson==3.11.9 bundled in OpenWebUI v0.12.5; upstream removed orjson in v0.14.1).
-  # Falls back to Python stdlib json across HTTP request/response handling and internal codecs.
+  # overflow in orjson==3.11.9 bundled in OpenWebUI v0.12.5). Upstream removed orjson in v0.14.1
+  # in favor of jiter and ignores ENABLE_ORJSON, so keeping "false" protects v0.12.5 while
+  # remaining a safe no-op on v0.14.1+.
   enableOrjson: "false"
+
+  # Serialized PostgreSQL advisory-locked Alembic initContainer (prevents multi-replica DDL/data races)
+  migrations:
+    initContainer:
+      enabled: false
+      lockKey: "7482910451928374"
+
+  # Browser session and cookie settings (v0.14.2+ HTTP-only cookies & Web Crypto session binding)
+  session:
+    # Empty string auto-enables Secure cookies whenever webuiUrl starts with https://
+    cookieSecure: ""
+    cookieSameSite: "lax"
+    # Replaces legacy JWT_EXPIRES_IN in v0.14.2+ (0/-1 falls back to sessionMaxAge)
+    browserSessionMaxAge: "4w"
+    sessionMaxAge: "90d"
+    enableBrowserSessionBinding: "true"
   
   # Safe Rollout & Zero-Downtime Deployment Strategy
   strategy:
