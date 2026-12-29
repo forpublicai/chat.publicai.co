@@ -7,10 +7,7 @@ metadata:
     argocd.argoproj.io/sync-wave: "1"
     notifications.argoproj.io/subscribe.on-health-degraded.slack: "#argo-alerts"
     notifications.argoproj.io/subscribe.on-sync-failed.slack: "#argo-alerts"
-    notifications.argoproj.io/subscribe.on-health-degraded.email: "sean@publicai.co"
-    notifications.argoproj.io/subscribe.on-sync-failed.email: "sean@publicai.co"
     notifications.argoproj.io/subscribe.on-deployed.slack: "#argo-alerts"
-    notifications.argoproj.io/subscribe.on-deployed.email: "sean@publicai.co"
 spec:
   project: default
   sources:
