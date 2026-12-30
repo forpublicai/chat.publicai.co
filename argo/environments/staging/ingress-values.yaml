@@ -13,6 +13,10 @@ ingresses:
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/group.name: public-group
+      # TEMPORARY LOCKDOWN: block all public external access while keeping the ALB running in AWS.
+      # Identical across all public-group ingresses to avoid AWS LBC IngressGroup merge conflicts.
+      # Revert this PR to restore public-group external access.
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
       alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400
       alb.ingress.kubernetes.io/actions.block-channel-webhooks: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"404","messageBody":"Not Found"}}'
     # Block unused public unauthenticated channel webhook endpoint at the ALB edge before forwarding to OpenWebUI.
@@ -39,6 +43,7 @@ ingresses:
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/group.name: public-group
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     targetService:
       name: model-list-service
       port: 8000
@@ -56,6 +61,10 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /health/readiness
       alb.ingress.kubernetes.io/group.name: api-group
+      # TEMPORARY LOCKDOWN: block all public external access while keeping the ALB running in AWS.
+      # Identical across all api-group ingresses to avoid AWS LBC IngressGroup merge conflicts.
+      # Revert this PR to restore api-group external access.
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     # Allowlist external inference/API routes only (no blanket /v1 so /v1/mcp/oauth/* stays blocked;
     # Admin UI is served separately on litellm.<domain> in admin-group; /metrics and /health/* stay internal-only).
     paths:
@@ -129,6 +138,7 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /health
       alb.ingress.kubernetes.io/group.name: api-group
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     # Allowlist public API/UI/webhook routes only; keep /sidekiq and /metrics internal-only
     # (ClickStack scrapes /sidekiq/prometheus/metrics directly via platform-api-svc:3000).
     paths:
@@ -225,6 +235,7 @@ ingresses:
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/group.name: public-group
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     targetService:
       name: status-service
       port: 3000
@@ -242,6 +253,7 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /healthz
       alb.ingress.kubernetes.io/group.name: public-group
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     targetService:
       name: zuplo-proxy-service
       port: 80
@@ -259,6 +271,7 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /healthz
       alb.ingress.kubernetes.io/group.name: api-group
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     targetService:
       name: zuplo-proxy-service
       port: 80
@@ -276,6 +289,7 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /healthz
       alb.ingress.kubernetes.io/group.name: api-group
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     targetService:
       name: zuplo-proxy-service
       port: 80
@@ -311,6 +325,7 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /health
       alb.ingress.kubernetes.io/group.name: public-group
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     paths:
       - path: /subscription
       - path: /link
@@ -336,6 +351,7 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /api
       alb.ingress.kubernetes.io/group.name: public-group
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
       alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400
     targetService:
       name: chatwoot-service
