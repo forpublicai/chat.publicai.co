@@ -103,7 +103,8 @@ open-webui:
     name: chat-secrets
     manualSecretsName: "prod/publicai/open-webui/manual-secrets"
     managedSecretsName: "prod/publicai/open-webui/managed-secrets"
-    dbPasswordArn: "prod/publicai/database/password"
+    dbUser: "openwebui_app"
+    dbPasswordArn: "prod/publicai/open-webui/db-password"
 
 tika:
   otel:
