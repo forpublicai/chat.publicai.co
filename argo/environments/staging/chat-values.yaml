@@ -8,12 +8,8 @@ open-webui:
     image:
       repository: ghcr.io/open-webui/open-webui
       tag: v0.14.3
-    # Upstream v0.13.x-v0.14.3 Alembic migrations mutate chat history and API keys in place
-    # and are incompatible with concurrent old/new pods during RollingUpdate.
-    # Recreate terminates old pods before new pods boot while preserving replicas: 2 + PDB
-    # for steady-state node-consolidation resilience.
-    strategy:
-      type: Recreate
+    # Safe Rollout & Zero-Downtime Strategy (inherits RollingUpdate maxUnavailable=0, maxSurge=1;
+    # keep advisory-locked db-migrations initContainer enabled for serialized Alembic upgrades).
     migrations:
       initContainer:
         enabled: true

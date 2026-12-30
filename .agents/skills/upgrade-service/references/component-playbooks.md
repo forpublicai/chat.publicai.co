@@ -15,16 +15,22 @@ Detailed per-service checklists, version-pin locations, known gotchas, and ready
   4. `charts/chat/charts/open-webui/Chart.yaml` (`appVersion`)
   5. `charts/chat/templates/config-syncer.yaml` (fallback image tag in the `else` branch)
 - **Database & migrations:**
-  - Runs **Alembic + Peewee migrations automatically on container startup** against the `openwebui` DB in Aurora PostgreSQL 16.
-  - Because prod runs multiple replicas with `RollingUpdate` (`maxUnavailable: 0, maxSurge: 1`), check whether new migrations are backward-compatible with currently running old pods and whether startup probe headroom (`initialDelaySeconds: 30` readiness / `60` liveness, `progressDeadlineSeconds: 300`) is sufficient for slow migrations.
+  - Runs **Alembic migrations** against the `openwebui` DB in Aurora PostgreSQL 16. Both staging and prod run an advisory-locked `db-migrations` initContainer (`open-webui.app.migrations.initContainer.enabled: true`, `ENABLE_DB_MIGRATIONS=false` on the main container, `PYTHONUNBUFFERED=1` for live batch progress logs) to prevent multi-replica DDL/data races.
+  - Before any major/minor bump with data backfills or schema-breaking migrations (dropping/renaming columns or rewriting `chat`/`api_key` rows):
+    1. Check live prod table sizes (`pg_stat_user_tables` — e.g., `chat` is 14+ GB / 160k+ rows, `document_chunk` is 22+ GB) to estimate real prod duration instead of relying on staging timing.
+    2. Use the **2-step Recreate → Restore pattern**: temporarily set `strategy.type: Recreate` and raise `progressDeadlineSeconds` (e.g., `3600`) for the upgrade PR, take a manual Aurora snapshot before merging, then open an immediate follow-up PR after prod is `Healthy` to restore `strategy.type: RollingUpdate` (`maxUnavailable: 0, maxSurge: 1`) and `progressDeadlineSeconds: 600` (keeping `migrations.initContainer.enabled: true`).
+  - Keep `startupProbe` (`/health`, >= 180s boot budget), `readinessProbe` (`/ready`), `livenessProbe` (`/health`), `PodDisruptionBudget` (`minAvailable: 1`), and `clickhouse-server` + Lago anti-affinity intact in both staging and prod.
 - **Custom glue & hardening to re-verify on every upgrade:**
   1. **`charts/chat/scripts/sync-openwebui-config.py`** (runs as Argo `PostSync` hook Job `chat-config-syncer`):
      - Directly reads/writes PostgreSQL tables: `public.config`, `public.model`, `public.access_grant`, `public."user"`.
      - Invalidates Redis keys matching `{open-webui}:*models*`.
-     - **Check upstream migrations** for any column renames, NOT NULL additions, JSON format changes in `config`/`model`, or `access_grant` schema changes!
-  2. **Models declarative schema (`charts/chat/models.yaml`)**: Confirm capability flags (`capabilities`, `builtinTools`, `filterIds`) and `visibility` still match Open WebUI's model schema.
-  3. **Security & regression guardrails:**
-     - Check newly added features/endpoints enabled by default (past examples: disabling `orjson` codec when incompatible, blocking public channel webhooks at ALB in `charts/ingress/`).
+     - **Check upstream migrations & `config.py`** for any column renames, NOT NULL additions, JSON format changes in `config`/`model`, renamed `config` key prefixes (e.g., `task.model.*` → `system_model.*` in v0.14), or `access_grant` schema changes.
+  2. **Models declarative schema (`charts/chat/models.yaml`) & custom DB functions:**
+     - Confirm capability flags (`file_context: true`, `capabilities`, `builtinTools`, `filterIds`) and `visibility` still match Open WebUI's model schema.
+     - Audit active rows in prod's `public.function` table (e.g., `sponsor_attribution_filter`, `data_flywheel_v2`, `schwizerdütsch_toggle`, `singlish_toggle`) against upstream plugin/hook API changes (such as `async def` requirements).
+  3. **Long-term stability & security guardrails:**
+     - Keep `STORAGE_LOCAL_CACHE="false"` when `STORAGE_PROVIDER=s3` so long-lived pods do not accumulate unbounded files in `/app/backend/data/uploads` on ephemeral disk.
+     - Audit newly enabled default features/endpoints on every upgrade (past examples: disabling `orjson`, blocking `/api/v1/channels/webhooks` at ALB, setting `ENABLE_AUTOMATION_WEBHOOKS="false"`, and capping `CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS` / `SUBAGENTS_MAX_*`).
      - Run `python3 -m unittest discover -s charts/chat/tests -v` and `charts/ingress/tests`.
   4. **Companion services & integrations:**
      - Auth0 / OIDC login & signout redirect (`OAUTH_*`, `signoutRedirectUrl`).

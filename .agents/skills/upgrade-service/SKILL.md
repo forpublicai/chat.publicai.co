@@ -99,9 +99,12 @@ Check every release against this **9-Point Breaking-Change Audit**:
      - Observability: Prometheus & ClickStack scrape jobs, metric names, and Grafana/ClickStack dashboards
 6. **Companion & Dependency Compatibility**
    - Check version coupling across paired containers/services (`lago-api` ↔ `lago-front` ↔ `lago-events-processor`, `open-webui` ↔ `tika`/`searxng`, `clickstack-operators` ↔ `clickstack`).
-7. **Zero-Downtime Rolling Update Safety**
+7. **Zero-Downtime Rolling Update vs. Schema-Breaking / Heavy-Migration Rollout Pattern**
    - During `RollingUpdate` (`maxUnavailable: 0, maxSurge: 1`), old pods (`N`) keep serving traffic *after* the DB migration runs until new pods (`N+1`) become Ready.
-   - If a migration drops/renames columns or breaks old-pod serialization, a rolling update will serve errors. Either split into an expand/contract deployment or schedule a brief maintenance window.
+   - If a migration drops/renames columns, hashes credentials in place, or rewrites stored data formats so old pods cannot coexist with the new schema, **do not use `RollingUpdate`**. Instead, use the **2-step Recreate → Restore pattern**:
+     1. **Check live production table sizes before deploying** (read-only `pg_stat_user_tables` / `pg_total_relation_size`) so you do not extrapolate a 5-second staging migration to a multi-GB production table. Also check Postgres `statement_timeout` and `lock_timeout`.
+     2. **Upgrade PR:** Temporarily switch `strategy.type: Recreate` (terminates old pods first), serialize migrations with a PostgreSQL advisory-locked `db-migrations` initContainer (`ENABLE_DB_MIGRATIONS=false` on the main container, `PYTHONUNBUFFERED=1` on the initContainer for live batch progress logs), and raise `progressDeadlineSeconds` (e.g., `3600` for multi-GB backfills) so Kubernetes does not trip `ProgressDeadlineExceeded` and cause Argo CD to mark the app `Degraded` and skip `PostSync` hooks.
+     3. **Post-upgrade restore PR (mandatory):** Once the upgrade is `Synced` + `Healthy` and verified in production, immediately open a follow-up PR switching `strategy.type` back to `RollingUpdate` (`maxUnavailable: 0, maxSurge: 1`) and restoring normal `progressDeadlineSeconds` (`600`), while **keeping `migrations.initContainer.enabled: true`** so future deploys remain zero-downtime and serialized.
 8. **Security, CVEs & Hardening**
    - Note any CVEs/GHSAs resolved by the upgrade.
    - Audit new endpoints, webhook receivers, default auth settings, and metrics exposure against our ingress (`charts/ingress/`) and egress NetworkPolicies.
@@ -256,4 +259,6 @@ If staging fails: investigate logs/events, fix forward on `dev` or revert the st
    - Migration / PostSync Jobs succeed cleanly
    - Run `python3 health-check/litellm.py` (for platform/LiteLLM) and verify live endpoints (`https://chat.publicai.co`, `https://status.publicai.co`, etc.)
    - Check ClickStack logs/metrics/traces for error-rate spikes or memory anomalies over the next 15–30 minutes
-4. **Keep branches tidy:** If any last-minute adjustment was made on the production PR branch before merge, ensure `dev` is synced with the same fix so staging does not drift behind `main`.
+4. **Post-upgrade steady-state cleanup & branch hygiene:**
+   - If `strategy.type: Recreate` or an elevated `progressDeadlineSeconds` (e.g., `3600`) was used for a schema-breaking or multi-GB migration, open a follow-up PR immediately after verifying production to restore `strategy.type: RollingUpdate` (`maxUnavailable: 0, maxSurge: 1`) and steady-state `progressDeadlineSeconds` (`600`) while keeping advisory-locked migration initContainers enabled.
+   - Sync `dev` with `main` if any last-minute adjustment or restore PR was merged so staging does not drift behind production.
