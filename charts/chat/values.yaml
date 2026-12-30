@@ -24,6 +24,12 @@ open-webui:
         region: ""
         keyPrefix: uploads/
         endpointUrl: ""
+
+    # Option A secret redaction guardrails (PG triggers + S3 upload redaction sidecar)
+    secretRedaction:
+      dbTriggersEnabled: true
+      uploadProxyEnabled: true
+      proxyPort: 8081
     
     # Production resource allocation for 5k concurrent users
     resources:
