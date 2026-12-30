@@ -25,6 +25,8 @@ app:
 secrets:
   manualSecretsName: "staging/aichat/listmonk/manual-secrets"
   managedSecretsName: "staging/aichat/listmonk/managed-secrets"
+  # Optional scoped PostgreSQL role override (e.g. "listmonk_app"); when empty, DB_USER is fetched from managedSecretsName
+  dbUser: ""
   dbPasswordSecretName: "staging/aichat/database/password"
 
 dbInitializer:

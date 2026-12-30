@@ -24,10 +24,11 @@ app:
 secrets:
   manualSecretsName: "prod/publicai/listmonk/manual-secrets"
   managedSecretsName: "prod/publicai/listmonk/managed-secrets"
-  dbPasswordSecretName: "prod/publicai/database/password"
+  dbUser: "listmonk_app"
+  dbPasswordSecretName: "prod/publicai/listmonk/db-password"
 
 dbInitializer:
-  enabled: true
+  enabled: false
   otel:
     enabled: true
     serviceName: "listmonk-db-initializer"
