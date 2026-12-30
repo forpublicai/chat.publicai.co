@@ -375,6 +375,171 @@ spec:
           value: {{ .Values.app.toolSandboxEngine | default "monty" | toString | quote }}
         - name: ENABLE_AUTOMATION_WEBHOOKS
           value: "{{ if hasKey .Values.app "enableAutomationWebhooks" }}{{ .Values.app.enableAutomationWebhooks }}{{ else }}false{{ end }}"
+        # Bare-minimum attack-surface lockdown: env-only kill-switches (non-persistent)
+        - name: ENABLE_TOOL_SERVERS
+          value: {{ dig "hardening" "enableToolServers" "false" .Values.app | toString | quote }}
+        - name: ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS
+          value: {{ dig "hardening" "enablePipInstallFrontmatterRequirements" "false" .Values.app | toString | quote }}
+        - name: ENABLE_RUNTIMES
+          value: {{ dig "hardening" "enableRuntimes" "false" .Values.app | toString | quote }}
+        - name: ENABLE_KB_EXEC
+          value: {{ dig "hardening" "enableKbExec" "false" .Values.app | toString | quote }}
+        - name: ENABLE_SCIM
+          value: {{ dig "hardening" "enableScim" "false" .Values.app | toString | quote }}
+        - name: ENABLE_OPENAI_API_PASSTHROUGH
+          value: {{ dig "hardening" "enableOpenaiApiPassthrough" "false" .Values.app | toString | quote }}
+        - name: ENABLE_INITIAL_ADMIN_SIGNUP
+          value: {{ dig "hardening" "enableInitialAdminSignup" "false" .Values.app | toString | quote }}
+        - name: ENABLE_PUBLIC_ACTIVE_USERS_COUNT
+          value: {{ dig "hardening" "enablePublicActiveUsersCount" "false" .Values.app | toString | quote }}
+        - name: ENABLE_PROFILE_IMAGE_URL_FORWARDING
+          value: {{ dig "hardening" "enableProfileImageUrlForwarding" "false" .Values.app | toString | quote }}
+        - name: ENABLE_PYODIDE_FILE_PERSISTENCE
+          value: {{ dig "hardening" "enablePyodideFilePersistence" "false" .Values.app | toString | quote }}
+        - name: ENABLE_EASTER_EGGS
+          value: {{ dig "hardening" "enableEasterEggs" "false" .Values.app | toString | quote }}
+        - name: ENABLE_LOCAL_WEB_FETCH
+          value: {{ dig "hardening" "enableLocalWebFetch" "false" .Values.app | toString | quote }}
+        - name: ENABLE_OLLAMA_API
+          value: {{ dig "hardening" "enableOllamaApi" "false" .Values.app | toString | quote }}
+        # Bare-minimum attack-surface lockdown: feature switches (also enforced in DB by config-syncer)
+        - name: ENABLE_API_KEYS
+          value: {{ dig "hardening" "enableApiKeys" "false" .Values.app | toString | quote }}
+        - name: ENABLE_PASSWORD_CHANGE_FORM
+          value: {{ dig "hardening" "enablePasswordChangeForm" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CODE_EXECUTION
+          value: {{ dig "hardening" "enableCodeExecution" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CODE_INTERPRETER
+          value: {{ dig "hardening" "enableCodeInterpreter" "false" .Values.app | toString | quote }}
+        - name: ENABLE_AUTOMATIONS
+          value: {{ dig "hardening" "enableAutomations" "false" .Values.app | toString | quote }}
+        - name: ENABLE_SUBAGENTS
+          value: {{ dig "hardening" "enableSubagents" "false" .Values.app | toString | quote }}
+        - name: ENABLE_TETHER
+          value: {{ dig "hardening" "enableTether" "false" .Values.app | toString | quote }}
+        - name: ENABLE_TASKS
+          value: {{ dig "hardening" "enableTasks" "false" .Values.app | toString | quote }}
+        - name: ENABLE_APPS
+          value: {{ dig "hardening" "enableApps" "false" .Values.app | toString | quote }}
+        - name: ENABLE_PROGRAMMATIC_TOOL_CALLING
+          value: {{ dig "hardening" "enableProgrammaticToolCalling" "false" .Values.app | toString | quote }}
+        - name: ENABLE_TOOL_SEARCH
+          value: {{ dig "hardening" "enableToolSearch" "false" .Values.app | toString | quote }}
+        - name: ENABLE_USER_WEBHOOKS
+          value: {{ dig "hardening" "enableUserWebhooks" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CALENDAR
+          value: {{ dig "hardening" "enableCalendar" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CALENDAR_CALDAV
+          value: {{ dig "hardening" "enableCalendarCaldav" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CALENDAR_PUBLISHING
+          value: {{ dig "hardening" "enableCalendarPublishing" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CALENDAR_SUBSCRIPTIONS
+          value: {{ dig "hardening" "enableCalendarSubscriptions" "false" .Values.app | toString | quote }}
+        - name: ENABLE_GOOGLE_DRIVE_INTEGRATION
+          value: {{ dig "hardening" "enableGoogleDriveIntegration" "false" .Values.app | toString | quote }}
+        - name: ENABLE_ONEDRIVE_INTEGRATION
+          value: {{ dig "hardening" "enableOnedriveIntegration" "false" .Values.app | toString | quote }}
+        - name: ENABLE_DIRECT_CONNECTIONS
+          value: {{ dig "hardening" "enableDirectConnections" "false" .Values.app | toString | quote }}
+        - name: ENABLE_LDAP
+          value: {{ dig "hardening" "enableLdap" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CHANNELS
+          value: {{ dig "hardening" "enableChannels" "false" .Values.app | toString | quote }}
+        - name: ENABLE_ENCRYPTED_CHANNELS
+          value: {{ dig "hardening" "enableEncryptedChannels" "false" .Values.app | toString | quote }}
+        - name: ENABLE_COMMENTS
+          value: {{ dig "hardening" "enableComments" "false" .Values.app | toString | quote }}
+        - name: ENABLE_TEAMS
+          value: {{ dig "hardening" "enableTeams" "false" .Values.app | toString | quote }}
+        - name: ENABLE_NOTES
+          value: {{ dig "hardening" "enableNotes" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CANVAS
+          value: {{ dig "hardening" "enableCanvas" "false" .Values.app | toString | quote }}
+        - name: ENABLE_ARTIFACTS
+          value: {{ dig "hardening" "enableArtifacts" "false" .Values.app | toString | quote }}
+        - name: ENABLE_FOLDERS
+          value: {{ dig "hardening" "enableFolders" "false" .Values.app | toString | quote }}
+        - name: ENABLE_MEMORIES
+          value: {{ dig "hardening" "enableMemories" "false" .Values.app | toString | quote }}
+        - name: ENABLE_MEMORY_BACKGROUND_REVIEW
+          value: {{ dig "hardening" "enableMemoryBackgroundReview" "false" .Values.app | toString | quote }}
+        - name: ENABLE_COMMUNITY_SHARING
+          value: {{ dig "hardening" "enableCommunitySharing" "false" .Values.app | toString | quote }}
+        - name: ENABLE_USER_STATUS
+          value: {{ dig "hardening" "enableUserStatus" "false" .Values.app | toString | quote }}
+        - name: ENABLE_NOTIFICATIONS
+          value: {{ dig "hardening" "enableNotifications" "false" .Values.app | toString | quote }}
+        - name: ENABLE_IMAGE_GENERATION
+          value: {{ dig "hardening" "enableImageGeneration" "false" .Values.app | toString | quote }}
+        - name: ENABLE_IMAGE_EDIT
+          value: {{ dig "hardening" "enableImageEdit" "false" .Values.app | toString | quote }}
+        - name: ENABLE_VIDEO_GENERATION
+          value: {{ dig "hardening" "enableVideoGeneration" "false" .Values.app | toString | quote }}
+        # Bare-minimum default user permissions (also enforced in DB by config-syncer)
+        - name: USER_PERMISSIONS_WORKSPACE_MODELS_ACCESS
+          value: "false"
+        - name: USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS
+          value: "false"
+        - name: USER_PERMISSIONS_WORKSPACE_PROMPTS_ACCESS
+          value: "false"
+        - name: USER_PERMISSIONS_WORKSPACE_SKILLS_ACCESS
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_VALVES
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_SYSTEM_PROMPT
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_PARAMS
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_WEB_UPLOAD
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_SHARE
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_IMPORT
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_STT
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_TTS
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_CALL
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_MULTIPLE_MODELS
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_SIDE_CHAT
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_API_KEYS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_NOTES
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_CANVAS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_ARTIFACTS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_FOLDERS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_CHANNELS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_TEAMS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_ENCRYPTED_CHANNELS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_IMAGE_GENERATION
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_VIDEO_GENERATION
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_CODE_INTERPRETER
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_MEMORIES
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_SUBAGENTS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_AUTOMATIONS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_CALENDAR
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_USER_WEBHOOKS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_TETHER
+          value: "false"
         - name: CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS
           value: {{ .Values.app.maxToolCallIterations | default "256" | toString | quote }}
         - name: SUBAGENTS_MAX_CONCURRENT

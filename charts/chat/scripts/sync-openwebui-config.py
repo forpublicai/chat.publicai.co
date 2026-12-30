@@ -122,6 +122,222 @@ def wait_for_database_and_tables(db_url, timeout=180):
         time.sleep(3)
     raise TimeoutError(f"Timed out waiting for database and tables to be ready after {timeout}s: {last_err}")
 
+BARE_MINIMUM_DISABLED_CONFIG_KEYS = (
+    # Auth / API keys (Cognito OAuth SSO only; API keys served by Zuplo/LiteLLM, not OpenWebUI)
+    "auth.enable_api_keys",
+    "ui.enable_login_form",
+    "ui.enable_signup",
+    "ui.enable_password_change_form",
+    # Code execution, agents, automations, runtimes
+    "code_execution.enable",
+    "code_interpreter.enable",
+    "automations.enable",
+    "automations.webhooks.enable",
+    "subagents.enable",
+    "tether.enable",
+    "tasks.enable",
+    "apps.enable",
+    "chat.programmatic_tool_calling.enable",
+    "chat.tool_search.enable",
+    # External integrations, webhooks, and SSRF surfaces
+    "ui.enable_user_webhooks",
+    "calendar.enable",
+    "calendar.caldav.enable",
+    "calendar.publishing.enable",
+    "calendar.subscriptions.enable",
+    "google_drive.enable",
+    "onedrive.enable",
+    "direct.enable",
+    "direct.integrations.enable",
+    "ldap.enable",
+    "ollama.enable",
+    # Collaboration, sharing, and non-essential workspace surfaces
+    "channels.enable",
+    "channels.encryption.enable",
+    "comments.enable",
+    "teams.enable",
+    "notes.enable",
+    "canvas.enable",
+    "artifacts.enable",
+    "folders.enable",
+    "memories.enable",
+    "memories.background_review.enable",
+    "ui.enable_community_sharing",
+    "users.enable_status",
+    "notifications.enable",
+    # Unused media generation surfaces
+    "image_generation.enable",
+    "images.edit.enable",
+    "video_generation.enable",
+)
+
+BARE_MINIMUM_FORCED_PERMISSIONS = {
+    "workspace": {
+        "models": False,
+        "knowledge": False,
+        "prompts": False,
+        "tools": False,
+        "skills": False,
+        "models_import": False,
+        "models_export": False,
+        "models_hidden": False,
+        "prompts_import": False,
+        "prompts_export": False,
+        "tools_import": False,
+        "tools_export": False,
+        "skills_import": False,
+        "skills_export": False,
+    },
+    "sharing": {
+        "models": False,
+        "public_models": False,
+        "knowledge": False,
+        "public_knowledge": False,
+        "prompts": False,
+        "public_prompts": False,
+        "tools": False,
+        "public_tools": False,
+        "skills": False,
+        "public_skills": False,
+        "notes": False,
+        "public_notes": False,
+        "canvas": False,
+        "public_canvas": False,
+        "artifacts": False,
+        "public_artifacts": False,
+        "folders": False,
+        "automations": False,
+        "public_chats": False,
+        "open_chats": False,
+        "public_calendars": False,
+    },
+    "access_grants": {
+        "allow_users": False,
+        "allow_groups": False,
+        "allow_teams": False,
+    },
+    "chat": {
+        "controls": False,
+        "valves": False,
+        "system_prompt": False,
+        "params": False,
+        "file_upload": True,
+        "web_upload": False,
+        "delete": True,
+        "delete_message": True,
+        "continue_response": True,
+        "regenerate_response": True,
+        "rate_response": True,
+        "edit": True,
+        "share": False,
+        "export": True,
+        "import": False,
+        "stt": False,
+        "tts": False,
+        "call": False,
+        "multiple_models": False,
+        "temporary": True,
+        "side_chat": False,
+        "temporary_enforced": False,
+    },
+    "features": {
+        "api_keys": False,
+        "notes": False,
+        "canvas": False,
+        "artifacts": False,
+        "folders": False,
+        "channels": False,
+        "teams": False,
+        "encrypted_channels": False,
+        "web_search": True,
+        "image_generation": False,
+        "video_generation": False,
+        "code_interpreter": False,
+        "memories": False,
+        "subagents": False,
+        "automations": False,
+        "calendar": False,
+        "webhooks": False,
+        "tether": False,
+        "direct_tool_servers": False,
+    },
+    "settings": {
+        "interface": True,
+    },
+}
+
+
+def _apply_bare_minimum_permissions(perms):
+    """Return (updated_perms, changed) enforcing bare-minimum chat-only permissions."""
+    if not isinstance(perms, dict):
+        perms = {}
+    else:
+        perms = json.loads(json.dumps(perms))
+    changed = False
+
+    for section, expected_fields in BARE_MINIMUM_FORCED_PERMISSIONS.items():
+        current_section = perms.get(section)
+        if not isinstance(current_section, dict):
+            current_section = {}
+            perms[section] = current_section
+            changed = True
+        for field, expected_val in expected_fields.items():
+            if current_section.get(field) is not expected_val:
+                current_section[field] = expected_val
+                changed = True
+
+    return perms, changed
+
+
+def _enforce_bare_minimum_permissions(cur, now):
+    """Declaratively enforce bare-minimum chat-only permissions in config and all groups."""
+    if not hasattr(cur, "fetchone"):
+        return
+
+    cur.execute("SELECT value FROM config WHERE key = %s", ("user.permissions",))
+    row = cur.fetchone()
+    existing_perms = row[0] if row else None
+    if isinstance(existing_perms, str):
+        existing_perms = json.loads(existing_perms)
+
+    updated_perms, changed = _apply_bare_minimum_permissions(existing_perms)
+    if changed or row is None:
+        cur.execute("""
+            INSERT INTO config (key, value, updated_at)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (key) DO UPDATE
+            SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
+        """, ("user.permissions", Json(updated_perms), now))
+        print("Hardened config['user.permissions']: enforced bare-minimum chat-only permissions.")
+
+    if not hasattr(cur, "fetchall"):
+        return
+
+    cur.execute("SELECT to_regclass('public.\"group\"') IS NOT NULL")
+    has_group_table = cur.fetchone()
+    if not has_group_table or not has_group_table[0]:
+        return
+
+    cur.execute('SELECT id, name, permissions FROM "group" WHERE permissions IS NOT NULL')
+    group_rows = cur.fetchall()
+    updated_groups = 0
+    for gid, gname, gperms in group_rows:
+        if isinstance(gperms, str):
+            gperms = json.loads(gperms)
+        if not isinstance(gperms, dict):
+            continue
+        new_gperms, gchanged = _apply_bare_minimum_permissions(gperms)
+        if gchanged:
+            cur.execute(
+                'UPDATE "group" SET permissions = %s, updated_at = %s WHERE id = %s',
+                (Json(new_gperms), now, gid),
+            )
+            updated_groups += 1
+            print(f"Hardened group '{gname}' ({gid}): enforced bare-minimum chat-only permissions.")
+    if updated_groups:
+        print(f"Hardened {updated_groups} group permission record(s) to bare-minimum lockdown.")
+
+
 def _strip_workspace_tool_permissions(perms):
     """Return (updated_perms, changed) with arbitrary-Python tool creation/sharing disabled."""
     if not isinstance(perms, dict):
@@ -215,6 +431,7 @@ def sync_config():
     reranker_url = os.environ.get("RAG_EXTERNAL_RERANKER_URL") or f"{litellm_endpoint.rstrip('/')}/rerank"
     config_file = os.environ.get("MODELS_CONFIG_FILE", "/config/models.yaml")
     enforce_workspace_tools_disabled = os.environ.get("ENFORCE_WORKSPACE_TOOLS_DISABLED", "true").lower() == "true"
+    enforce_bare_minimum_lockdown = os.environ.get("ENFORCE_BARE_MINIMUM_LOCKDOWN", "true").lower() == "true"
     enable_tool_sandbox = os.environ.get("ENABLE_TOOL_SANDBOX", "true").lower() == "true"
     tool_sandbox_engine = os.environ.get("TOOL_SANDBOX_ENGINE", "monty").strip() or "monty"
 
@@ -272,6 +489,11 @@ def sync_config():
         config_updates["rag.openai.api_key"] = litellm_api_key
         config_updates["rag.external_reranker_api_key"] = litellm_api_key
 
+    if enforce_bare_minimum_lockdown:
+        print(f"Enforcing bare-minimum lockdown across {len(BARE_MINIMUM_DISABLED_CONFIG_KEYS)} persisted feature flags.")
+        for cfg_key in BARE_MINIMUM_DISABLED_CONFIG_KEYS:
+            config_updates[cfg_key] = False
+
     for key, val in config_updates.items():
         cur.execute("""
             INSERT INTO config (key, value, updated_at)
@@ -280,7 +502,9 @@ def sync_config():
             SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
         """, (key, Json(val), now))
 
-    if enforce_workspace_tools_disabled:
+    if enforce_bare_minimum_lockdown:
+        _enforce_bare_minimum_permissions(cur, now)
+    elif enforce_workspace_tools_disabled:
         _enforce_workspace_tools_disabled(cur, now)
 
     # 2. Synchronize models table with declarative model definitions
