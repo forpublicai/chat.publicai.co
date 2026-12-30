@@ -1,0 +1,101 @@
+{{- $migrations := .Values.app.migrations | default dict }}
+{{- $jobCfg := $migrations.job | default dict }}
+{{- $initCfg := $migrations.initContainer | default dict }}
+{{- if ($jobCfg.enabled | default false) }}
+{{- $lockKey := $initCfg.lockKey | default ($migrations.lockKey | default "7482910451928374") }}
+{{- $otelCfg := $migrations.otel | default dict }}
+{{- $otelEnabled := and .Values.app.otel .Values.app.otel.enabled }}
+{{- if hasKey $otelCfg "enabled" }}
+{{- $otelEnabled = $otelCfg.enabled }}
+{{- end }}
+{{- $migResources := $migrations.resources | default .Values.app.resources }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Values.app.name }}-db-migrations
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    "argocd.argoproj.io/hook": Sync
+    "argocd.argoproj.io/sync-wave": "-2"
+    "argocd.argoproj.io/hook-delete-policy": BeforeHookCreation
+spec:
+  ttlSecondsAfterFinished: {{ $jobCfg.ttlSecondsAfterFinished | default 600 }}
+  backoffLimit: {{ if hasKey $jobCfg "backoffLimit" }}{{ $jobCfg.backoffLimit }}{{ else }}2{{ end }}
+  activeDeadlineSeconds: {{ $jobCfg.activeDeadlineSeconds | default 3600 }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Values.app.name }}-db-migrations
+        app.kubernetes.io/component: db-migrations
+    spec:
+      restartPolicy: Never
+      {{- if and .Values.app.affinity .Values.app.affinity.enabled (not .Values.app.affinity.hard) .Values.app.affinity.extraAntiAffinityTerms }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          {{- toYaml .Values.app.affinity.extraAntiAffinityTerms | nindent 10 }}
+      {{- end }}
+      containers:
+      - name: db-migrations
+        image: {{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}
+        imagePullPolicy: {{ .Values.app.image.pullPolicy | default "IfNotPresent" }}
+        command:
+        - python3
+        - /migrations/run-db-migrations.py
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secrets.name }}
+              key: DATABASE_URL
+        - name: WEBUI_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secrets.name }}
+              key: WEBUI_SECRET_KEY
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: ENABLE_DB_MIGRATIONS
+          value: "false"
+        - name: PYTHONUNBUFFERED
+          value: "1"
+        - name: ENABLE_OTEL
+          value: "false"
+        - name: ENABLE_OTEL_LOGS
+          value: "false"
+        - name: ENABLE_ORJSON
+          value: "{{ if hasKey .Values.app "enableOrjson" }}{{ .Values.app.enableOrjson }}{{ else }}false{{ end }}"
+        - name: MIGRATION_ADVISORY_LOCK_KEY
+          value: {{ $lockKey | quote }}
+        - name: MIGRATION_LOCK_TIMEOUT_SECONDS
+          value: {{ $migrations.lockWaitTimeoutSeconds | default 300 | toString | quote }}
+        - name: MIGRATION_LOCK_POLL_INTERVAL_SECONDS
+          value: {{ $migrations.lockPollIntervalSeconds | default 5 | toString | quote }}
+        - name: MIGRATION_LOCK_HEARTBEAT_SECONDS
+          value: {{ $migrations.lockHeartbeatSeconds | default 30 | toString | quote }}
+        - name: MIGRATION_RUNNER_MODE
+          value: "job"
+        {{- if $otelEnabled }}
+        - name: OTEL_SERVICE_NAME
+          value: {{ $otelCfg.serviceName | default "openwebui-db-migrations" | quote }}
+        - name: OTEL_EXPORTER_OTLP_HTTP_ENDPOINT
+          value: {{ $otelCfg.httpEndpoint | default "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318" | quote }}
+        {{- end }}
+        volumeMounts:
+        - name: migration-script
+          mountPath: /migrations
+          readOnly: true
+        resources:
+          requests:
+            memory: "{{ $migResources.requests.memory }}"
+            cpu: "{{ $migResources.requests.cpu }}"
+          limits:
+            memory: "{{ $migResources.limits.memory }}"
+            cpu: "{{ $migResources.limits.cpu }}"
+      volumes:
+      - name: migration-script
+        configMap:
+          name: {{ .Values.app.name }}-db-migrations
+{{- end }}

@@ -8,15 +8,21 @@ open-webui:
     image:
       repository: ghcr.io/open-webui/open-webui
       tag: v0.14.3
-    # Upstream v0.13.x-v0.14.3 Alembic migrations mutate chat history and API keys in place
-    # and are incompatible with concurrent old/new pods during RollingUpdate.
-    # Recreate terminates old pods before new pods boot while preserving replicas: 2 + PDB
-    # for steady-state node-consolidation resilience.
+    # Zero-downtime RollingUpdate (maxUnavailable: 0, maxSurge: 1) paired with a
+    # pre-Deployment Argo CD Sync hook Job (openwebui-db-migrations, sync-wave: "-2")
+    # so migrations run once before Wave 0 without terminating serving replicas.
     strategy:
-      type: Recreate
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 0
+        maxSurge: 1
     migrations:
-      initContainer:
+      lockWaitTimeoutSeconds: 300
+      job:
         enabled: true
+        activeDeadlineSeconds: 1800
+      initContainer:
+        enabled: false
     webuiUrl: "https://chat.ai-staging.chat"
     auth:
       signoutRedirectUrl: "https://chat.ai-staging.chat/auth"

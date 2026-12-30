@@ -3120,7 +3120,7 @@ clickstack:
                 "source": "6b16de762c68f6b45aadec91",
                 "promqlExpression": "min by (job) (helper_job_last_run_status)",
                 "displayType": "bar",
-                "description": "Last execution outcome of lago-catalog-syncer, openwebui-config-syncer, and DB initializer hooks",
+                "description": "Last execution outcome of lago-catalog-syncer, openwebui-config-syncer, openwebui-db-migrations, and DB initializer hooks",
                 "legendTemplate": "{{job}}",
                 "numberFormat": {
                   "output": "number",
@@ -3192,7 +3192,7 @@ clickstack:
                 "source": "6b16de762c68f6b45aadec8b",
                 "displayType": "search",
                 "select": "",
-                "where": "(ServiceName:lago-* OR ServiceName:tika OR ServiceName:openwebui-config-syncer OR ServiceName:platform-db-initializer OR ServiceName:chat-db-initializer) (StatusCode:Error OR StatusCode:STATUS_CODE_ERROR OR Duration:>2000000000)",
+                "where": "(ServiceName:lago-* OR ServiceName:tika OR ServiceName:openwebui-config-syncer OR ServiceName:openwebui-db-migrations OR ServiceName:platform-db-initializer OR ServiceName:chat-db-initializer) (StatusCode:Error OR StatusCode:STATUS_CODE_ERROR OR Duration:>2000000000)",
                 "whereLanguage": "lucene",
                 "description": "Click any span to inspect Rails controller -> ActiveRecord SQL -> Redis/Sidekiq -> Stripe HTTP trace waterfalls"
               }
@@ -3711,7 +3711,7 @@ clickstack:
                 "source": "6b16de762c68f6b45aadec91",
                 "promqlExpression": "min by (job) (helper_job_last_run_status)",
                 "displayType": "line",
-                "description": "Tracks lago-catalog-syncer and openwebui-config-syncer post-upgrade runs",
+                "description": "Tracks lago-catalog-syncer, openwebui-config-syncer, and openwebui-db-migrations hook runs",
                 "legendTemplate": "{{job}}",
                 "numberFormat": {
                   "output": "number",
@@ -3747,7 +3747,7 @@ clickstack:
                 "source": "6b16de762c68f6b45aadec8b",
                 "displayType": "search",
                 "select": "",
-                "where": "ServiceName:platform-db-initializer OR ServiceName:chat-db-initializer OR ServiceName:lago-catalog-syncer OR ServiceName:openwebui-config-syncer OR ServiceName:lago-db-migrate",
+                "where": "ServiceName:platform-db-initializer OR ServiceName:chat-db-initializer OR ServiceName:lago-catalog-syncer OR ServiceName:openwebui-config-syncer OR ServiceName:openwebui-db-migrations OR ServiceName:lago-db-migrate",
                 "whereLanguage": "lucene",
                 "description": "Execution traces and exit status spans from pre/post-upgrade Kubernetes Jobs"
               }

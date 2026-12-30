@@ -59,15 +59,19 @@ class TestOpenWebUIV014Upgrade(unittest.TestCase):
         "argo/environments/prod/chat-values.yaml",
     ]
 
-    def test_both_staging_and_prod_target_v0143_with_recreate_and_advisory_locked_migrations(self):
+    def test_both_staging_and_prod_target_v0143_with_rolling_update_and_migration_job(self):
         for env_file in self.ENV_FILES:
             with self.subTest(env=env_file):
                 docs = render_chat_chart(env_file)
                 deploy = find_resource(docs, "Deployment", "openwebui")
                 syncer = find_resource(docs, "Job", "chat-config-syncer")
+                mig_job = find_resource(docs, "Job", "openwebui-db-migrations")
+                mig_cm = find_resource(docs, "ConfigMap", "openwebui-db-migrations")
                 pdb = find_resource(docs, "PodDisruptionBudget", "openwebui-pdb")
                 self.assertIsNotNone(deploy)
                 self.assertIsNotNone(syncer)
+                self.assertIsNotNone(mig_job)
+                self.assertIsNotNone(mig_cm)
                 self.assertIsNotNone(pdb, f"PodDisruptionBudget must be enabled in {env_file}")
                 self.assertEqual(pdb["spec"].get("minAvailable"), 1)
 
@@ -79,24 +83,37 @@ class TestOpenWebUIV014Upgrade(unittest.TestCase):
                     syncer["spec"]["template"]["spec"]["containers"][0]["image"],
                     "ghcr.io/open-webui/open-webui:v0.14.3",
                 )
-                self.assertEqual(deploy["spec"]["strategy"], {"type": "Recreate"})
+                self.assertEqual(
+                    deploy["spec"]["strategy"],
+                    {
+                        "type": "RollingUpdate",
+                        "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1},
+                    },
+                )
 
+                # Migrations run in pre-Deployment Sync hook Job (wave -2), not per-pod initContainer
                 pod_spec = deploy["spec"]["template"]["spec"]
-                init_containers = pod_spec.get("initContainers", [])
-                self.assertEqual(len(init_containers), 1)
-                mig = init_containers[0]
-                self.assertEqual(mig["name"], "db-migrations")
-                self.assertEqual(mig["image"], "ghcr.io/open-webui/open-webui:v0.14.3")
-                script = "\n".join(mig["command"])
-                self.assertIn("pg_advisory_lock", script)
+                self.assertEqual(pod_spec.get("initContainers", []), [])
+
+                mig_container = mig_job["spec"]["template"]["spec"]["containers"][0]
+                self.assertEqual(mig_container["name"], "db-migrations")
+                self.assertEqual(
+                    mig_container["image"], "ghcr.io/open-webui/open-webui:v0.14.3"
+                )
+                script = mig_cm["data"]["run-db-migrations.py"]
+                self.assertIn("pg_try_advisory_lock", script)
                 self.assertIn("pg_advisory_unlock", script)
                 self.assertIn("command.upgrade(alembic_cfg", script)
 
-                mig_env_names = {entry["name"] for entry in mig["env"]}
+                mig_env = env_map(mig_container)
+                mig_env_names = {entry["name"] for entry in mig_container["env"]}
                 self.assertIn("DATABASE_URL", mig_env_names)
                 self.assertIn("WEBUI_SECRET_KEY", mig_env_names)
-                self.assertEqual(env_map(mig).get("ENABLE_DB_MIGRATIONS"), "false")
-                self.assertEqual(env_map(mig).get("PYTHONUNBUFFERED"), "1")
+                self.assertIn("POD_NAME", mig_env_names)
+                self.assertEqual(mig_env.get("ENABLE_DB_MIGRATIONS"), "false")
+                self.assertEqual(mig_env.get("PYTHONUNBUFFERED"), "1")
+                self.assertEqual(mig_env.get("MIGRATION_LOCK_TIMEOUT_SECONDS"), "300")
+                self.assertEqual(mig_env.get("OTEL_SERVICE_NAME"), "openwebui-db-migrations")
 
                 main_container = pod_spec["containers"][0]
                 main_env = env_map(main_container)
@@ -106,12 +123,15 @@ class TestOpenWebUIV014Upgrade(unittest.TestCase):
     def test_prod_preserves_sizing_hpa_headroom_and_anti_affinity(self):
         docs = render_chat_chart("argo/environments/prod/chat-values.yaml")
         deploy = find_resource(docs, "Deployment", "openwebui")
+        mig_job = find_resource(docs, "Job", "openwebui-db-migrations")
         hpa = find_resource(docs, "HorizontalPodAutoscaler", "openwebui-hpa")
         self.assertIsNotNone(deploy)
+        self.assertIsNotNone(mig_job)
         self.assertIsNotNone(hpa)
 
-        # Prod has ~14 GB / 160k+ chats; allow >= 60 min for one-time chat_message backfill
-        self.assertGreaterEqual(deploy["spec"].get("progressDeadlineSeconds", 0), 3600)
+        # Deployment keeps a crisp rollout deadline while the migration Job gets >= 60 min for heavy backfills
+        self.assertEqual(deploy["spec"].get("progressDeadlineSeconds"), 600)
+        self.assertGreaterEqual(mig_job["spec"].get("activeDeadlineSeconds", 0), 3600)
         # HPA owns replica count in prod
         self.assertNotIn("replicas", deploy["spec"])
         self.assertEqual(hpa["spec"]["minReplicas"], 2)

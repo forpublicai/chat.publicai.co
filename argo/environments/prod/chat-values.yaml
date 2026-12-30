@@ -15,18 +15,26 @@ open-webui:
         bucketName: "publicai-bucket"
         region: "eu-central-2"
         endpointUrl: "https://s3.eu-central-2.amazonaws.com"
-    # Upstream v0.13.x-v0.14.3 Alembic migrations drop auth.active, move chat.history into
-    # chat_message (160k+ rows / ~14 GB in prod), and hash api_key.key in place — incompatible
-    # with concurrent old/new pods during RollingUpdate.
-    # Recreate stops old pods before the advisory-locked db-migrations initContainer runs.
-    # After v0.14.3 is live and verified, switch strategy.type back to RollingUpdate in a follow-up PR.
+    # Zero-downtime RollingUpdate (maxUnavailable: 0, maxSurge: 1) paired with a
+    # pre-Deployment Argo CD Sync hook Job (openwebui-db-migrations, sync-wave: "-2").
+    # Long backward-compatible migrations run to completion before Wave 0 touches
+    # Deployment/openwebui, so serving replicas are never removed during migrations.
+    # For rare destructive/schema-breaking upstream upgrades, only opt into Recreate
+    # temporarily for that single release and restore RollingUpdate immediately after.
     strategy:
-      type: Recreate
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 0
+        maxSurge: 1
     migrations:
-      initContainer:
+      lockWaitTimeoutSeconds: 300
+      job:
         enabled: true
-    # Allow up to 60 min for the one-time v0.13.5 chat_message backfill across ~14 GB of prod chats
-    progressDeadlineSeconds: 3600
+        # Allow up to 60 min for heavy production table backfills without blocking Deployment rollout
+        activeDeadlineSeconds: 3600
+      initContainer:
+        enabled: false
+    progressDeadlineSeconds: 600
     minReadySeconds: 10
     probes:
       readiness:

@@ -34,11 +34,26 @@ app:
     maxIterations: "30"
     maxOutput: "30000"
 
-  # Serialized PostgreSQL advisory-locked Alembic initContainer (prevents multi-replica DDL/data races)
+  # Serialized, lock-bounded, observable PostgreSQL Alembic migrations.
+  # By default, migrations execute in an Argo CD Sync hook Job (sync-wave: "-2")
+  # BEFORE Wave 0 Deployment rollout so long migrations never terminate serving
+  # replicas and HPA scale-outs/restarts never contend on the advisory lock.
   migrations:
+    lockKey: "7482910451928374"
+    # Bound pg_try_advisory_lock wait so a waiting job/replica can never hang forever
+    lockWaitTimeoutSeconds: 300
+    lockPollIntervalSeconds: 5
+    lockHeartbeatSeconds: 30
+    otel:
+      serviceName: "openwebui-db-migrations"
+      httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+    job:
+      enabled: true
+      activeDeadlineSeconds: 1800
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 600
     initContainer:
       enabled: false
-      lockKey: "7482910451928374"
 
   # Browser session and cookie settings (v0.14.2+ HTTP-only cookies & Web Crypto session binding)
   session:
