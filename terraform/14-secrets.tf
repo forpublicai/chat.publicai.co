@@ -205,11 +205,6 @@ resource "aws_iam_role" "external_secrets_irsa" {
   }
 }
 
-# Data source for existing Agent Service secret
-data "aws_secretsmanager_secret" "agent_service" {
-  name = "/agent-service"
-}
-
 # AWS Secrets Manager Secret for ClickStack / HyperDX Configuration (pre-existing in AWS)
 data "aws_secretsmanager_secret" "clickstack" {
   name = "${local.env}/${local.org}/clickstack/secrets"
@@ -356,7 +351,6 @@ resource "aws_iam_policy" "external_secrets_secretsmanager_access" {
           aws_secretsmanager_secret.listmonk_managed.arn,
           aws_secretsmanager_secret.chatwoot_manual.arn,
           aws_secretsmanager_secret.chatwoot_managed.arn,
-          data.aws_secretsmanager_secret.agent_service.arn,
           data.aws_secretsmanager_secret.router_aipotluck_org.arn,
           data.aws_secretsmanager_secret.pangolin.arn
         ]
