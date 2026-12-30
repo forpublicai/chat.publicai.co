@@ -88,10 +88,13 @@ spec:
       - name: db-migrations
         image: {{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}
         imagePullPolicy: {{ .Values.app.image.pullPolicy | default "IfNotPresent" }}
+        workingDir: /app/backend
         command:
         - python3
         - /migrations/run-db-migrations.py
         env:
+        - name: PYTHONPATH
+          value: "/app/backend"
         - name: DATABASE_URL
           valueFrom:
             secretKeyRef:

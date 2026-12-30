@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import types
 import unittest
 import urllib.error
@@ -103,7 +104,11 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
                 )
 
                 # Job bounds & cleanup
-                self.assertEqual(job["spec"]["template"]["spec"]["restartPolicy"], "Never")
+                job_pod_spec = job["spec"]["template"]["spec"]
+                self.assertEqual(job_pod_spec["restartPolicy"], "Never")
+                # Least-privilege: migration Job omits Deployment's openwebui-sa S3 IRSA and K8s API token
+                self.assertNotIn("serviceAccountName", job_pod_spec)
+                self.assertIs(job_pod_spec.get("automountServiceAccountToken"), False)
                 self.assertGreaterEqual(job["spec"]["activeDeadlineSeconds"], 1800)
                 self.assertEqual(job["spec"]["backoffLimit"], 2)
                 self.assertEqual(job["spec"]["ttlSecondsAfterFinished"], 600)
@@ -122,12 +127,31 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
                     deploy["spec"]["strategy"]["rollingUpdate"]["maxSurge"], 1
                 )
 
-                # Job container mounts the ConfigMap and receives bounded lock, DDL lock_timeout, and OTel env vars
-                container = job["spec"]["template"]["spec"]["containers"][0]
+                # Job container mounts the ConfigMap, sets workingDir + PYTHONPATH for open_webui imports,
+                # uses dedicated right-sized resources, and receives bounded lock, DDL lock_timeout, and OTel env vars
+                container = job_pod_spec["containers"][0]
+                self.assertEqual(container.get("workingDir"), "/app/backend")
                 self.assertEqual(
                     container["command"], ["python3", "/migrations/run-db-migrations.py"]
                 )
+                if env_file.endswith("prod/chat-values.yaml"):
+                    self.assertEqual(
+                        container["resources"],
+                        {
+                            "requests": {"memory": "512Mi", "cpu": "100m"},
+                            "limits": {"memory": "2Gi", "cpu": "1000m"},
+                        },
+                    )
+                else:
+                    self.assertEqual(
+                        container["resources"],
+                        {
+                            "requests": {"memory": "256Mi", "cpu": "100m"},
+                            "limits": {"memory": "1Gi", "cpu": "1000m"},
+                        },
+                    )
                 c_env = env_map(container)
+                self.assertEqual(c_env.get("PYTHONPATH"), "/app/backend")
                 self.assertEqual(c_env.get("MIGRATION_RUNNER_MODE"), "job")
                 self.assertEqual(c_env.get("MIGRATION_LOCK_TIMEOUT_SECONDS"), "300")
                 self.assertEqual(c_env.get("MIGRATION_LOCK_POLL_INTERVAL_SECONDS"), "5")
@@ -139,6 +163,24 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
                     c_env.get("OTEL_EXPORTER_OTLP_HTTP_ENDPOINT"),
                     "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318",
                 )
+                self.assertIn(
+                    "_ensure_open_webui_on_sys_path",
+                    cm["data"]["run-db-migrations.py"],
+                )
+
+    def test_job_optional_service_account_override(self):
+        docs = render_chat_chart(
+            "argo/environments/prod/chat-values.yaml",
+            extra_args=[
+                "--set",
+                "open-webui.app.migrations.job.serviceAccountName=custom-mig-sa",
+            ],
+        )
+        job = find_resource(docs, "Job", "openwebui-db-migrations")
+        self.assertIsNotNone(job)
+        job_pod_spec = job["spec"]["template"]["spec"]
+        self.assertEqual(job_pod_spec.get("serviceAccountName"), "custom-mig-sa")
+        self.assertNotIn("automountServiceAccountToken", job_pod_spec)
 
     def test_ddl_lock_timeout_can_be_tuned_or_disabled(self):
         docs_custom = render_chat_chart(
@@ -185,8 +227,17 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
         self.assertEqual(len(inits), 1)
         init = inits[0]
         self.assertEqual(init["name"], "db-migrations")
+        self.assertEqual(init.get("workingDir"), "/app/backend")
         self.assertEqual(init["command"], ["python3", "/migrations/run-db-migrations.py"])
+        self.assertEqual(
+            init["resources"],
+            {
+                "requests": {"memory": "512Mi", "cpu": "100m"},
+                "limits": {"memory": "2Gi", "cpu": "1000m"},
+            },
+        )
         i_env = env_map(init)
+        self.assertEqual(i_env.get("PYTHONPATH"), "/app/backend")
         self.assertEqual(i_env.get("MIGRATION_RUNNER_MODE"), "init_container")
         self.assertEqual(i_env.get("MIGRATION_LOCK_TIMEOUT_SECONDS"), "180")
         self.assertEqual(i_env.get("MIGRATION_DDL_LOCK_TIMEOUT"), "10s")
@@ -276,7 +327,9 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
         inits = pod_spec.get("initContainers", [])
         self.assertEqual(len(inits), 1)
         self.assertEqual(inits[0]["name"], "db-migrations")
+        self.assertEqual(inits[0].get("workingDir"), "/app/backend")
         i_env = env_map(inits[0])
+        self.assertEqual(i_env.get("PYTHONPATH"), "/app/backend")
         self.assertEqual(i_env.get("MIGRATION_RUNNER_MODE"), "init_container")
         self.assertEqual(i_env.get("MIGRATION_LOCK_TIMEOUT_SECONDS"), "7200")
         self.assertEqual(i_env.get("PGOPTIONS"), "-c lock_timeout=10s")
@@ -306,10 +359,13 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
                 self.assertIn("long-held DDL locks", agents_doc)
                 self.assertIn("lockWaitTimeoutSeconds", agents_doc)
                 self.assertIn("1 replica", agents_doc)
+                self.assertIn("maxReplicas: 1", agents_doc)
                 self.assertIn("lock_timeout=10s", agents_doc)
                 if rel.endswith("component-playbooks.md"):
                     self.assertIn("owui-mig-run:", agents_doc)
                     self.assertIn("pg_terminate_backend", agents_doc)
+                    self.assertIn("retry.limit", agents_doc)
+                    self.assertIn("automountServiceAccountToken: false", agents_doc)
 
     def test_clickstack_dashboards_include_openwebui_db_migrations_traces(self):
         for rel in (
@@ -934,6 +990,251 @@ class TestRunDbMigrationsBehavior(unittest.TestCase):
 
         self.assertEqual(result["status"], "success")
         self.assertEqual(state["unlocked_keys"], [7482910451928374])
+
+    def test_script_file_invocation_resolves_open_webui_without_pythonpath(self):
+        """Regression: `python3 /migrations/run-db-migrations.py` puts `/migrations` on
+        sys.path rather than cwd, so the runner must resolve `open_webui` from cwd
+        even when PYTHONPATH does not include the backend directory.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # Site-packages analogue: has psycopg2 + alembic, NOT open_webui
+            deps_dir = tmp_path / "site_deps"
+            deps_dir.mkdir()
+            (deps_dir / "psycopg2.py").write_text(
+                "\n".join(
+                    [
+                        "class _Cur:",
+                        "    def __init__(self): self._sql = ''",
+                        "    def __enter__(self): return self",
+                        "    def __exit__(self, *a): return False",
+                        "    def execute(self, sql, params=None): self._sql = sql",
+                        "    def fetchone(self):",
+                        "        if 'pg_try_advisory_lock' in self._sql: return (True,)",
+                        "        if 'to_regclass' in self._sql: return ('public.alembic_version',)",
+                        "        return None",
+                        "    def fetchall(self):",
+                        "        if 'alembic_version' in self._sql: return [('a8c3e5f2d917',)]",
+                        "        return []",
+                        "class _Conn:",
+                        "    autocommit = False",
+                        "    def cursor(self): return _Cur()",
+                        "    def close(self): pass",
+                        "def connect(*a, **kw): return _Conn()",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            alembic_dir = deps_dir / "alembic"
+            alembic_dir.mkdir()
+            (alembic_dir / "__init__.py").write_text("", encoding="utf-8")
+            (alembic_dir / "command.py").write_text(
+                "def upgrade(cfg, target): pass\n", encoding="utf-8"
+            )
+            (alembic_dir / "config.py").write_text(
+                "class Config:\n"
+                "    def __init__(self, path): self.path = path\n"
+                "    def set_main_option(self, k, v): pass\n",
+                encoding="utf-8",
+            )
+            (alembic_dir / "script.py").write_text(
+                "class ScriptDirectory:\n"
+                "    @classmethod\n"
+                "    def from_config(cls, cfg): return cls()\n"
+                "    def get_heads(self): return ['a8c3e5f2d917']\n"
+                "    def iterate_revisions(self, u, l): return iter(())\n",
+                encoding="utf-8",
+            )
+
+            # Container WORKDIR analogue: contains open_webui/, NOT on PYTHONPATH
+            workdir = tmp_path / "backend"
+            (workdir / "open_webui" / "internal").mkdir(parents=True)
+            (workdir / "open_webui" / "__init__.py").write_text("", encoding="utf-8")
+            (workdir / "open_webui" / "env.py").write_text(
+                f"OPEN_WEBUI_DIR = {str(workdir / 'open_webui')!r}\n",
+                encoding="utf-8",
+            )
+            (workdir / "open_webui" / "internal" / "__init__.py").write_text(
+                "", encoding="utf-8"
+            )
+            (workdir / "open_webui" / "internal" / "db.py").write_text(
+                "def extract_ssl_params_from_url(url): return url, {}\n"
+                "def reattach_ssl_params_to_url(base, params): return base\n",
+                encoding="utf-8",
+            )
+
+            # Script mounted outside workdir, mirroring /migrations/run-db-migrations.py
+            mounted_dir = tmp_path / "migrations"
+            mounted_dir.mkdir()
+            mounted_script = mounted_dir / "run-db-migrations.py"
+            shutil.copy2(MIGRATION_SCRIPT, mounted_script)
+
+            # Case 1: cwd=workdir, PYTHONPATH omits workdir (catches original bug directly)
+            env_no_backend = {
+                "PATH": os.environ.get("PATH", ""),
+                "PYTHONPATH": str(deps_dir),
+                "DATABASE_URL": "postgresql://u:p@db:5432/openwebui",
+                "POD_NAME": "openwebui-db-migrations-subproc",
+                "MIGRATION_RUNNER_MODE": "job",
+            }
+            res1 = subprocess.run(
+                [sys.executable, str(mounted_script)],
+                cwd=str(workdir),
+                env=env_no_backend,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(
+                res1.returncode,
+                0,
+                f"Script failed without workdir on PYTHONPATH:\nstdout={res1.stdout}\nstderr={res1.stderr}",
+            )
+            json_lines = [
+                json.loads(line)
+                for line in res1.stdout.splitlines()
+                if line.strip().startswith("{")
+            ]
+            self.assertEqual(len(json_lines), 1)
+            self.assertEqual(json_lines[0]["status"], "success")
+
+            # Case 2: cwd outside workdir, PYTHONPATH includes workdir (matches K8s manifest env)
+            other_cwd = tmp_path / "elsewhere"
+            other_cwd.mkdir()
+            env_with_backend = {
+                **env_no_backend,
+                "PYTHONPATH": f"{workdir}{os.pathsep}{deps_dir}",
+                "MIGRATION_RUNNER_MODE": "init_container",
+            }
+            res2 = subprocess.run(
+                [sys.executable, str(mounted_script)],
+                cwd=str(other_cwd),
+                env=env_with_backend,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(
+                res2.returncode,
+                0,
+                f"Script failed with workdir on PYTHONPATH:\nstdout={res2.stdout}\nstderr={res2.stderr}",
+            )
+
+
+def _docker_image_present(image: str) -> bool:
+    if not shutil.which("docker"):
+        return False
+    res = subprocess.run(
+        ["docker", "image", "inspect", image],
+        capture_output=True,
+        text=True,
+    )
+    return res.returncode == 0
+
+
+@unittest.skipUnless(shutil.which("helm"), "helm binary is required")
+class TestOpenWebUIMigrationRealImageSmoke(unittest.TestCase):
+    IMAGE = "ghcr.io/open-webui/open-webui:v0.14.3"
+
+    @unittest.skipUnless(
+        _docker_image_present("ghcr.io/open-webui/open-webui:v0.14.3"),
+        "local docker image ghcr.io/open-webui/open-webui:v0.14.3 not present",
+    )
+    def test_rendered_job_and_init_container_import_open_webui_in_real_image(self):
+        """Execute the exact rendered ConfigMap script, command, workingDir, and PYTHONPATH
+        inside the real ghcr.io/open-webui/open-webui:v0.14.3 image for both Sync Job
+        and Recreate+initContainer escape-hatch modes, plus a no-PYTHONPATH fallback check.
+        """
+        job_docs = render_chat_chart("argo/environments/prod/chat-values.yaml")
+        cm = find_resource(job_docs, "ConfigMap", "openwebui-db-migrations")
+        job = find_resource(job_docs, "Job", "openwebui-db-migrations")
+        self.assertIsNotNone(cm)
+        self.assertIsNotNone(job)
+        job_container = job["spec"]["template"]["spec"]["containers"][0]
+
+        recreate_docs = render_chat_chart(
+            "argo/environments/prod/chat-values.yaml",
+            extra_args=[
+                "--set",
+                "open-webui.app.strategy.type=Recreate",
+                "--set",
+                "open-webui.app.migrations.job.enabled=false",
+                "--set",
+                "open-webui.app.migrations.initContainer.enabled=true",
+            ],
+        )
+        deploy = find_resource(recreate_docs, "Deployment", "openwebui")
+        self.assertIsNotNone(deploy)
+        init_container = deploy["spec"]["template"]["spec"]["initContainers"][0]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            script_path = Path(tmp) / "run-db-migrations.py"
+            script_path.write_text(
+                cm["data"]["run-db-migrations.py"], encoding="utf-8"
+            )
+
+            cases = [
+                ("sync_job", job_container, True),
+                ("recreate_init_container", init_container, True),
+                ("script_fallback_without_pythonpath", job_container, False),
+            ]
+            for label, container, pass_pythonpath in cases:
+                with self.subTest(mode=label):
+                    c_env = env_map(container)
+                    docker_cmd = [
+                        "docker",
+                        "run",
+                        "--rm",
+                        "--network=none",
+                        "--entrypoint",
+                        "",
+                        "-v",
+                        f"{script_path}:/migrations/run-db-migrations.py:ro",
+                        "-e",
+                        "DATABASE_URL=postgresql://u:p@127.0.0.1:1/openwebui",
+                        "-e",
+                        "WEBUI_SECRET_KEY=smoke-test-secret",
+                        "-e",
+                        "POD_NAME=openwebui-smoke",
+                        "-e",
+                        "MIGRATION_CONNECT_TIMEOUT_SECONDS=1",
+                        "-e",
+                        f"MIGRATION_RUNNER_MODE={c_env.get('MIGRATION_RUNNER_MODE', 'job')}",
+                    ]
+                    if container.get("workingDir"):
+                        docker_cmd.extend(["-w", container["workingDir"]])
+                    if pass_pythonpath and c_env.get("PYTHONPATH"):
+                        docker_cmd.extend(["-e", f"PYTHONPATH={c_env['PYTHONPATH']}"])
+                    docker_cmd.append(container["image"])
+                    docker_cmd.extend(container["command"])
+
+                    res = subprocess.run(
+                        docker_cmd,
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    combined = res.stdout + "\n" + res.stderr
+                    self.assertNotIn(
+                        "ModuleNotFoundError",
+                        combined,
+                        f"{label} hit ModuleNotFoundError in real image:\n{combined}",
+                    )
+                    # Script must reach run_migrations(), fail only on unreachable DB, and emit JSON summary
+                    self.assertEqual(res.returncode, 1, combined)
+                    json_lines = [
+                        json.loads(line)
+                        for line in res.stdout.splitlines()
+                        if line.strip().startswith("{")
+                    ]
+                    self.assertEqual(
+                        len(json_lines),
+                        1,
+                        f"Expected structured telemetry JSON from {label}:\n{combined}",
+                    )
+                    self.assertEqual(json_lines[0]["service"], "openwebui-db-migrations")
+                    self.assertEqual(json_lines[0]["status"], "failed")
+                    self.assertNotIn("ModuleNotFoundError", json_lines[0].get("error", ""))
 
 
 if __name__ == "__main__":

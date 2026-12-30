@@ -55,6 +55,24 @@ import psycopg2
 from alembic import command
 from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
+
+
+def _ensure_open_webui_on_sys_path() -> None:
+    """Ensure OpenWebUI's backend directory is importable when invoked as a script file.
+
+    Running `python3 /migrations/run-db-migrations.py` prepends `/migrations` to
+    sys.path instead of the container WORKDIR (`/app/backend`), unlike `python3 -c`.
+    """
+    if "open_webui" in sys.modules:
+        return
+    for candidate in (Path.cwd(), Path("/app/backend")):
+        candidate_str = str(candidate)
+        if (candidate / "open_webui").is_dir() and candidate_str not in sys.path:
+            sys.path.insert(0, candidate_str)
+
+
+_ensure_open_webui_on_sys_path()
+
 from open_webui.env import OPEN_WEBUI_DIR
 from open_webui.internal.db import (
     extract_ssl_params_from_url,

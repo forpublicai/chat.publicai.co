@@ -36,6 +36,13 @@ spec:
         app.kubernetes.io/name: {{ .Values.app.name }}-db-migrations
         app.kubernetes.io/component: db-migrations
     spec:
+      {{- if $jobCfg.serviceAccountName }}
+      serviceAccountName: {{ $jobCfg.serviceAccountName }}
+      {{- else }}
+      # Least privilege: migrations only talk to PostgreSQL and ClickStack OTLP;
+      # intentionally omit Deployment's openwebui-sa IRSA role (S3 access) and K8s API token.
+      automountServiceAccountToken: false
+      {{- end }}
       restartPolicy: Never
       {{- if and .Values.app.affinity .Values.app.affinity.enabled (not .Values.app.affinity.hard) .Values.app.affinity.extraAntiAffinityTerms }}
       affinity:
@@ -47,10 +54,13 @@ spec:
       - name: db-migrations
         image: {{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}
         imagePullPolicy: {{ .Values.app.image.pullPolicy | default "IfNotPresent" }}
+        workingDir: /app/backend
         command:
         - python3
         - /migrations/run-db-migrations.py
         env:
+        - name: PYTHONPATH
+          value: "/app/backend"
         - name: DATABASE_URL
           valueFrom:
             secretKeyRef:

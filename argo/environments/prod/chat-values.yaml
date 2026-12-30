@@ -33,9 +33,11 @@ open-webui:
     # job.enabled=true (enforced via Helm fail); instead set migrations.job.enabled=false,
     # migrations.initContainer.enabled=true, strategy.type=Recreate, raise BOTH
     # progressDeadlineSeconds (e.g. 7200) AND migrations.lockWaitTimeoutSeconds to >=
-    # expected migration duration (or temporarily run 1 replica so waiting replicas do
-    # not crash-loop and fire helper_job_last_run_status=0 alerts), then revert to
-    # Job + RollingUpdate + progressDeadlineSeconds=600 + lockWaitTimeoutSeconds=300.
+    # expected migration duration (or temporarily run 1 replica by setting BOTH
+    # autoscaling.minReplicas=1 AND autoscaling.maxReplicas=1 — minReplicas alone does
+    # not cap HPA — so waiting replicas do not crash-loop and fire
+    # helper_job_last_run_status=0 alerts), then revert to Job + RollingUpdate +
+    # progressDeadlineSeconds=600 + lockWaitTimeoutSeconds=300 + min/maxReplicas 2..5.
     strategy:
       type: RollingUpdate
       rollingUpdate:
@@ -44,6 +46,17 @@ open-webui:
     migrations:
       lockWaitTimeoutSeconds: 300
       ddlLockTimeout: "10s"
+      # Dedicated sizing sized from the measured 39m12s v0.14.3 prod backfill
+      # (peak working_set 404.8 MiB, peak RSS 357.3 MiB, peak CPU 250m) so routine
+      # Argo CD syncs schedule onto existing packed nodes (~90-97% memory-requested)
+      # instead of inheriting the 2Gi web-server request and triggering cold node spin-ups.
+      resources:
+        requests:
+          memory: "512Mi"
+          cpu: "100m"
+        limits:
+          memory: "2Gi"
+          cpu: "1000m"
       job:
         enabled: true
         # Allow up to 2h (~3x headroom over the measured 39m12s v0.14.3 backfill across 160.5k chats)

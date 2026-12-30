@@ -49,10 +49,11 @@ app:
   # single revision before autocommit_block(), as in v0.14.3's 5e7a2c9d4b13).
   # Breaking / long-lock escape hatch: set job.enabled=false, initContainer.enabled=true,
   # strategy.type=Recreate, raise progressDeadlineSeconds AND lockWaitTimeoutSeconds to
-  # >= expected migration duration (or temporarily run 1 replica so waiting replicas do
-  # not crash-loop and fire helper_job_last_run_status=0 alerts), then revert to Job +
-  # RollingUpdate + lockWaitTimeoutSeconds=300 after rollout (Helm enforces a fail guard
-  # if Recreate is combined with job.enabled=true).
+  # >= expected migration duration (or temporarily run 1 replica — when autoscaling.enabled=true,
+  # set BOTH autoscaling.minReplicas=1 AND autoscaling.maxReplicas=1, or disable autoscaling with
+  # app.replicas=1 — so waiting replicas do not crash-loop and fire helper_job_last_run_status=0
+  # alerts), then revert to Job + RollingUpdate + lockWaitTimeoutSeconds=300 after rollout (Helm
+  # enforces a fail guard if Recreate is combined with job.enabled=true).
   migrations:
     lockKey: "7482910451928374"
     # Bound pg_try_advisory_lock wait so a waiting job/replica can never hang forever
@@ -63,6 +64,15 @@ app:
     # so queued DDL fails fast instead of stalling subsequent queries on a table. Does not bound
     # how long a lock is HELD once acquired inside a single revision. Set "0" to disable.
     ddlLockTimeout: "10s"
+    # Dedicated sizing for the migration runner (much lighter than the web server; avoids
+    # triggering cold node launches on densely packed clusters during routine no-op syncs).
+    resources:
+      requests:
+        memory: "512Mi"
+        cpu: "100m"
+      limits:
+        memory: "2Gi"
+        cpu: "1000m"
     otel:
       serviceName: "openwebui-db-migrations"
       httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"

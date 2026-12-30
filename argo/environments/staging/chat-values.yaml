@@ -20,8 +20,9 @@ open-webui:
     # a full chat scan before autocommit_block()). For schema-breaking or long-lock
     # upgrades, switch temporarily to migrations.job.enabled=false,
     # migrations.initContainer.enabled=true, strategy.type=Recreate, and raise
-    # lockWaitTimeoutSeconds >= expected migration duration (or run 1 replica so
-    # waiting replicas do not crash-loop), then revert.
+    # lockWaitTimeoutSeconds >= expected migration duration (or set app.replicas=1
+    # in staging where autoscaling is disabled so waiting replicas do not crash-loop),
+    # then revert.
     strategy:
       type: RollingUpdate
       rollingUpdate:
@@ -30,6 +31,13 @@ open-webui:
     migrations:
       lockWaitTimeoutSeconds: 300
       ddlLockTimeout: "10s"
+      resources:
+        requests:
+          memory: "256Mi"
+          cpu: "100m"
+        limits:
+          memory: "1Gi"
+          cpu: "1000m"
       job:
         enabled: true
         activeDeadlineSeconds: 1800
