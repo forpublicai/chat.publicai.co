@@ -43,13 +43,55 @@ memberlist:
     publishNotReadyAddresses: true
 singleBinary:
   replicas: 1
+  # Reserve full 14d observed peak (P99 426 MiB, max 452 MiB) and isolate Loki's
+  # RWO EBS PVC node from bursty high-overcommit workloads (openwebui 2Gi/6Gi,
+  # platform-billing-worker 5Gi/10Gi) while softly spreading away from Prometheus/Grafana.
   resources:
     requests:
       cpu: 50m
-      memory: 384Mi
+      memory: 512Mi
     limits:
       cpu: 500m
       memory: 1Gi
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: single-binary
+              app.kubernetes.io/name: '{{ include "loki.name" . }}'
+              app.kubernetes.io/instance: '{{ .Release.Name }}'
+          topologyKey: kubernetes.io/hostname
+        - labelSelector:
+            matchLabels:
+              app: openwebui
+          namespaces:
+            - chat
+          topologyKey: kubernetes.io/hostname
+        - labelSelector:
+            matchLabels:
+              io.lago.service: platform-billing-worker
+          namespaces:
+            - platform
+          topologyKey: kubernetes.io/hostname
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: prometheus
+                app.kubernetes.io/component: server
+            namespaces:
+              - monitoring
+            topologyKey: kubernetes.io/hostname
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: grafana
+            namespaces:
+              - monitoring
+            topologyKey: kubernetes.io/hostname
   persistence:
     enabled: true
     storageClass: ebs-sc

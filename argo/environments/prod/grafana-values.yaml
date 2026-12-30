@@ -19,6 +19,43 @@ resources:
   limits:
     cpu: 500m
     memory: 512Mi
+# Isolate Grafana's RWO EBS PVC node from bursty high-overcommit workloads
+# (openwebui 2Gi/6Gi, platform-billing-worker 5Gi/10Gi) and softly spread away
+# from Prometheus and Loki so a single hung node cannot lock all three monitoring PVCs.
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchLabels:
+            app: openwebui
+        namespaces:
+          - chat
+        topologyKey: kubernetes.io/hostname
+      - labelSelector:
+          matchLabels:
+            io.lago.service: platform-billing-worker
+        namespaces:
+          - platform
+        topologyKey: kubernetes.io/hostname
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              app.kubernetes.io/component: server
+          namespaces:
+            - monitoring
+          topologyKey: kubernetes.io/hostname
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+              app.kubernetes.io/component: single-binary
+          namespaces:
+            - monitoring
+          topologyKey: kubernetes.io/hostname
 envValueFrom:
   PROMETHEUS_ADMIN_USER:
     secretKeyRef:
