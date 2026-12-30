@@ -42,18 +42,27 @@ open-webui:
         periodSeconds: 15
         timeoutSeconds: 5
         failureThreshold: 5
-    # Reserve 4Gi memory (1.5x limit:request ratio to the 6Gi cgroup cap) so EKS Auto Mode
-    # always places OpenWebUI on >=8GiB nodes (e.g., m6i.large / m6i.xlarge / r5.large)
-    # rather than 4GiB c7i-flex.large nodes (~3.01GiB allocatable < 6GiB limit, which caused
-    # kubelet memory eviction at 2.67GiB before cgroup OOM containment) and cannot pack
-    # OpenWebUI's unreserved burst onto 95%-full shared control-plane/monitoring m6i.large nodes.
+    # Keep 2Gi memory request so HPA memory scale-out (85% = 1.70GiB) remains active right
+    # above the 72h legitimate peak (1.61GiB; post-lockdown steady state ~300MiB) without
+    # wasting idle node reservations or bloating the db-migrations initContainer.
+    # Tighten the cgroup memory limit from 6Gi -> 3Gi (1.5x limit:request ratio, 1Gi max
+    # unreserved burst) so any request-triggered memory runaway hits container OOM containment
+    # before exhausting an >=8GiB node (~6.89GiB allocatable) — previously 6Gi allowed pod
+    # nz549 to reach 3.59GiB and take down shared node i-02a9b76db771c5595.
     resources:
       requests:
-        memory: "4Gi"
+        memory: "2Gi"
         cpu: "250m"
       limits:
-        memory: "6Gi"
+        memory: "3Gi"
         cpu: "1500m"
+    # Prevent EKS Auto Mode / Karpenter 30s WhenEmptyOrUnderutilized consolidation from
+    # repeatedly evicting healthy OpenWebUI pods (observed 4x on 2026-12-30: 16:50:49Z,
+    # 17:00:39Z, 17:16:23Z, 17:57:35Z, each causing ~60s cold image pulls and packing pods
+    # onto shared monitoring/Argo CD nodes). The general-purpose NodePool sets
+    # terminationGracePeriod: 24h0m0s so expireAfter: 336h AMI rotation still completes cleanly.
+    podAnnotations:
+      karpenter.sh/do-not-disrupt: "true"
     otel:
       enabled: true
       tracesEnabled: true
@@ -77,6 +86,17 @@ open-webui:
     affinity:
       enabled: true
       hard: false
+      # Require >=8GiB EC2 instances (>4096MiB RAM, e.g., m6i.large / m6i.xlarge) so EKS Auto
+      # Mode cannot schedule a 2Gi-req/3Gi-limit OpenWebUI pod onto 4GiB c7i-flex.large nodes
+      # (~3.01GiB allocatable, where kubelet evicts at ~2.7GiB before the 3Gi cgroup cap fires).
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: eks.amazonaws.com/instance-memory
+                  operator: Gt
+                  values:
+                    - "4096"
       extraAntiAffinityTerms:
         - weight: 100
           podAffinityTerm:

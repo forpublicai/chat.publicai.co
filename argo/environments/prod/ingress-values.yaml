@@ -22,9 +22,13 @@ ingresses:
       alb.ingress.kubernetes.io/actions.block-channel-webhooks: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"404","messageBody":"Not Found"}}'
       alb.ingress.kubernetes.io/actions.block-openwebui-code-exec: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"403","messageBody":"Forbidden"}}'
       alb.ingress.kubernetes.io/conditions.block-openwebui-code-exec: '[{"field":"http-request-method","httpRequestMethodConfig":{"Values":["POST","PUT","PATCH"]}}]'
-    # Block unused public unauthenticated channel webhooks and OpenWebUI Python tool/function
-    # write endpoints (POST/PUT/PATCH) at the ALB edge before forwarding to OpenWebUI.
-    # Uses ImplementationSpecific wildcard paths (1 path-pattern evaluation) + 1 host + 3 methods = 5 (AWS ALB rule max).
+      alb.ingress.kubernetes.io/actions.block-openwebui-mcp: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"403","messageBody":"Forbidden"}}'
+    # Block unused public unauthenticated channel webhooks, OpenWebUI Python tool/function/code-exec
+    # write endpoints (POST/PUT/PATCH), and all methods on the unconditionally mounted /api/v1/mcp
+    # server router (which has no env kill-switch and triggered request-driven memory runaways) at
+    # the ALB edge before forwarding to OpenWebUI.
+    # Uses ImplementationSpecific wildcard paths: 1 host + 1 wildcard path + 3 methods = 5 max
+    # (block-openwebui-code-exec) and 1 host + 1 wildcard path = 2 (block-openwebui-mcp).
     paths:
       - path: /api/v1/channels/webhooks
         pathType: Prefix
@@ -37,6 +41,14 @@ ingresses:
       - path: /api/v1/functions*
         pathType: ImplementationSpecific
         serviceName: block-openwebui-code-exec
+        portName: use-annotation
+      - path: /api/v1/utils/code*
+        pathType: ImplementationSpecific
+        serviceName: block-openwebui-code-exec
+        portName: use-annotation
+      - path: /api/v1/mcp*
+        pathType: ImplementationSpecific
+        serviceName: block-openwebui-mcp
         portName: use-annotation
       - path: /
         pathType: Prefix

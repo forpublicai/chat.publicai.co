@@ -150,10 +150,14 @@ app:
       timeoutSeconds: 5
       failureThreshold: 5
 
+  # Optional extra annotations applied to the pod template (e.g., karpenter.sh/do-not-disrupt)
+  podAnnotations: {}
+
   # Affinity settings for production
   affinity:
     enabled: true
     hard: false  # Use soft anti-affinity for better scaling
+    nodeAffinity: {}
   
   # Topology spread constraints
   topologySpreadConstraints:

@@ -23,11 +23,22 @@ spec:
     metadata:
       labels:
         app: {{ .Values.app.name }}
+      {{- if .Values.app.podAnnotations }}
+      annotations:
+        {{- toYaml .Values.app.podAnnotations | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ .Values.serviceAccount.name }}
       terminationGracePeriodSeconds: {{ .Values.app.terminationGracePeriodSeconds | default 45 }}
-      {{- if .Values.app.affinity.enabled }}
+      {{- $hasPodAntiAffinity := .Values.app.affinity.enabled }}
+      {{- $hasNodeAffinity := .Values.app.affinity.nodeAffinity }}
+      {{- if or $hasPodAntiAffinity $hasNodeAffinity }}
       affinity:
+        {{- if $hasNodeAffinity }}
+        nodeAffinity:
+          {{- toYaml .Values.app.affinity.nodeAffinity | nindent 10 }}
+        {{- end }}
+        {{- if $hasPodAntiAffinity }}
         podAntiAffinity:
           {{- if .Values.app.affinity.hard }}
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -50,6 +61,7 @@ spec:
           {{- toYaml .Values.app.affinity.extraAntiAffinityTerms | nindent 10 }}
           {{- end }}
           {{- end }}
+        {{- end }}
       {{- end }}
       {{- if .Values.app.topologySpreadConstraints.enabled }}
       topologySpreadConstraints:

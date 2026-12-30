@@ -170,27 +170,59 @@ class TestOpenWebUIResilience(unittest.TestCase):
         )
         self.assertIsNone(find_resource(docs, "PodDisruptionBudget", "openwebui-pdb"))
 
-    def test_prod_memory_request_prevents_4gib_node_eviction_and_isolates_heavy_neighbors(self):
+    def test_prod_memory_containment_hpa_placement_anti_disruption_and_isolation(self):
         prod_docs = render_chat_chart("argo/environments/prod/chat-values.yaml")
         deploy = find_resource(prod_docs, "Deployment", "openwebui")
+        hpa = find_resource(prod_docs, "HorizontalPodAutoscaler", "openwebui-hpa")
         pdb = find_resource(prod_docs, "PodDisruptionBudget", "openwebui-pdb")
         self.assertIsNotNone(deploy)
+        self.assertIsNotNone(hpa)
         self.assertIsNotNone(pdb)
         self.assertEqual(pdb["spec"].get("minAvailable"), 1)
 
+        pod_meta = deploy["spec"]["template"]["metadata"]
         pod_spec = deploy["spec"]["template"]["spec"]
         container = pod_spec["containers"][0]
         mem_req_mib = parse_memory_mib(container["resources"]["requests"]["memory"])
         mem_lim_mib = parse_memory_mib(container["resources"]["limits"]["memory"])
 
-        # Must exceed 4GiB c7i-flex.large allocatable RAM (~3086MiB) so EKS Auto Mode cannot
-        # schedule a 6GiB-limited OpenWebUI container onto a 3.01GiB node.
-        self.assertGreaterEqual(mem_req_mib, 4096.0)
-        # Keep the 6GiB cap intact (no blind limit bump) and bound Burstable overcommit <= 1.5x
-        self.assertEqual(mem_lim_mib, 6144.0)
+        # Keep 2Gi request so HPA memory scale-out (85% = 1.70GiB) stays active just above the
+        # 72h legitimate peak (1.61GiB) without wasting reservations or bloating db-migrations.
+        self.assertEqual(mem_req_mib, 2048.0)
+        mem_metric = next(
+            m for m in hpa["spec"]["metrics"] if m["resource"]["name"] == "memory"
+        )
+        hpa_scale_out_mib = mem_req_mib * (mem_metric["resource"]["target"]["averageUtilization"] / 100.0)
+        self.assertLessEqual(hpa_scale_out_mib, 1800.0)
+        self.assertGreaterEqual(hpa_scale_out_mib, 1650.0)
+
+        # Tighten cgroup limit to 3Gi (1.5x limit:request ratio, 1Gi max unreserved burst) so
+        # request-triggered runaways OOM-kill inside the container before exhausting an >=8GiB node.
+        self.assertEqual(mem_lim_mib, 3072.0)
         self.assertLessEqual(mem_lim_mib / mem_req_mib, 1.5)
         self.assertEqual(parse_cpu_millicores(container["resources"]["requests"]["cpu"]), 250)
         self.assertEqual(parse_cpu_millicores(container["resources"]["limits"]["cpu"]), 1500)
+
+        # Stop Karpenter 30s WhenEmptyOrUnderutilized consolidation churn on prod OpenWebUI pods
+        self.assertEqual(
+            pod_meta.get("annotations", {}).get("karpenter.sh/do-not-disrupt"),
+            "true",
+        )
+
+        # Require >=8GiB instances so 3Gi cgroup cap always fires well before node eviction
+        node_terms = pod_spec["affinity"]["nodeAffinity"][
+            "requiredDuringSchedulingIgnoredDuringExecution"
+        ]["nodeSelectorTerms"]
+        self.assertTrue(
+            any(
+                expr.get("key") == "eks.amazonaws.com/instance-memory"
+                and expr.get("operator") == "Gt"
+                and expr.get("values") == ["4096"]
+                for term in node_terms
+                for expr in term.get("matchExpressions", [])
+            ),
+            "Prod OpenWebUI must require eks.amazonaws.com/instance-memory > 4096",
+        )
 
         # Preserve zero-downtime rollout & hostname spread
         self.assertEqual(
@@ -234,13 +266,16 @@ class TestOpenWebUIResilience(unittest.TestCase):
             mon_labels,
         )
 
-        # Staging remains lean and isolated from prod sizing changes
+        # Staging remains lean and isolated from prod sizing, nodeAffinity, and do-not-disrupt overrides
         stg_docs = render_chat_chart("argo/environments/staging/chat-values.yaml")
         stg_deploy = find_resource(stg_docs, "Deployment", "openwebui")
         self.assertIsNotNone(stg_deploy)
-        stg_res = stg_deploy["spec"]["template"]["spec"]["containers"][0]["resources"]
+        stg_tpl = stg_deploy["spec"]["template"]
+        stg_res = stg_tpl["spec"]["containers"][0]["resources"]
         self.assertEqual(stg_res["requests"]["memory"], "1Gi")
         self.assertEqual(stg_res["limits"]["memory"], "2Gi")
+        self.assertNotIn("annotations", stg_tpl["metadata"])
+        self.assertNotIn("nodeAffinity", stg_tpl["spec"]["affinity"])
 
 
 if __name__ == "__main__":

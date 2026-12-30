@@ -79,13 +79,30 @@ class TestIngressOpenWebuiRceAndCloudflare(unittest.TestCase):
 
                 paths = web_ingress["spec"]["rules"][0]["http"]["paths"]
                 by_path = {p["path"]: p for p in paths}
-                for blocked_path in ("/api/v1/tools*", "/api/v1/functions*"):
+                for blocked_path in ("/api/v1/tools*", "/api/v1/functions*", "/api/v1/utils/code*"):
                     self.assertIn(blocked_path, by_path, f"Missing {blocked_path} rule in {env_file}")
                     rule = by_path[blocked_path]
                     self.assertEqual(rule["pathType"], "ImplementationSpecific")
                     self.assertEqual(rule["backend"]["service"]["name"], "block-openwebui-code-exec")
                     self.assertEqual(rule["backend"]["service"]["port"], {"name": "use-annotation"})
                     self.assertLess(paths.index(rule), len(paths) - 1)
+
+                # Block all HTTP methods on unconditionally mounted /api/v1/mcp* router
+                mcp_action_raw = annotations.get("alb.ingress.kubernetes.io/actions.block-openwebui-mcp")
+                self.assertIsNotNone(mcp_action_raw, f"Missing block-openwebui-mcp action in {env_file}")
+                mcp_action = json.loads(mcp_action_raw)
+                self.assertEqual(mcp_action["type"], "fixed-response")
+                self.assertEqual(mcp_action["fixedResponseConfig"]["statusCode"], "403")
+                self.assertEqual(mcp_action["fixedResponseConfig"]["contentType"], "text/plain")
+                # No method condition so GET/POST/PUT/PATCH/DELETE all return 403 (2 ALB rule evaluations <= 5)
+                self.assertNotIn("alb.ingress.kubernetes.io/conditions.block-openwebui-mcp", annotations)
+
+                self.assertIn("/api/v1/mcp*", by_path, f"Missing /api/v1/mcp* rule in {env_file}")
+                mcp_rule = by_path["/api/v1/mcp*"]
+                self.assertEqual(mcp_rule["pathType"], "ImplementationSpecific")
+                self.assertEqual(mcp_rule["backend"]["service"]["name"], "block-openwebui-mcp")
+                self.assertEqual(mcp_rule["backend"]["service"]["port"], {"name": "use-annotation"})
+                self.assertLess(paths.index(mcp_rule), len(paths) - 1)
 
                 catch_all = paths[-1]
                 self.assertEqual(catch_all["path"], "/")
