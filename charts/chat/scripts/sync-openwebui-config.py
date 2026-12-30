@@ -122,6 +122,20 @@ def wait_for_database_and_tables(db_url, timeout=180):
         time.sleep(3)
     raise TimeoutError(f"Timed out waiting for database and tables to be ready after {timeout}s: {last_err}")
 
+def _parse_int_env(name: str, default: int, *, minimum: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        value = default
+    else:
+        try:
+            value = int(raw.strip())
+        except ValueError as exc:
+            raise ValueError(f"{name} must be an integer, got {raw!r}") from exc
+    if value < minimum:
+        raise ValueError(f"{name} must be >= {minimum}, got {value}")
+    return value
+
+
 def sync_config():
     db_url = os.environ.get("DATABASE_URL")
     if not db_url:
@@ -132,6 +146,8 @@ def sync_config():
     litellm_api_key = os.environ.get("LITELLM_API_KEY")
     default_model = os.environ.get("DEFAULT_MODEL", "swiss-ai/apertus-v1.5-70b")
     tika_server_version = str(os.environ.get("TIKA_SERVER_VERSION", "4"))
+    embedding_batch_size = _parse_int_env("EMBEDDING_BATCH_SIZE", 64, minimum=1)
+    embedding_concurrent_requests = _parse_int_env("EMBEDDING_CONCURRENT_REQUESTS", 4, minimum=0)
     reranker_url = os.environ.get("RAG_EXTERNAL_RERANKER_URL") or f"{litellm_endpoint.rstrip('/')}/rerank"
     config_file = os.environ.get("MODELS_CONFIG_FILE", "/config/models.yaml")
 
@@ -168,6 +184,8 @@ def sync_config():
         "rag.external_reranker_url": reranker_url,
         "rag.embedding_engine": "openai",
         "rag.embedding_model": "Cohere/Cohere-embed-multilingual-v3.0",
+        "rag.embedding_batch_size": embedding_batch_size,
+        "rag.embedding_concurrent_requests": embedding_concurrent_requests,
         "rag.reranking_engine": "external",
         "rag.reranking_model": "Cohere/rerank-v3.5",
         "rag.tika_server_version": tika_server_version,
