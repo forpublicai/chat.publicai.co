@@ -18,6 +18,10 @@ open-webui:
       signoutRedirectUrl: "https://chat.ai-staging.chat/auth"
       oauthUsernameClaim: "name"
       oauthUpdateNameOnLogin: "true"
+      # Flip defaultUserRole to "pending" once phoneVerify.enabled is true and staging secrets are populated.
+      defaultUserRole: "user"
+      pendingUserOverlayTitle: "Phone Verification Required"
+      pendingUserOverlayContent: "To prove you're a real person and activate your Public AI staging account, please complete a quick one-time SMS verification:\n\n[Verify your phone number](https://verify.ai-staging.chat)"
     storage:
       s3:
         bucketName: "staging-aichat-bucket"
@@ -108,3 +112,21 @@ helperJobs:
   otel:
     enabled: true
     httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+phoneVerify:
+  enabled: false
+  replicas: 1
+  serviceAccount:
+    roleArn: "arn:aws:iam::818561370924:role/staging-PhoneVerify-IRSA-Role"
+  secrets:
+    manualSecretsName: "staging/aichat/phone-verify/manual-secrets"
+  config:
+    publicBaseUrl: "https://verify.ai-staging.chat"
+    chatUrl: "https://chat.ai-staging.chat"
+    dynamodbTable: "staging-aichat-phone-verify"
+    smsRegion: "us-east-1"
+    smsConfigurationSet: "staging-aichat-phone-verify-sms"
+    smsMaxPriceUsd: "0.20"
+    smsDryRun: "false"
+  podDisruptionBudget:
+    enabled: false

@@ -135,3 +135,49 @@ helperJobs:
   otel:
     enabled: false
     httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+# Standalone one-time phone verification gate (AWS End User Messaging SMS + DynamoDB)
+# Keep enabled: false until Terraform applies, GHCR image is pushed, Secrets Manager values are populated,
+# and AWS End User Messaging SMS sandbox exit + origination identity are complete.
+phoneVerify:
+  enabled: false
+  replicas: 2
+  image:
+    repository: ghcr.io/forpublicai/chat.publicai.co/phone-verify
+    tag: latest
+    pullPolicy: Always
+  service:
+    name: phone-verify-service
+    port: 8000
+  serviceAccount:
+    name: phone-verify-sa
+    roleArn: ""
+  secrets:
+    name: phone-verify-secrets
+    manualSecretsName: ""
+  config:
+    publicBaseUrl: ""
+    chatUrl: ""
+    dynamodbTable: ""
+    smsRegion: ""
+    smsConfigurationSet: ""
+    smsMaxPriceUsd: "0.20"
+    smsDryRun: "false"
+    allowedCountries: ""
+    blockedCountries: ""
+    otpTtlSeconds: "600"
+    otpMaxAttempts: "5"
+    resendCooldownSeconds: "60"
+    maxSendsPerUser24h: "5"
+    maxSendsPerIp1h: "10"
+    maxSendsPerPhone24h: "5"
+  resources:
+    requests:
+      memory: "128Mi"
+      cpu: "50m"
+    limits:
+      memory: "256Mi"
+      cpu: "250m"
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1

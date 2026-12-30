@@ -1,0 +1,234 @@
+{{- if and .Values.phoneVerify .Values.phoneVerify.enabled }}
+{{- $pv := .Values.phoneVerify -}}
+{{- $ns := .Values.global.namespace | default .Release.Namespace -}}
+{{- $chatSecrets := (index .Values "open-webui").secrets.name | default "chat-secrets" -}}
+{{- $region := .Values.global.aws.region | default "eu-central-2" -}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $pv.serviceAccount.name | default "phone-verify-sa" }}
+  namespace: {{ $ns }}
+  {{- if $pv.serviceAccount.roleArn }}
+  annotations:
+    eks.amazonaws.com/role-arn: {{ $pv.serviceAccount.roleArn | quote }}
+  {{- end }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $pv.secrets.name | default "phone-verify-secrets" }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: aws-secretsmanager
+    kind: ClusterSecretStore
+  target:
+    name: {{ $pv.secrets.name | default "phone-verify-secrets" }}
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    template:
+      engineVersion: v2
+      data:
+        TURNSTILE_SITE_KEY: '{{ "{{ .TURNSTILE_SITE_KEY }}" }}'
+        TURNSTILE_SECRET_KEY: '{{ "{{ .TURNSTILE_SECRET_KEY }}" }}'
+        PHONE_HASH_PEPPER: '{{ "{{ .PHONE_HASH_PEPPER }}" }}'
+        SESSION_SECRET: '{{ "{{ .SESSION_SECRET }}" }}'
+        SMS_ORIGINATION_IDENTITY: '{{ "{{ .SMS_ORIGINATION_IDENTITY }}" }}'
+  data:
+    - secretKey: TURNSTILE_SITE_KEY
+      remoteRef:
+        key: {{ $pv.secrets.manualSecretsName }}
+        property: TURNSTILE_SITE_KEY
+    - secretKey: TURNSTILE_SECRET_KEY
+      remoteRef:
+        key: {{ $pv.secrets.manualSecretsName }}
+        property: TURNSTILE_SECRET_KEY
+    - secretKey: PHONE_HASH_PEPPER
+      remoteRef:
+        key: {{ $pv.secrets.manualSecretsName }}
+        property: PHONE_HASH_PEPPER
+    - secretKey: SESSION_SECRET
+      remoteRef:
+        key: {{ $pv.secrets.manualSecretsName }}
+        property: SESSION_SECRET
+    - secretKey: SMS_ORIGINATION_IDENTITY
+      remoteRef:
+        key: {{ $pv.secrets.manualSecretsName }}
+        property: SMS_ORIGINATION_IDENTITY
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: phone-verify
+  namespace: {{ $ns }}
+  labels:
+    app: phone-verify
+spec:
+  replicas: {{ $pv.replicas | default 2 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: phone-verify
+  template:
+    metadata:
+      labels:
+        app: phone-verify
+    spec:
+      serviceAccountName: {{ $pv.serviceAccount.name | default "phone-verify-sa" }}
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: phone-verify
+          image: "{{ $pv.image.repository }}:{{ $pv.image.tag }}"
+          imagePullPolicy: {{ $pv.image.pullPolicy | default "Always" }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PUBLIC_BASE_URL
+              value: {{ $pv.config.publicBaseUrl | quote }}
+            - name: CHAT_URL
+              value: {{ $pv.config.chatUrl | quote }}
+            - name: AWS_REGION
+              value: {{ $region | quote }}
+            - name: SMS_REGION
+              value: {{ $pv.config.smsRegion | default $region | quote }}
+            - name: DYNAMODB_TABLE
+              value: {{ $pv.config.dynamodbTable | quote }}
+            - name: SMS_CONFIGURATION_SET
+              value: {{ $pv.config.smsConfigurationSet | quote }}
+            - name: SMS_MAX_PRICE_USD
+              value: {{ $pv.config.smsMaxPriceUsd | default "0.20" | quote }}
+            - name: SMS_DRY_RUN
+              value: {{ $pv.config.smsDryRun | default "false" | toString | quote }}
+            - name: ALLOWED_COUNTRIES
+              value: {{ $pv.config.allowedCountries | default "" | quote }}
+            - name: BLOCKED_COUNTRIES
+              value: {{ $pv.config.blockedCountries | default "" | quote }}
+            - name: OTP_TTL_SECONDS
+              value: {{ $pv.config.otpTtlSeconds | default "600" | toString | quote }}
+            - name: OTP_MAX_ATTEMPTS
+              value: {{ $pv.config.otpMaxAttempts | default "5" | toString | quote }}
+            - name: RESEND_COOLDOWN_SECONDS
+              value: {{ $pv.config.resendCooldownSeconds | default "60" | toString | quote }}
+            - name: MAX_SENDS_PER_USER_24H
+              value: {{ $pv.config.maxSendsPerUser24h | default "5" | toString | quote }}
+            - name: MAX_SENDS_PER_IP_1H
+              value: {{ $pv.config.maxSendsPerIp1h | default "10" | toString | quote }}
+            - name: MAX_SENDS_PER_PHONE_24H
+              value: {{ $pv.config.maxSendsPerPhone24h | default "5" | toString | quote }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chatSecrets }}
+                  key: DATABASE_URL
+            - name: OAUTH_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chatSecrets }}
+                  key: OAUTH_CLIENT_ID
+            - name: OAUTH_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chatSecrets }}
+                  key: OAUTH_CLIENT_SECRET
+            - name: OPENID_PROVIDER_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chatSecrets }}
+                  key: OPENID_PROVIDER_URL
+            - name: TURNSTILE_SITE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $pv.secrets.name | default "phone-verify-secrets" }}
+                  key: TURNSTILE_SITE_KEY
+            - name: TURNSTILE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $pv.secrets.name | default "phone-verify-secrets" }}
+                  key: TURNSTILE_SECRET_KEY
+            - name: PHONE_HASH_PEPPER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $pv.secrets.name | default "phone-verify-secrets" }}
+                  key: PHONE_HASH_PEPPER
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $pv.secrets.name | default "phone-verify-secrets" }}
+                  key: SESSION_SECRET
+            - name: SMS_ORIGINATION_IDENTITY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $pv.secrets.name | default "phone-verify-secrets" }}
+                  key: SMS_ORIGINATION_IDENTITY
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml $pv.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $pv.service.name | default "phone-verify-service" }}
+  namespace: {{ $ns }}
+  labels:
+    app: phone-verify
+spec:
+  type: ClusterIP
+  selector:
+    app: phone-verify
+  ports:
+    - name: http
+      port: {{ $pv.service.port | default 8000 }}
+      targetPort: http
+      protocol: TCP
+{{- if and $pv.podDisruptionBudget $pv.podDisruptionBudget.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: phone-verify-pdb
+  namespace: {{ $ns }}
+spec:
+  minAvailable: {{ $pv.podDisruptionBudget.minAvailable | default 1 }}
+  selector:
+    matchLabels:
+      app: phone-verify
+{{- end }}
+{{- end }}

@@ -313,6 +313,14 @@ spec:
           value: "{{ .Values.app.auth.signoutRedirectUrl }}"
         - name: DEFAULT_USER_ROLE
           value: "{{ .Values.app.auth.defaultUserRole }}"
+        {{- if .Values.app.auth.pendingUserOverlayTitle }}
+        - name: PENDING_USER_OVERLAY_TITLE
+          value: {{ .Values.app.auth.pendingUserOverlayTitle | quote }}
+        {{- end }}
+        {{- if .Values.app.auth.pendingUserOverlayContent }}
+        - name: PENDING_USER_OVERLAY_CONTENT
+          value: {{ .Values.app.auth.pendingUserOverlayContent | quote }}
+        {{- end }}
         - name: ENABLE_ADMIN_CHAT_ACCESS
           value: "{{ .Values.app.auth.enableAdminChatAccess }}"
         - name: USER_PERMISSIONS_CHAT_CONTROLS
