@@ -23,6 +23,13 @@ app:
   enableOrjson: "false"
 
   # Runtime safety & abuse guardrails (override permissive v0.13-v0.14+ upstream defaults)
+  # Hard kill-switch: disable custom Python workspace tools (POST /api/v1/tools/create executes
+  # user-supplied Python server-side on import). Env-only (cannot be overridden by persistent DB
+  # config). Leaves admin-only Functions (filters/toggles) and MCP Tool Servers intact.
+  enableTools: "false"
+  # Defense-in-depth: if workspace tools are ever re-enabled, force sandboxed execution (pydantic_monty)
+  enableToolSandbox: "true"
+  toolSandboxEngine: "monty"
   # Disable unused unauthenticated /api/v1/automations/hooks/{id}/{token} webhook surface (v0.14.0+)
   enableAutomationWebhooks: "false"
   # Keep pre-v0.13.0 tool-call loop cap instead of the new 1024-round default
@@ -158,6 +165,10 @@ app:
     defaultUserRole: "user"
     enableAdminChatAccess: "false"
     userPermissionsChatControls: "false"
+    userPermissionsWorkspaceToolsAccess: "false"
+    userPermissionsWorkspaceToolsImport: "false"
+    userPermissionsWorkspaceToolsAllowSharing: "false"
+    userPermissionsWorkspaceToolsAllowPublicSharing: "false"
   
   # Web Search configuration
   webSearch:

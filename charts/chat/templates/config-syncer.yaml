@@ -63,6 +63,12 @@ spec:
           value: {{ if and (hasKey (index .Values "open-webui") "app") (hasKey (index .Values "open-webui").app "defaultModels") (index .Values "open-webui").app.defaultModels }}{{ (index .Values "open-webui").app.defaultModels | quote }}{{ else }}"swiss-ai/apertus-v1.5-70b"{{ end }}
         - name: TIKA_SERVER_VERSION
           value: {{ if and (hasKey (index .Values "open-webui") "app") (hasKey (index .Values "open-webui").app "contentExtraction") (index .Values "open-webui").app.contentExtraction.tikaServerVersion }}{{ (index .Values "open-webui").app.contentExtraction.tikaServerVersion | quote }}{{ else }}"4"{{ end }}
+        - name: ENFORCE_WORKSPACE_TOOLS_DISABLED
+          value: {{ if and (hasKey (index .Values "open-webui") "app") (hasKey (index .Values "open-webui").app "auth") (hasKey (index .Values "open-webui").app.auth "userPermissionsWorkspaceToolsAccess") }}{{ ternary "false" "true" (eq (toString (index .Values "open-webui").app.auth.userPermissionsWorkspaceToolsAccess) "true") | quote }}{{ else }}"true"{{ end }}
+        - name: ENABLE_TOOL_SANDBOX
+          value: {{ if and (hasKey (index .Values "open-webui") "app") (hasKey (index .Values "open-webui").app "enableToolSandbox") }}{{ (index .Values "open-webui").app.enableToolSandbox | toString | quote }}{{ else }}"true"{{ end }}
+        - name: TOOL_SANDBOX_ENGINE
+          value: {{ if and (hasKey (index .Values "open-webui") "app") (index .Values "open-webui").app.toolSandboxEngine }}{{ (index .Values "open-webui").app.toolSandboxEngine | toString | quote }}{{ else }}"monty"{{ end }}
         - name: MODELS_CONFIG_FILE
           value: "/config/models.yaml"
         {{- if and .Values.helperJobs .Values.helperJobs.otel .Values.helperJobs.otel.enabled }}

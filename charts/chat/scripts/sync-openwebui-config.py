@@ -122,6 +122,86 @@ def wait_for_database_and_tables(db_url, timeout=180):
         time.sleep(3)
     raise TimeoutError(f"Timed out waiting for database and tables to be ready after {timeout}s: {last_err}")
 
+def _strip_workspace_tool_permissions(perms):
+    """Return (updated_perms, changed) with arbitrary-Python tool creation/sharing disabled."""
+    if not isinstance(perms, dict):
+        perms = {}
+    else:
+        perms = json.loads(json.dumps(perms))
+    changed = False
+
+    workspace = perms.get("workspace")
+    if not isinstance(workspace, dict):
+        workspace = {}
+        perms["workspace"] = workspace
+        changed = True
+    for field in ("tools", "tools_import"):
+        if workspace.get(field) is not False:
+            workspace[field] = False
+            changed = True
+
+    sharing = perms.get("sharing")
+    if not isinstance(sharing, dict):
+        sharing = {}
+        perms["sharing"] = sharing
+        changed = True
+    for field in ("tools", "public_tools"):
+        if sharing.get(field) is not False:
+            sharing[field] = False
+            changed = True
+
+    return perms, changed
+
+
+def _enforce_workspace_tools_disabled(cur, now):
+    """Declaratively revoke non-admin workspace.tools permissions from persisted DB config and groups."""
+    if not hasattr(cur, "fetchone"):
+        return
+
+    cur.execute("SELECT value FROM config WHERE key = %s", ("user.permissions",))
+    row = cur.fetchone()
+    existing_perms = row[0] if row else None
+    if isinstance(existing_perms, str):
+        existing_perms = json.loads(existing_perms)
+
+    updated_perms, changed = _strip_workspace_tool_permissions(existing_perms)
+    if changed or row is None:
+        cur.execute("""
+            INSERT INTO config (key, value, updated_at)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (key) DO UPDATE
+            SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
+        """, ("user.permissions", Json(updated_perms), now))
+        print("Hardened config['user.permissions']: disabled workspace.tools, workspace.tools_import, sharing.tools, and sharing.public_tools.")
+
+    if not hasattr(cur, "fetchall"):
+        return
+
+    cur.execute("SELECT to_regclass('public.\"group\"') IS NOT NULL")
+    has_group_table = cur.fetchone()
+    if not has_group_table or not has_group_table[0]:
+        return
+
+    cur.execute('SELECT id, name, permissions FROM "group" WHERE permissions IS NOT NULL')
+    group_rows = cur.fetchall()
+    updated_groups = 0
+    for gid, gname, gperms in group_rows:
+        if isinstance(gperms, str):
+            gperms = json.loads(gperms)
+        if not isinstance(gperms, dict):
+            continue
+        new_gperms, gchanged = _strip_workspace_tool_permissions(gperms)
+        if gchanged:
+            cur.execute(
+                'UPDATE "group" SET permissions = %s, updated_at = %s WHERE id = %s',
+                (Json(new_gperms), now, gid),
+            )
+            updated_groups += 1
+            print(f"Hardened group '{gname}' ({gid}): disabled workspace.tools/tools_import/sharing.tools.")
+    if updated_groups:
+        print(f"Hardened {updated_groups} group permission record(s) in database.")
+
+
 def sync_config():
     db_url = os.environ.get("DATABASE_URL")
     if not db_url:
@@ -134,6 +214,9 @@ def sync_config():
     tika_server_version = str(os.environ.get("TIKA_SERVER_VERSION", "4"))
     reranker_url = os.environ.get("RAG_EXTERNAL_RERANKER_URL") or f"{litellm_endpoint.rstrip('/')}/rerank"
     config_file = os.environ.get("MODELS_CONFIG_FILE", "/config/models.yaml")
+    enforce_workspace_tools_disabled = os.environ.get("ENFORCE_WORKSPACE_TOOLS_DISABLED", "true").lower() == "true"
+    enable_tool_sandbox = os.environ.get("ENABLE_TOOL_SANDBOX", "true").lower() == "true"
+    tool_sandbox_engine = os.environ.get("TOOL_SANDBOX_ENGINE", "monty").strip() or "monty"
 
     conn = wait_for_database_and_tables(db_url)
     cur = conn.cursor()
@@ -173,6 +256,8 @@ def sync_config():
         "rag.tika_server_version": tika_server_version,
         "ui.default_models": default_model,
         "ui.default_pinned_models": default_model,
+        "tools.sandbox.enable": enable_tool_sandbox,
+        "tools.sandbox.engine": tool_sandbox_engine,
     }
     if uses_system_model_keys:
         config_updates["system_model.default"] = default_model
@@ -194,6 +279,9 @@ def sync_config():
             ON CONFLICT (key) DO UPDATE
             SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
         """, (key, Json(val), now))
+
+    if enforce_workspace_tools_disabled:
+        _enforce_workspace_tools_disabled(cur, now)
 
     # 2. Synchronize models table with declarative model definitions
     if os.path.exists(config_file):
