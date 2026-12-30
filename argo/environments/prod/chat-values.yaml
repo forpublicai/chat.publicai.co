@@ -17,10 +17,16 @@ open-webui:
         endpointUrl: "https://s3.eu-central-2.amazonaws.com"
     # Zero-downtime RollingUpdate (maxUnavailable: 0, maxSurge: 1) paired with a
     # pre-Deployment Argo CD Sync hook Job (openwebui-db-migrations, sync-wave: "-2").
-    # Long backward-compatible migrations run to completion before Wave 0 touches
-    # Deployment/openwebui, so serving replicas are never removed during migrations.
-    # For rare destructive/schema-breaking upstream upgrades, only opt into Recreate
-    # temporarily for that single release and restore RollingUpdate immediately after.
+    # Backward-compatible migrations run to completion before Wave 0 touches
+    # Deployment/openwebui, so serving replicas stay live throughout the migration.
+    # IMPORTANT: Because the Sync Job runs at wave -2 while old pods are still serving,
+    # always audit upstream Alembic migrations for backward compatibility first.
+    # For schema-breaking / destructive upgrades where old pods cannot serve against
+    # the new schema (e.g., column drops/renames, in-place credential hashing, chat
+    # rewrites), do NOT combine Recreate with job.enabled=true (enforced via Helm fail);
+    # instead set migrations.job.enabled=false, migrations.initContainer.enabled=true,
+    # strategy.type=Recreate, and raise progressDeadlineSeconds (e.g. 7200) for that
+    # single release, then revert to Job + RollingUpdate + progressDeadlineSeconds=600.
     strategy:
       type: RollingUpdate
       rollingUpdate:
@@ -30,8 +36,8 @@ open-webui:
       lockWaitTimeoutSeconds: 300
       job:
         enabled: true
-        # Allow up to 60 min for heavy production table backfills without blocking Deployment rollout
-        activeDeadlineSeconds: 3600
+        # Allow up to 2h (~3x headroom over the measured 39m12s v0.14.3 backfill across 160.5k chats)
+        activeDeadlineSeconds: 7200
       initContainer:
         enabled: false
     progressDeadlineSeconds: 600

@@ -35,9 +35,12 @@ app:
     maxOutput: "30000"
 
   # Serialized, lock-bounded, observable PostgreSQL Alembic migrations.
-  # By default, migrations execute in an Argo CD Sync hook Job (sync-wave: "-2")
-  # BEFORE Wave 0 Deployment rollout so long migrations never terminate serving
+  # Default (backward-compatible migrations): Argo CD Sync hook Job (sync-wave: "-2")
+  # runs BEFORE Wave 0 Deployment rollout so long migrations never terminate serving
   # replicas and HPA scale-outs/restarts never contend on the advisory lock.
+  # Breaking-schema escape hatch: set job.enabled=false, initContainer.enabled=true,
+  # and strategy.type=Recreate (Helm enforces a fail guard if Recreate is combined
+  # with job.enabled=true), then restore Job + RollingUpdate after rollout.
   migrations:
     lockKey: "7482910451928374"
     # Bound pg_try_advisory_lock wait so a waiting job/replica can never hang forever

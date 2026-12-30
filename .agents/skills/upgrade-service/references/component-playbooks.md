@@ -15,16 +15,25 @@ Detailed per-service checklists, version-pin locations, known gotchas, and ready
   4. `charts/chat/charts/open-webui/Chart.yaml` (`appVersion`)
   5. `charts/chat/templates/config-syncer.yaml` (fallback image tag in the `else` branch)
 - **Database & migrations:**
-  - Runs **Alembic + Peewee migrations automatically on container startup** against the `openwebui` DB in Aurora PostgreSQL 16.
-  - Because prod runs multiple replicas with `RollingUpdate` (`maxUnavailable: 0, maxSurge: 1`), check whether new migrations are backward-compatible with currently running old pods and whether startup probe headroom (`initialDelaySeconds: 30` readiness / `60` liveness, `progressDeadlineSeconds: 300`) is sufficient for slow migrations.
+  - Runs **Alembic migrations** via `/migrations/run-db-migrations.py` against the `openwebui` DB in Aurora PostgreSQL 16 (with `ENABLE_DB_MIGRATIONS=false` on the main app container so app pods never race on Alembic DDL/backfills).
+  - **Default mode (backward-compatible / additive upgrades):** Pre-Deployment Argo CD Sync hook Job (`openwebui-db-migrations`, `sync-wave: "-2"`, `migrations.job.enabled: true`, `migrations.initContainer.enabled: false`) paired with `strategy.type: RollingUpdate` (`maxUnavailable: 0, maxSurge: 1`). Uses a lock-bounded `pg_try_advisory_lock` loop (`lockWaitTimeoutSeconds: 300`, 30s lock-holder heartbeat), `activeDeadlineSeconds: 7200` in prod (`1800` in staging), structured JSON summary logs, and OTLP traces/metrics to ClickStack (`ServiceName:openwebui-db-migrations`, `helper_job_last_run_status`, `openwebui_db_migration_duration_seconds`, `openwebui_db_migration_lock_wait_seconds`). Serving replicas stay live while the Job completes before Wave 0 touches the Deployment.
+  - **Mandatory backward-compatibility audit BEFORE relying on Job mode:** Because the Sync Job runs at wave `-2` while existing pods continue serving traffic, you **must** inspect every upstream Alembic migration between `current` and `target` first. Only use Job mode + `RollingUpdate` when all migrations are backward-compatible with the currently running Open WebUI version.
+  - **Breaking-upgrade escape hatch (2-step Recreate → Restore):** If any upstream migration drops/renames columns, hashes credentials in place, or rewrites `chat`/`api_key`/`user` rows incompatibly with old pods:
+    1. Check live prod table sizes (`pg_stat_user_tables` — e.g., `chat` is 14+ GB / 160k+ rows, `document_chunk` is 22+ GB) to estimate real prod duration instead of relying on staging timing.
+    2. **Upgrade PR:** Set `migrations.job.enabled: false`, `migrations.initContainer.enabled: true`, `strategy.type: Recreate`, raise `progressDeadlineSeconds` (e.g., `7200`), and take a manual Aurora snapshot before merging. *(Note: Helm enforces a template `fail` if `strategy.type: Recreate` is combined with `migrations.job.enabled: true` so the wave `-2` Job can never mutate the schema before `Recreate` stops old pods.)*
+    3. **Post-upgrade restore PR:** Immediately after prod is `Synced` + `Healthy`, revert to `migrations.job.enabled: true`, `migrations.initContainer.enabled: false`, `strategy.type: RollingUpdate` (`maxUnavailable: 0, maxSurge: 1`), and `progressDeadlineSeconds: 600`.
+  - Keep `startupProbe` (`/health`, >= 180s boot budget), `readinessProbe` (`/ready`), `livenessProbe` (`/health`), `PodDisruptionBudget` (`minAvailable: 1`), and `clickhouse-server` + Lago anti-affinity intact in both staging and prod.
 - **Custom glue & hardening to re-verify on every upgrade:**
   1. **`charts/chat/scripts/sync-openwebui-config.py`** (runs as Argo `PostSync` hook Job `chat-config-syncer`):
      - Directly reads/writes PostgreSQL tables: `public.config`, `public.model`, `public.access_grant`, `public."user"`.
      - Invalidates Redis keys matching `{open-webui}:*models*`.
-     - **Check upstream migrations** for any column renames, NOT NULL additions, JSON format changes in `config`/`model`, or `access_grant` schema changes!
-  2. **Models declarative schema (`charts/chat/models.yaml`)**: Confirm capability flags (`capabilities`, `builtinTools`, `filterIds`) and `visibility` still match Open WebUI's model schema.
-  3. **Security & regression guardrails:**
-     - Check newly added features/endpoints enabled by default (past examples: disabling `orjson` codec when incompatible, blocking public channel webhooks at ALB in `charts/ingress/`).
+     - **Check upstream migrations & `config.py`** for any column renames, NOT NULL additions, JSON format changes in `config`/`model`, renamed `config` key prefixes (e.g., `task.model.*` → `system_model.*` in v0.14), or `access_grant` schema changes.
+  2. **Models declarative schema (`charts/chat/models.yaml`) & custom DB functions:**
+     - Confirm capability flags (`file_context: true`, `capabilities`, `builtinTools`, `filterIds`) and `visibility` still match Open WebUI's model schema.
+     - Audit active rows in prod's `public.function` table (e.g., `sponsor_attribution_filter`, `data_flywheel_v2`, `schwizerdütsch_toggle`, `singlish_toggle`) against upstream plugin/hook API changes (such as `async def` requirements).
+  3. **Long-term stability & security guardrails:**
+     - Keep `STORAGE_LOCAL_CACHE="false"` when `STORAGE_PROVIDER=s3` so long-lived pods do not accumulate unbounded files in `/app/backend/data/uploads` on ephemeral disk.
+     - Audit newly enabled default features/endpoints on every upgrade (past examples: disabling `orjson`, blocking `/api/v1/channels/webhooks` at ALB, setting `ENABLE_AUTOMATION_WEBHOOKS="false"`, and capping `CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS` / `SUBAGENTS_MAX_*`).
      - Run `python3 -m unittest discover -s charts/chat/tests -v` and `charts/ingress/tests`.
   4. **Companion services & integrations:**
      - Auth0 / OIDC login & signout redirect (`OAUTH_*`, `signoutRedirectUrl`).
@@ -34,7 +43,7 @@ Detailed per-service checklists, version-pin locations, known gotchas, and ready
 - **Staging smoke tests (`https://chat.ai-staging.chat`):**
   - Sign in via Auth0/OIDC; verify model list matches `charts/chat/models.yaml` (and private RAG models stay hidden).
   - Send a streaming chat message; test web search (SearXNG) and file upload (S3 + Tika + RAG).
-  - Confirm `chat-config-syncer` Job completed cleanly (`kubectl logs job/chat-config-syncer -n chat`).
+  - Confirm `openwebui-db-migrations` Job (or `db-migrations` initContainer in `Recreate` mode) and `chat-config-syncer` Job completed cleanly (`kubectl logs job/openwebui-db-migrations -n chat`, `kubectl logs job/chat-config-syncer -n chat`) and emitted OTel traces/metrics to ClickStack.
 
 ---
 

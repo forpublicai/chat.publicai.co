@@ -129,9 +129,9 @@ class TestOpenWebUIV014Upgrade(unittest.TestCase):
         self.assertIsNotNone(mig_job)
         self.assertIsNotNone(hpa)
 
-        # Deployment keeps a crisp rollout deadline while the migration Job gets >= 60 min for heavy backfills
+        # Deployment keeps a crisp rollout deadline while the migration Job gets >= 2h (~3x headroom over 39m12s prod backfill)
         self.assertEqual(deploy["spec"].get("progressDeadlineSeconds"), 600)
-        self.assertGreaterEqual(mig_job["spec"].get("activeDeadlineSeconds", 0), 3600)
+        self.assertGreaterEqual(mig_job["spec"].get("activeDeadlineSeconds", 0), 7200)
         # HPA owns replica count in prod
         self.assertNotIn("replicas", deploy["spec"])
         self.assertEqual(hpa["spec"]["minReplicas"], 2)

@@ -192,6 +192,81 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
         self.assertEqual(pod_spec.get("initContainers", []), [])
         self.assertNotIn("ENABLE_DB_MIGRATIONS", env_map(pod_spec["containers"][0]))
 
+    def test_recreate_with_migration_job_fails_helm_render(self):
+        for env_file in self.ENV_FILES:
+            for init_flag in ("false", "true"):
+                with self.subTest(env=env_file, initContainer=init_flag):
+                    cmd = [
+                        "helm",
+                        "template",
+                        "chat",
+                        str(CHAT_CHART),
+                        "-f",
+                        str(CHAT_CHART / "values.yaml"),
+                        "-f",
+                        str(REPO_ROOT / env_file),
+                        "--set",
+                        "open-webui.app.strategy.type=Recreate",
+                        "--set",
+                        "open-webui.app.migrations.job.enabled=true",
+                        "--set",
+                        f"open-webui.app.migrations.initContainer.enabled={init_flag}",
+                    ]
+                    res = subprocess.run(cmd, capture_output=True, text=True)
+                    self.assertNotEqual(res.returncode, 0)
+                    self.assertIn("strategy.type=Recreate", res.stderr)
+                    self.assertIn("migrations.job.enabled=false", res.stderr)
+                    self.assertIn("migrations.initContainer.enabled=true", res.stderr)
+
+    def test_breaking_upgrade_escape_hatch_recreate_with_init_container_renders(self):
+        docs = render_chat_chart(
+            "argo/environments/prod/chat-values.yaml",
+            extra_args=[
+                "--set",
+                "open-webui.app.strategy.type=Recreate",
+                "--set",
+                "open-webui.app.migrations.job.enabled=false",
+                "--set",
+                "open-webui.app.migrations.initContainer.enabled=true",
+                "--set",
+                "open-webui.app.progressDeadlineSeconds=7200",
+            ],
+        )
+        self.assertIsNone(find_resource(docs, "Job", "openwebui-db-migrations"))
+        self.assertIsNotNone(find_resource(docs, "ConfigMap", "openwebui-db-migrations"))
+        deploy = find_resource(docs, "Deployment", "openwebui")
+        self.assertIsNotNone(deploy)
+        self.assertEqual(deploy["spec"]["strategy"], {"type": "Recreate"})
+        self.assertEqual(deploy["spec"]["progressDeadlineSeconds"], 7200)
+        pod_spec = deploy["spec"]["template"]["spec"]
+        inits = pod_spec.get("initContainers", [])
+        self.assertEqual(len(inits), 1)
+        self.assertEqual(inits[0]["name"], "db-migrations")
+        self.assertEqual(env_map(inits[0]).get("MIGRATION_RUNNER_MODE"), "init_container")
+        self.assertEqual(
+            env_map(pod_spec["containers"][0]).get("ENABLE_DB_MIGRATIONS"), "false"
+        )
+
+    def test_upgrade_service_skills_in_sync_and_document_job_vs_recreate_escape_hatch(self):
+        for rel in (
+            "SKILL.md",
+            "references/component-playbooks.md",
+        ):
+            with self.subTest(file=rel):
+                agents_doc = (
+                    REPO_ROOT / ".agents" / "skills" / "upgrade-service" / rel
+                ).read_text(encoding="utf-8")
+                claude_doc = (
+                    REPO_ROOT / ".claude" / "skills" / "upgrade-service" / rel
+                ).read_text(encoding="utf-8")
+                self.assertEqual(agents_doc, claude_doc)
+                self.assertNotIn("Alembic/Peewee on boot", agents_doc)
+                self.assertNotIn("automatically on container startup", agents_doc)
+                self.assertIn("openwebui-db-migrations", agents_doc)
+                self.assertIn("migrations.job.enabled: false", agents_doc)
+                self.assertIn("migrations.initContainer.enabled: true", agents_doc)
+                self.assertIn("strategy.type: Recreate", agents_doc)
+
     def test_clickstack_dashboards_include_openwebui_db_migrations_traces(self):
         for rel in (
             "argo/environments/prod/clickstack-values.yaml",
@@ -200,6 +275,7 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
             with self.subTest(values=rel):
                 content = (REPO_ROOT / rel).read_text(encoding="utf-8")
                 self.assertIn("ServiceName:openwebui-db-migrations", content)
+                self.assertIn("openwebui-db-migrations", content)
 
 
 class TestRunDbMigrationsBehavior(unittest.TestCase):
@@ -290,6 +366,8 @@ class TestRunDbMigrationsBehavior(unittest.TestCase):
 
             def execute(self, sql, params=None):
                 self._last_sql = sql
+                if "pg_locks" in sql:
+                    state["holder_query"] = (sql, params)
                 if "pg_advisory_unlock" in sql and params:
                     state["unlocked_keys"].append(params[0])
 
@@ -463,6 +541,11 @@ class TestRunDbMigrationsBehavior(unittest.TestCase):
         self.assertIn("Still waiting for PostgreSQL advisory lock", output)
         self.assertIn("holder_pid=4242", output)
         self.assertIn("owui-mig:openwebui-db-migrations-abcde", output)
+        holder_sql, holder_params = state["holder_query"]
+        self.assertIn("l.classid::text = %s", holder_sql)
+        self.assertIn("l.objid::text = %s", holder_sql)
+        self.assertNotIn("::oid", holder_sql.split("WHERE", 1)[1])
+        self.assertEqual(holder_params, ("1742250", "3680472374"))
 
     def test_lock_wait_timeout_fails_fast_without_hanging_or_spurious_unlock(self):
         fake_psycopg2, state = self._make_fake_psycopg2(

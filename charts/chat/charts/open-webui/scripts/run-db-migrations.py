@@ -67,8 +67,10 @@ def build_db_url(raw_url: str) -> str:
 def describe_lock_holder(cur: Any, lock_key: int) -> str:
     """Best-effort lookup of the PostgreSQL backend holding a 64-bit advisory lock."""
     try:
-        classid = (lock_key >> 32) & 0xFFFFFFFF
-        objid = lock_key & 0xFFFFFFFF
+        # Compare unsigned 32-bit classid/objid as text so objid > 2^31-1 never
+        # triggers PostgreSQL's "cannot cast type bigint to oid" error.
+        classid = str((lock_key >> 32) & 0xFFFFFFFF)
+        objid = str(lock_key & 0xFFFFFFFF)
         cur.execute(
             """
             SELECT l.pid,
@@ -81,8 +83,8 @@ def describe_lock_holder(cur: Any, lock_key: int) -> str:
               AND l.objsubid = 1
               AND l.granted = true
               AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-              AND l.classid = %s::oid
-              AND l.objid = %s::oid
+              AND l.classid::text = %s
+              AND l.objid::text = %s
             LIMIT 1
             """,
             (classid, objid),

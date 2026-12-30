@@ -5420,7 +5420,7 @@ additionalManifests:
                 "argocd",
                 "gitops"
               ],
-              "note": "An Argo CD Application is Degraded or a post-upgrade helper Job (lago-catalog-syncer / openwebui-config-syncer) failed its last run.",
+              "note": "An Argo CD Application is Degraded or a pre/post-upgrade helper Job (lago-catalog-syncer / openwebui-config-syncer / openwebui-db-migrations) failed its last run.",
               "kind": "sql_number",
               "sqlTemplate": "SELECT toFloat64( countIf(m_name = 'helper_job_last_run_status' AND latest_v < 1) + countIf(m_name = 'argocd_app_info' AND health = 'Degraded' AND latest_v >= 1) ) AS value FROM ( SELECT MetricName AS m_name, Attributes['job'] AS job_name, Attributes['name'] AS app_name, Attributes['health_status'] AS health, argMax(Value, TimeUnix) AS latest_v FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName IN ('helper_job_last_run_status', 'argocd_app_info') GROUP BY m_name, job_name, app_name, health )"
             },

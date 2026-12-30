@@ -1,7 +1,11 @@
+{{- $strategyType := dig "strategy" "type" "RollingUpdate" .Values.app }}
 {{- $migrations := .Values.app.migrations | default dict }}
 {{- $jobCfg := $migrations.job | default dict }}
 {{- $initCfg := $migrations.initContainer | default dict }}
 {{- if ($jobCfg.enabled | default false) }}
+{{- if eq $strategyType "Recreate" }}
+{{- fail "Invalid OpenWebUI migration config: app.strategy.type=Recreate cannot be combined with app.migrations.job.enabled=true because the Sync hook Job (sync-wave: -2) executes before Recreate terminates old pods. For schema-breaking upgrades, set app.migrations.job.enabled=false, app.migrations.initContainer.enabled=true, and app.strategy.type=Recreate (plus elevated progressDeadlineSeconds), then revert to Job + RollingUpdate after rollout." }}
+{{- end }}
 {{- $lockKey := $initCfg.lockKey | default ($migrations.lockKey | default "7482910451928374") }}
 {{- $otelCfg := $migrations.otel | default dict }}
 {{- $otelEnabled := and .Values.app.otel .Values.app.otel.enabled }}

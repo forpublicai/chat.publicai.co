@@ -1,3 +1,10 @@
+{{- $strategyType := dig "strategy" "type" "RollingUpdate" .Values.app }}
+{{- $migrations := .Values.app.migrations | default dict }}
+{{- $migrationJob := dig "job" "enabled" false $migrations }}
+{{- $migrationInit := dig "initContainer" "enabled" false $migrations }}
+{{- if and (eq $strategyType "Recreate") $migrationJob }}
+{{- fail "Invalid OpenWebUI migration config: app.strategy.type=Recreate cannot be combined with app.migrations.job.enabled=true because the Sync hook Job (sync-wave: -2) executes before Recreate terminates old pods. For schema-breaking upgrades, set app.migrations.job.enabled=false, app.migrations.initContainer.enabled=true, and app.strategy.type=Recreate (plus elevated progressDeadlineSeconds), then revert to Job + RollingUpdate after rollout." }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -8,8 +15,8 @@ spec:
   replicas: {{ .Values.app.replicas }}
   {{- end }}
   strategy:
-    type: {{ .Values.app.strategy.type | default "RollingUpdate" }}
-    {{- if eq (.Values.app.strategy.type | default "RollingUpdate") "RollingUpdate" }}
+    type: {{ $strategyType }}
+    {{- if eq $strategyType "RollingUpdate" }}
     rollingUpdate:
       maxUnavailable: {{ .Values.app.strategy.rollingUpdate.maxUnavailable | default 0 }}
       maxSurge: {{ .Values.app.strategy.rollingUpdate.maxSurge | default 1 }}
@@ -19,9 +26,6 @@ spec:
   selector:
     matchLabels:
       app: {{ .Values.app.name }}
-  {{- $migrations := .Values.app.migrations | default dict }}
-  {{- $migrationJob := dig "job" "enabled" false $migrations }}
-  {{- $migrationInit := dig "initContainer" "enabled" false $migrations }}
   {{- $migrationManaged := or $migrationJob $migrationInit }}
   {{- $lockKey := dig "initContainer" "lockKey" ($migrations.lockKey | default "7482910451928374") $migrations }}
   {{- $otelCfg := $migrations.otel | default dict }}
