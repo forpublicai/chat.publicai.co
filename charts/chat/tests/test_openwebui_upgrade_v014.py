@@ -59,7 +59,7 @@ class TestOpenWebUIV014Upgrade(unittest.TestCase):
         "argo/environments/prod/chat-values.yaml",
     ]
 
-    def test_both_staging_and_prod_target_v0143_with_recreate_and_advisory_locked_migrations(self):
+    def test_both_staging_and_prod_target_v0143_with_rolling_update_and_advisory_locked_migrations(self):
         for env_file in self.ENV_FILES:
             with self.subTest(env=env_file):
                 docs = render_chat_chart(env_file)
@@ -79,7 +79,10 @@ class TestOpenWebUIV014Upgrade(unittest.TestCase):
                     syncer["spec"]["template"]["spec"]["containers"][0]["image"],
                     "ghcr.io/open-webui/open-webui:v0.14.3",
                 )
-                self.assertEqual(deploy["spec"]["strategy"], {"type": "Recreate"})
+                self.assertEqual(
+                    deploy["spec"]["strategy"],
+                    {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}},
+                )
 
                 pod_spec = deploy["spec"]["template"]["spec"]
                 init_containers = pod_spec.get("initContainers", [])
@@ -110,8 +113,8 @@ class TestOpenWebUIV014Upgrade(unittest.TestCase):
         self.assertIsNotNone(deploy)
         self.assertIsNotNone(hpa)
 
-        # Prod has ~14 GB / 160k+ chats; allow >= 60 min for one-time chat_message backfill
-        self.assertGreaterEqual(deploy["spec"].get("progressDeadlineSeconds", 0), 3600)
+        # Steady-state progressDeadlineSeconds restored to 600s after v0.14.3 migration
+        self.assertEqual(deploy["spec"].get("progressDeadlineSeconds"), 600)
         # HPA owns replica count in prod
         self.assertNotIn("replicas", deploy["spec"])
         self.assertEqual(hpa["spec"]["minReplicas"], 2)
