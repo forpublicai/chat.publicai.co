@@ -34,28 +34,27 @@ Existing users already in Open WebUI (`role = 'user'` or `'admin'`) are **not** 
 
 ### 4. Configure AWS End User Messaging SMS
 * **Sandbox testing (staging):** In AWS Console → **AWS End User Messaging** (`us-east-1` for staging, `eu-central-2` for prod) → **Sandbox**, add your test mobile numbers as verified destination numbers.
-* **Production launch:**
-  1. Request **Production access** (exit SMS Sandbox) via AWS Support / End User Messaging console.
-  2. Set a **Monthly SMS Spend Limit** (e.g., `$100`–`$200` initial cap) and enable **AWS SMS Protect** (Protect Configuration) to block SMS pumping / high-risk countries.
-  3. Register your **Origination Identity** (e.g., Alphanumeric Sender ID `PublicAI` for Europe/UK, and/or US 10DLC / Toll-Free number if supporting US users). Record its ARN or Sender ID string for `SMS_ORIGINATION_IDENTITY`.
+* **Production (`eu-central-2`, account `901779868336`) — already provisioned via CLI:**
+  * Account-default Protect Configuration: `protect-ddc818c8eaca4cdeb929500c7df76e0c` (41 target countries `ALLOW`, 204 countries `BLOCK`).
+  * Origination Pool: `arn:aws:sms-voice:eu-central-2:901779868336:pool/pool-1943c74ed0454b6997d356e53093c90d` (pre-wired as `SMS_ORIGINATION_IDENTITY` in `terraform_publicai/22-phone-verify.tf`), combining `PUBLICAI` Alphanumeric Sender IDs across Europe/APAC and US/Canada Toll-Free number `+18669182193` (`phone-160a7b57975c47cbbe7ea64c69f44403`).
+  * Pending AWS Console approvals:
+    1. Exit SMS Sandbox + \$100/mo spend limit on AWS Support Case `179865878200981`.
+    2. Submit one-time `US_TOLL_FREE_REGISTRATION` for `+18669182193` (required by US carriers before US/Canada SMS flows).
 
 ### 5. Populate AWS Secrets Manager
-Update `staging/aichat/phone-verify/manual-secrets` (`us-east-1`) and `prod/publicai/phone-verify/manual-secrets` (`eu-central-2`) with real values:
+Update `staging/aichat/phone-verify/manual-secrets` (`us-east-1`) and `prod/publicai/phone-verify/manual-secrets` (`eu-central-2`) with real values (`SMS_ORIGINATION_IDENTITY` is already pre-populated with the prod Pool ARN in Terraform):
 ```json
 {
   "TURNSTILE_SITE_KEY": "<cloudflare-turnstile-site-key>",
   "TURNSTILE_SECRET_KEY": "<cloudflare-turnstile-secret-key>",
   "PHONE_HASH_PEPPER": "<openssl rand -hex 32>",
   "SESSION_SECRET": "<openssl rand -hex 32>",
-  "SMS_ORIGINATION_IDENTITY": "<origination-arn-or-sender-id>"
+  "SMS_ORIGINATION_IDENTITY": "arn:aws:sms-voice:eu-central-2:901779868336:pool/pool-1943c74ed0454b6997d356e53093c90d"
 }
 ```
-*(Leave `SMS_ORIGINATION_IDENTITY` as `placeholder-replace-in-console` or blank only while using a default pool/sandbox without an explicit identity.)*
 
-### 6. Add Prod Cognito Callback URL
-Because the production Cognito User Pool Client (`4c3er1ug19vpu5vdufaqsntqdc` in `eu-central-2_Q868jeWwT`) is referenced as a data source in Terraform, add the verify callback URL once in AWS Cognito Console → **App clients** → `publicai-app` → **Login pages**:
-* **Allowed callback URLs:** add `https://verify.publicai.co/auth/callback`
-* **Allowed sign-out URLs:** add `https://verify.publicai.co/`
+### 6. Prod Cognito Callback URL (Already Completed)
+`https://verify.publicai.co/auth/callback` (Allowed Callback URL) and `https://verify.publicai.co/` (Allowed Sign-out URL) have already been added to Cognito App Client `publicai-app` (`4c3er1ug19vpu5vdufaqsntqdc`) in `eu-central-2_Q868jeWwT`.
 
 ### 7. Add DNS Record & Enable in Argo CD
 1. Point `verify.ai-staging.chat` (staging) / `verify.publicai.co` (prod) to the `public-group` ALB (proxied through Cloudflare in prod, matching `chat.publicai.co`).

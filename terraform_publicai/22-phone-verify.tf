@@ -70,7 +70,7 @@ resource "aws_secretsmanager_secret_version" "phone_verify_manual" {
     TURNSTILE_SECRET_KEY     = "placeholder-replace-in-console"
     PHONE_HASH_PEPPER        = "placeholder-replace-in-console"
     SESSION_SECRET           = "placeholder-replace-in-console"
-    SMS_ORIGINATION_IDENTITY = "placeholder-replace-in-console"
+    SMS_ORIGINATION_IDENTITY = "arn:aws:sms-voice:eu-central-2:901779868336:pool/pool-1943c74ed0454b6997d356e53093c90d"
   })
 
   lifecycle {
