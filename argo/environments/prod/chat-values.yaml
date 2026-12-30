@@ -42,9 +42,14 @@ open-webui:
         periodSeconds: 15
         timeoutSeconds: 5
         failureThreshold: 5
+    # Reserve 4Gi memory (1.5x limit:request ratio to the 6Gi cgroup cap) so EKS Auto Mode
+    # always places OpenWebUI on >=8GiB nodes (e.g., m6i.large / m6i.xlarge / r5.large)
+    # rather than 4GiB c7i-flex.large nodes (~3.01GiB allocatable < 6GiB limit, which caused
+    # kubelet memory eviction at 2.67GiB before cgroup OOM containment) and cannot pack
+    # OpenWebUI's unreserved burst onto 95%-full shared control-plane/monitoring m6i.large nodes.
     resources:
       requests:
-        memory: "2Gi"
+        memory: "4Gi"
         cpu: "250m"
       limits:
         memory: "6Gi"
@@ -89,6 +94,52 @@ open-webui:
                 app.kubernetes.io/name: clickhouse-server
             namespaces:
               - clickstack
+            topologyKey: kubernetes.io/hostname
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: prometheus
+                app.kubernetes.io/component: server
+            namespaces:
+              - monitoring
+            topologyKey: kubernetes.io/hostname
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: loki
+                app.kubernetes.io/component: single-binary
+            namespaces:
+              - monitoring
+            topologyKey: kubernetes.io/hostname
+        - weight: 80
+          podAffinityTerm:
+            labelSelector:
+              matchExpressions:
+                - key: app.kubernetes.io/name
+                  operator: In
+                  values:
+                    - argocd-application-controller
+                    - argocd-server
+            namespaces:
+              - argocd
+            topologyKey: kubernetes.io/hostname
+        - weight: 80
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app: litellm
+            namespaces:
+              - platform
+            topologyKey: kubernetes.io/hostname
+        - weight: 60
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app: tika
+            namespaces:
+              - chat
             topologyKey: kubernetes.io/hostname
   podDisruptionBudget:
     enabled: true

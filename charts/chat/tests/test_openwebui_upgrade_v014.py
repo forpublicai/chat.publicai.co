@@ -122,7 +122,7 @@ class TestOpenWebUIV014Upgrade(unittest.TestCase):
 
         pod_spec = deploy["spec"]["template"]["spec"]
         container = pod_spec["containers"][0]
-        self.assertEqual(container["resources"]["requests"], {"memory": "2Gi", "cpu": "250m"})
+        self.assertEqual(container["resources"]["requests"], {"memory": "4Gi", "cpu": "250m"})
         self.assertEqual(container["resources"]["limits"], {"memory": "6Gi", "cpu": "1500m"})
 
         # Prod avoids both Lago (platform) and ClickHouse (clickstack)

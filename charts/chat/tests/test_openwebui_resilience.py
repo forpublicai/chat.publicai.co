@@ -49,6 +49,17 @@ def parse_cpu_millicores(val: str) -> int:
     return int(float(text) * 1000)
 
 
+def parse_memory_mib(val: str) -> float:
+    text = str(val).strip()
+    if text.endswith("Gi"):
+        return float(text[:-2]) * 1024.0
+    if text.endswith("Mi"):
+        return float(text[:-2])
+    if text.endswith("Ki"):
+        return float(text[:-2]) / 1024.0
+    return float(text) / (1024.0 * 1024.0)
+
+
 @unittest.skipUnless(shutil.which("helm"), "helm binary is required")
 class TestOpenWebUIResilience(unittest.TestCase):
     ENV_FILES = [
@@ -158,6 +169,78 @@ class TestOpenWebUIResilience(unittest.TestCase):
             extra_args=["--set", "open-webui.podDisruptionBudget.enabled=false"],
         )
         self.assertIsNone(find_resource(docs, "PodDisruptionBudget", "openwebui-pdb"))
+
+    def test_prod_memory_request_prevents_4gib_node_eviction_and_isolates_heavy_neighbors(self):
+        prod_docs = render_chat_chart("argo/environments/prod/chat-values.yaml")
+        deploy = find_resource(prod_docs, "Deployment", "openwebui")
+        pdb = find_resource(prod_docs, "PodDisruptionBudget", "openwebui-pdb")
+        self.assertIsNotNone(deploy)
+        self.assertIsNotNone(pdb)
+        self.assertEqual(pdb["spec"].get("minAvailable"), 1)
+
+        pod_spec = deploy["spec"]["template"]["spec"]
+        container = pod_spec["containers"][0]
+        mem_req_mib = parse_memory_mib(container["resources"]["requests"]["memory"])
+        mem_lim_mib = parse_memory_mib(container["resources"]["limits"]["memory"])
+
+        # Must exceed 4GiB c7i-flex.large allocatable RAM (~3086MiB) so EKS Auto Mode cannot
+        # schedule a 6GiB-limited OpenWebUI container onto a 3.01GiB node.
+        self.assertGreaterEqual(mem_req_mib, 4096.0)
+        # Keep the 6GiB cap intact (no blind limit bump) and bound Burstable overcommit <= 1.5x
+        self.assertEqual(mem_lim_mib, 6144.0)
+        self.assertLessEqual(mem_lim_mib / mem_req_mib, 1.5)
+        self.assertEqual(parse_cpu_millicores(container["resources"]["requests"]["cpu"]), 250)
+        self.assertEqual(parse_cpu_millicores(container["resources"]["limits"]["cpu"]), 1500)
+
+        # Preserve zero-downtime rollout & hostname spread
+        self.assertEqual(
+            deploy["spec"]["strategy"],
+            {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}},
+        )
+        spread = pod_spec.get("topologySpreadConstraints", [])
+        self.assertTrue(
+            any(
+                c.get("topologyKey") == "kubernetes.io/hostname"
+                and c.get("maxSkew") == 1
+                and c.get("whenUnsatisfiable") == "DoNotSchedule"
+                for c in spread
+            )
+        )
+
+        # Soft podAntiAffinity isolates OpenWebUI from heavy/critical workloads without matching DaemonSets
+        anti_terms = pod_spec["affinity"]["podAntiAffinity"][
+            "preferredDuringSchedulingIgnoredDuringExecution"
+        ]
+        by_ns: dict[str, list[dict]] = {}
+        for term in anti_terms:
+            pat = term.get("podAffinityTerm", {})
+            for ns in pat.get("namespaces", []):
+                by_ns.setdefault(ns, []).append(pat.get("labelSelector", {}))
+
+        self.assertIn("platform", by_ns)
+        self.assertIn("clickstack", by_ns)
+        self.assertIn("monitoring", by_ns)
+        self.assertIn("argocd", by_ns)
+        self.assertIn("chat", by_ns)
+
+        # Verify monitoring selectors specifically target prometheus server & loki single-binary (not node-exporter/promtail)
+        mon_labels = [sel.get("matchLabels", {}) for sel in by_ns["monitoring"]]
+        self.assertIn(
+            {"app.kubernetes.io/name": "prometheus", "app.kubernetes.io/component": "server"},
+            mon_labels,
+        )
+        self.assertIn(
+            {"app.kubernetes.io/name": "loki", "app.kubernetes.io/component": "single-binary"},
+            mon_labels,
+        )
+
+        # Staging remains lean and isolated from prod sizing changes
+        stg_docs = render_chat_chart("argo/environments/staging/chat-values.yaml")
+        stg_deploy = find_resource(stg_docs, "Deployment", "openwebui")
+        self.assertIsNotNone(stg_deploy)
+        stg_res = stg_deploy["spec"]["template"]["spec"]["containers"][0]["resources"]
+        self.assertEqual(stg_res["requests"]["memory"], "1Gi")
+        self.assertEqual(stg_res["limits"]["memory"], "2Gi")
 
 
 if __name__ == "__main__":
