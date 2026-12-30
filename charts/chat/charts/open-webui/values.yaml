@@ -22,6 +22,18 @@ app:
   # remaining a safe no-op on v0.14.1+.
   enableOrjson: "false"
 
+  # Runtime safety & abuse guardrails (override permissive v0.13-v0.14+ upstream defaults)
+  # Disable unused unauthenticated /api/v1/automations/hooks/{id}/{token} webhook surface (v0.14.0+)
+  enableAutomationWebhooks: "false"
+  # Keep pre-v0.13.0 tool-call loop cap instead of the new 1024-round default
+  maxToolCallIterations: "256"
+  # Keep pre-v0.13.0 sub-agent bounds instead of unlimited defaults (protects pods & LiteLLM spend)
+  subagents:
+    maxConcurrent: "20"
+    maxAsync: "20"
+    maxIterations: "30"
+    maxOutput: "30000"
+
   # Serialized PostgreSQL advisory-locked Alembic initContainer (prevents multi-replica DDL/data races)
   migrations:
     initContainer:
@@ -89,6 +101,9 @@ app:
   # Storage configuration
   storage:
     provider: s3
+    # Delete local temporary upload copies after S3 upload/extraction so long-lived pods do not
+    # accumulate unbounded ephemeral disk usage in /app/backend/data/uploads.
+    localCache: "false"
     s3:
       bucketName: "" # Default empty. Override in env-specific values.yaml
       region: ""     # Default empty. Override in env-specific values.yaml

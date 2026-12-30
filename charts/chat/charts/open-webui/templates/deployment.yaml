@@ -120,6 +120,8 @@ spec:
               key: WEBUI_SECRET_KEY
         - name: ENABLE_DB_MIGRATIONS
           value: "false"
+        - name: PYTHONUNBUFFERED
+          value: "1"
         - name: ENABLE_OTEL
           value: "false"
         - name: ENABLE_OTEL_LOGS
@@ -200,6 +202,8 @@ spec:
         # Storage Config
         - name: STORAGE_PROVIDER
           value: "{{ .Values.app.storage.provider }}"
+        - name: STORAGE_LOCAL_CACHE
+          value: "{{ if hasKey .Values.app.storage "localCache" }}{{ .Values.app.storage.localCache }}{{ else }}false{{ end }}"
         - name: S3_BUCKET_NAME
           value: "{{ .Values.app.storage.s3.bucketName }}"
         - name: S3_REGION_NAME
@@ -353,6 +357,20 @@ spec:
         # JSON Codec (disable orjson to mitigate heap corruption in orjson==3.11.9)
         - name: ENABLE_ORJSON
           value: "{{ if hasKey .Values.app "enableOrjson" }}{{ .Values.app.enableOrjson }}{{ else }}false{{ end }}"
+
+        # Runtime Safety & Abuse Guardrails (override permissive v0.13-v0.14+ defaults)
+        - name: ENABLE_AUTOMATION_WEBHOOKS
+          value: "{{ if hasKey .Values.app "enableAutomationWebhooks" }}{{ .Values.app.enableAutomationWebhooks }}{{ else }}false{{ end }}"
+        - name: CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS
+          value: {{ .Values.app.maxToolCallIterations | default "256" | toString | quote }}
+        - name: SUBAGENTS_MAX_CONCURRENT
+          value: {{ dig "subagents" "maxConcurrent" "20" .Values.app | toString | quote }}
+        - name: SUBAGENTS_MAX_ASYNC
+          value: {{ dig "subagents" "maxAsync" "20" .Values.app | toString | quote }}
+        - name: SUBAGENTS_MAX_ITERATIONS
+          value: {{ dig "subagents" "maxIterations" "30" .Values.app | toString | quote }}
+        - name: SUBAGENTS_MAX_OUTPUT
+          value: {{ dig "subagents" "maxOutput" "30000" .Values.app | toString | quote }}
 
         # Web Search with Searxng
         - name: ENABLE_WEB_SEARCH
