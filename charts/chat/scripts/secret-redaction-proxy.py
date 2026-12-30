@@ -35,15 +35,29 @@ from starlette.requests import Request
 import websockets
 from websockets.exceptions import ConnectionClosed
 
+def _parse_env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    raw = raw.strip()
+    try:
+        return int(raw)
+    except ValueError:
+        val = float(raw)
+        if not val.is_integer():
+            raise ValueError(f"{name} must be an integer, got {raw!r}")
+        return int(val)
+
+
 UPSTREAM_HOST = os.environ.get("REDACTION_PROXY_UPSTREAM_HOST", "127.0.0.1")
-UPSTREAM_PORT = int(os.environ.get("REDACTION_PROXY_UPSTREAM_PORT", "8080"))
+UPSTREAM_PORT = _parse_env_int("REDACTION_PROXY_UPSTREAM_PORT", 8080)
 LISTEN_HOST = os.environ.get("REDACTION_PROXY_LISTEN_HOST", "0.0.0.0")
-LISTEN_PORT = int(os.environ.get("REDACTION_PROXY_LISTEN_PORT", "8081"))
-MAX_SCAN_BYTES = int(os.environ.get("REDACTION_PROXY_MAX_SCAN_BYTES", str(50 * 1024 * 1024)))
-MAX_ZIP_UNCOMPRESSED_BYTES = int(
-    os.environ.get("REDACTION_PROXY_MAX_ZIP_UNCOMPRESSED_BYTES", str(100 * 1024 * 1024))
+LISTEN_PORT = _parse_env_int("REDACTION_PROXY_LISTEN_PORT", 8081)
+MAX_SCAN_BYTES = _parse_env_int("REDACTION_PROXY_MAX_SCAN_BYTES", 50 * 1024 * 1024)
+MAX_ZIP_UNCOMPRESSED_BYTES = _parse_env_int(
+    "REDACTION_PROXY_MAX_ZIP_UNCOMPRESSED_BYTES", 100 * 1024 * 1024
 )
-MAX_ZIP_ENTRIES = int(os.environ.get("REDACTION_PROXY_MAX_ZIP_ENTRIES", "10000"))
+MAX_ZIP_ENTRIES = _parse_env_int("REDACTION_PROXY_MAX_ZIP_ENTRIES", 10000)
 UPSTREAM_HTTP_BASE = f"http://{UPSTREAM_HOST}:{UPSTREAM_PORT}"
 UPSTREAM_WS_BASE = f"ws://{UPSTREAM_HOST}:{UPSTREAM_PORT}"
 
