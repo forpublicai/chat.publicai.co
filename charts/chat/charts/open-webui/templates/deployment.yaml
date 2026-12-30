@@ -14,7 +14,7 @@ spec:
       maxUnavailable: {{ .Values.app.strategy.rollingUpdate.maxUnavailable | default 0 }}
       maxSurge: {{ .Values.app.strategy.rollingUpdate.maxSurge | default 1 }}
     {{- end }}
-  progressDeadlineSeconds: {{ .Values.app.progressDeadlineSeconds | default 300 }}
+  progressDeadlineSeconds: {{ .Values.app.progressDeadlineSeconds | default 600 }}
   minReadySeconds: {{ .Values.app.minReadySeconds | default 10 }}
   selector:
     matchLabels:
@@ -25,6 +25,7 @@ spec:
         app: {{ .Values.app.name }}
     spec:
       serviceAccountName: {{ .Values.serviceAccount.name }}
+      terminationGracePeriodSeconds: {{ .Values.app.terminationGracePeriodSeconds | default 45 }}
       {{- if .Values.app.affinity.enabled }}
       affinity:
         podAntiAffinity:
@@ -59,10 +60,88 @@ spec:
           matchLabels:
             app: {{ .Values.app.name }}
       {{- end }}
+      {{- $migrationInit := and .Values.app.migrations .Values.app.migrations.initContainer .Values.app.migrations.initContainer.enabled }}
+      {{- if $migrationInit }}
+      initContainers:
+      - name: db-migrations
+        image: {{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}
+        imagePullPolicy: {{ .Values.app.image.pullPolicy | default "IfNotPresent" }}
+        command:
+        - python3
+        - -c
+        - |
+          import os
+          from pathlib import Path
+          import psycopg2
+          from alembic import command
+          from alembic.config import Config as AlembicConfig
+          from open_webui.env import OPEN_WEBUI_DIR
+          from open_webui.internal.db import extract_ssl_params_from_url, reattach_ssl_params_to_url
+
+          db_url = os.environ["DATABASE_URL"].replace("postgres://", "postgresql://")
+          base_url, ssl_params = extract_ssl_params_from_url(db_url)
+          if ssl_params:
+              db_url = reattach_ssl_params_to_url(base_url, ssl_params)
+
+          lock_key = int(os.environ.get("MIGRATION_ADVISORY_LOCK_KEY", "7482910451928374"))
+          conn = psycopg2.connect(
+              db_url,
+              keepalives=1,
+              keepalives_idle=30,
+              keepalives_interval=10,
+              keepalives_count=5,
+          )
+          conn.autocommit = True
+          try:
+              with conn.cursor() as cur:
+                  print(f"Acquiring PostgreSQL advisory lock {lock_key} for OpenWebUI migrations...", flush=True)
+                  cur.execute("SELECT pg_advisory_lock(%s)", (lock_key,))
+              print("Advisory lock acquired; running Alembic upgrade head...", flush=True)
+              alembic_cfg = AlembicConfig(str(Path(OPEN_WEBUI_DIR) / "alembic.ini"))
+              alembic_cfg.set_main_option("script_location", str(Path(OPEN_WEBUI_DIR) / "migrations"))
+              command.upgrade(alembic_cfg, "head")
+              print("OpenWebUI Alembic migrations completed.", flush=True)
+          finally:
+              try:
+                  with conn.cursor() as cur:
+                      cur.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+              finally:
+                  conn.close()
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secrets.name }}
+              key: DATABASE_URL
+        - name: WEBUI_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.secrets.name }}
+              key: WEBUI_SECRET_KEY
+        - name: ENABLE_DB_MIGRATIONS
+          value: "false"
+        - name: PYTHONUNBUFFERED
+          value: "1"
+        - name: ENABLE_OTEL
+          value: "false"
+        - name: ENABLE_OTEL_LOGS
+          value: "false"
+        - name: ENABLE_ORJSON
+          value: "{{ if hasKey .Values.app "enableOrjson" }}{{ .Values.app.enableOrjson }}{{ else }}false{{ end }}"
+        - name: MIGRATION_ADVISORY_LOCK_KEY
+          value: {{ .Values.app.migrations.initContainer.lockKey | default "7482910451928374" | quote }}
+        resources:
+          requests:
+            memory: "{{ .Values.app.resources.requests.memory }}"
+            cpu: "{{ .Values.app.resources.requests.cpu }}"
+          limits:
+            memory: "{{ .Values.app.resources.limits.memory }}"
+            cpu: "{{ .Values.app.resources.limits.cpu }}"
+      {{- end }}
       containers:
       - name: {{ .Values.app.name }}
         image: {{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}
-        imagePullPolicy: Always
+        imagePullPolicy: {{ .Values.app.image.pullPolicy | default "IfNotPresent" }}
         ports:
         - containerPort: {{ .Values.app.port }}
         env:
@@ -82,6 +161,12 @@ spec:
           value: "{{ .Values.app.webuiUrl }}"
         - name: CORS_ALLOW_ORIGIN
           value: "{{ .Values.app.corsAllowOrigin | default .Values.app.webuiUrl }}"
+        - name: FORWARDED_ALLOW_IPS
+          value: {{ .Values.app.forwardedAllowIps | default "*" | quote }}
+        {{- if $migrationInit }}
+        - name: ENABLE_DB_MIGRATIONS
+          value: "false"
+        {{- end }}
 
         # Managed Database
         - name: DATABASE_URL
@@ -117,6 +202,8 @@ spec:
         # Storage Config
         - name: STORAGE_PROVIDER
           value: "{{ .Values.app.storage.provider }}"
+        - name: STORAGE_LOCAL_CACHE
+          value: "{{ if hasKey .Values.app.storage "localCache" }}{{ .Values.app.storage.localCache }}{{ else }}false{{ end }}"
         - name: S3_BUCKET_NAME
           value: "{{ .Values.app.storage.s3.bucketName }}"
         - name: S3_REGION_NAME
@@ -230,6 +317,32 @@ spec:
           value: "{{ .Values.app.auth.enableAdminChatAccess }}"
         - name: USER_PERMISSIONS_CHAT_CONTROLS
           value: "{{ .Values.app.auth.userPermissionsChatControls }}"
+        {{- $cookieSecure := "" }}
+        {{- if and .Values.app.session (hasKey .Values.app.session "cookieSecure") }}
+          {{- $cookieSecure = toString .Values.app.session.cookieSecure }}
+        {{- end }}
+        {{- if eq $cookieSecure "" }}
+          {{- $cookieSecure = ternary "true" "false" (hasPrefix "https://" (.Values.app.webuiUrl | default "")) }}
+        {{- end }}
+        {{- $cookieSameSite := "lax" }}
+        {{- if and .Values.app.session .Values.app.session.cookieSameSite }}
+          {{- $cookieSameSite = .Values.app.session.cookieSameSite }}
+        {{- end }}
+        # Browser Session & HTTP-only Cookie Configuration (v0.14.2+)
+        - name: WEBUI_SESSION_COOKIE_SECURE
+          value: {{ $cookieSecure | quote }}
+        - name: WEBUI_AUTH_COOKIE_SECURE
+          value: {{ $cookieSecure | quote }}
+        - name: WEBUI_SESSION_COOKIE_SAME_SITE
+          value: {{ $cookieSameSite | quote }}
+        - name: WEBUI_AUTH_COOKIE_SAME_SITE
+          value: {{ $cookieSameSite | quote }}
+        - name: BROWSER_SESSION_MAX_AGE
+          value: {{ dig "session" "browserSessionMaxAge" "4w" .Values.app | quote }}
+        - name: SESSION_MAX_AGE
+          value: {{ dig "session" "sessionMaxAge" "90d" .Values.app | quote }}
+        - name: ENABLE_BROWSER_SESSION_BINDING
+          value: {{ dig "session" "enableBrowserSessionBinding" "true" .Values.app | toString | quote }}
         - name: DEFAULT_MODELS
           value: "{{ .Values.app.defaultModels }}"
 
@@ -244,6 +357,20 @@ spec:
         # JSON Codec (disable orjson to mitigate heap corruption in orjson==3.11.9)
         - name: ENABLE_ORJSON
           value: "{{ if hasKey .Values.app "enableOrjson" }}{{ .Values.app.enableOrjson }}{{ else }}false{{ end }}"
+
+        # Runtime Safety & Abuse Guardrails (override permissive v0.13-v0.14+ defaults)
+        - name: ENABLE_AUTOMATION_WEBHOOKS
+          value: "{{ if hasKey .Values.app "enableAutomationWebhooks" }}{{ .Values.app.enableAutomationWebhooks }}{{ else }}false{{ end }}"
+        - name: CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS
+          value: {{ .Values.app.maxToolCallIterations | default "256" | toString | quote }}
+        - name: SUBAGENTS_MAX_CONCURRENT
+          value: {{ dig "subagents" "maxConcurrent" "20" .Values.app | toString | quote }}
+        - name: SUBAGENTS_MAX_ASYNC
+          value: {{ dig "subagents" "maxAsync" "20" .Values.app | toString | quote }}
+        - name: SUBAGENTS_MAX_ITERATIONS
+          value: {{ dig "subagents" "maxIterations" "30" .Values.app | toString | quote }}
+        - name: SUBAGENTS_MAX_OUTPUT
+          value: {{ dig "subagents" "maxOutput" "30000" .Values.app | toString | quote }}
 
         # Web Search with Searxng
         - name: ENABLE_WEB_SEARCH
@@ -324,23 +451,41 @@ spec:
           value: {{ toJson .Values.openai.apiConfigs | quote }}
         {{- end }}
 
-        # Embedding Engine & Reranking Models
+        # Embedding Engine & Reranking Models (emit canonical v0.14+ names alongside legacy RAG_* fallbacks)
         {{- if .Values.app.rag }}
+        {{- $ragApiBase := .Values.app.rag.openaiApiBaseUrl | default (.Values.openai.baseUrl | default (printf "http://litellm-service.%s.svc.cluster.local:4000/v1" (.Values.global.platformNamespace | default "platform"))) }}
+        {{- $ragRerankerUrl := .Values.app.rag.externalRerankerUrl | default (printf "%s/rerank" ((.Values.openai.baseUrl | default (printf "http://litellm-service.%s.svc.cluster.local:4000/v1" (.Values.global.platformNamespace | default "platform"))) | trimSuffix "/")) }}
+        - name: EMBEDDING_ENGINE
+          value: {{ .Values.app.rag.embeddingEngine | default "openai" | quote }}
         - name: RAG_EMBEDDING_ENGINE
           value: {{ .Values.app.rag.embeddingEngine | default "openai" | quote }}
+        - name: EMBEDDING_MODEL
+          value: {{ .Values.app.rag.embeddingModel | default "Cohere/Cohere-embed-multilingual-v3.0" | quote }}
         - name: RAG_EMBEDDING_MODEL
           value: {{ .Values.app.rag.embeddingModel | default "Cohere/Cohere-embed-multilingual-v3.0" | quote }}
+        - name: EMBEDDING_OPENAI_API_BASE_URL
+          value: {{ $ragApiBase | quote }}
         - name: RAG_OPENAI_API_BASE_URL
-          value: {{ .Values.app.rag.openaiApiBaseUrl | default (.Values.openai.baseUrl | default (printf "http://litellm-service.%s.svc.cluster.local:4000/v1" (.Values.global.platformNamespace | default "platform"))) | quote }}
+          value: {{ $ragApiBase | quote }}
+        - name: RERANKING_ENGINE
+          value: {{ .Values.app.rag.rerankingEngine | default "external" | quote }}
         - name: RAG_RERANKING_ENGINE
           value: {{ .Values.app.rag.rerankingEngine | default "external" | quote }}
+        - name: RERANKING_MODEL
+          value: {{ .Values.app.rag.rerankingModel | default "Cohere/rerank-v3.5" | quote }}
         - name: RAG_RERANKING_MODEL
           value: {{ .Values.app.rag.rerankingModel | default "Cohere/rerank-v3.5" | quote }}
+        - name: EXTERNAL_RERANKER_URL
+          value: {{ $ragRerankerUrl | quote }}
         - name: RAG_EXTERNAL_RERANKER_URL
-          value: {{ .Values.app.rag.externalRerankerUrl | default (printf "%s/rerank" ((.Values.openai.baseUrl | default (printf "http://litellm-service.%s.svc.cluster.local:4000/v1" (.Values.global.platformNamespace | default "platform"))) | trimSuffix "/")) | quote }}
+          value: {{ $ragRerankerUrl | quote }}
         {{- end }}
 
-        # Task Models
+        # System / Task Models (SYSTEM_MODEL* in v0.14+, TASK_MODEL* kept for v0.12.x compatibility)
+        - name: SYSTEM_MODEL
+          value: {{ .Values.app.taskModel | default "swiss-ai/apertus-v1.5-70b" | quote }}
+        - name: SYSTEM_MODEL_EXTERNAL
+          value: {{ .Values.app.taskModelExternal | default "swiss-ai/apertus-v1.5-70b" | quote }}
         - name: TASK_MODEL
           value: {{ .Values.app.taskModel | default "swiss-ai/apertus-v1.5-70b" | quote }}
         - name: TASK_MODEL_EXTERNAL
@@ -353,10 +498,29 @@ spec:
           limits:
             memory: "{{ .Values.app.resources.limits.memory }}"
             cpu: "{{ .Values.app.resources.limits.cpu }}"
+        {{- if and .Values.app.preStop .Values.app.preStop.enabled }}
+        lifecycle:
+          preStop:
+            exec:
+              command:
+              - /bin/sh
+              - -c
+              - "sleep {{ .Values.app.preStop.sleepSeconds | default 5 }}"
+        {{- end }}
+        {{- if and .Values.app.probes.startup .Values.app.probes.startup.enabled }}
+        startupProbe:
+          httpGet:
+            path: {{ .Values.app.probes.startup.path | default "/health" }}
+            port: {{ .Values.app.port }}
+          initialDelaySeconds: {{ .Values.app.probes.startup.initialDelaySeconds | default 15 }}
+          periodSeconds: {{ .Values.app.probes.startup.periodSeconds | default 5 }}
+          timeoutSeconds: {{ .Values.app.probes.startup.timeoutSeconds | default 5 }}
+          failureThreshold: {{ .Values.app.probes.startup.failureThreshold | default 36 }}
+        {{- end }}
         {{- if .Values.app.probes.readiness.enabled }}
         readinessProbe:
           httpGet:
-            path: {{ .Values.app.probes.readiness.path | default "/health" }}
+            path: {{ .Values.app.probes.readiness.path | default "/ready" }}
             port: {{ .Values.app.port }}
           initialDelaySeconds: {{ .Values.app.probes.readiness.initialDelaySeconds | default 15 }}
           periodSeconds: {{ .Values.app.probes.readiness.periodSeconds | default 10 }}
@@ -371,5 +535,5 @@ spec:
           initialDelaySeconds: {{ .Values.app.probes.liveness.initialDelaySeconds | default 30 }}
           periodSeconds: {{ .Values.app.probes.liveness.periodSeconds | default 15 }}
           timeoutSeconds: {{ .Values.app.probes.liveness.timeoutSeconds | default 5 }}
-          failureThreshold: {{ .Values.app.probes.liveness.failureThreshold | default 3 }}
+          failureThreshold: {{ .Values.app.probes.liveness.failureThreshold | default 5 }}
         {{- end }}

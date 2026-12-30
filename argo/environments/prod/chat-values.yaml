@@ -6,7 +6,7 @@ open-webui:
   app:
     image:
       repository: ghcr.io/open-webui/open-webui
-      tag: v0.12.5
+      tag: v0.14.3
     webuiUrl: "https://chat.publicai.co"
     auth:
       signoutRedirectUrl: "https://chat.publicai.co/auth"
@@ -15,18 +15,23 @@ open-webui:
         bucketName: "publicai-bucket"
         region: "eu-central-2"
         endpointUrl: "https://s3.eu-central-2.amazonaws.com"
-    # Safe Rollout & Zero-Downtime Strategy
+    # Upstream v0.13.x-v0.14.3 Alembic migrations drop auth.active, move chat.history into
+    # chat_message (160k+ rows / ~14 GB in prod), and hash api_key.key in place — incompatible
+    # with concurrent old/new pods during RollingUpdate.
+    # Recreate stops old pods before the advisory-locked db-migrations initContainer runs.
+    # After v0.14.3 is live and verified, switch strategy.type back to RollingUpdate in a follow-up PR.
     strategy:
-      type: RollingUpdate
-      rollingUpdate:
-        maxUnavailable: 0
-        maxSurge: 1
-    progressDeadlineSeconds: 300
+      type: Recreate
+    migrations:
+      initContainer:
+        enabled: true
+    # Allow up to 60 min for the one-time v0.13.5 chat_message backfill across ~14 GB of prod chats
+    progressDeadlineSeconds: 3600
     minReadySeconds: 10
     probes:
       readiness:
         enabled: true
-        path: /health
+        path: /ready
         initialDelaySeconds: 30
         periodSeconds: 10
         timeoutSeconds: 5
@@ -78,6 +83,17 @@ open-webui:
             namespaces:
               - platform
             topologyKey: kubernetes.io/hostname
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: clickhouse-server
+            namespaces:
+              - clickstack
+            topologyKey: kubernetes.io/hostname
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
   autoscaling:
     enabled: true
     minReplicas: 2
