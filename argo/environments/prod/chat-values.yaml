@@ -10,6 +10,10 @@ open-webui:
     webuiUrl: "https://chat.publicai.co"
     auth:
       signoutRedirectUrl: "https://chat.publicai.co/auth"
+      # Flip defaultUserRole to "pending" once phoneVerify.enabled is true and SMS sandbox exit is complete.
+      defaultUserRole: "user"
+      pendingUserOverlayTitle: "Phone Verification Required"
+      pendingUserOverlayContent: "To prove you're a real person and activate your Public AI account, please complete a quick one-time SMS verification:\n\n[Verify your phone number](https://verify.publicai.co)"
     storage:
       s3:
         bucketName: "publicai-bucket"
@@ -133,3 +137,19 @@ helperJobs:
   otel:
     enabled: true
     httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+phoneVerify:
+  enabled: false
+  replicas: 2
+  serviceAccount:
+    roleArn: "arn:aws:iam::901779868336:role/prod-PhoneVerify-IRSA-Role"
+  secrets:
+    manualSecretsName: "prod/publicai/phone-verify/manual-secrets"
+  config:
+    publicBaseUrl: "https://verify.publicai.co"
+    chatUrl: "https://chat.publicai.co"
+    dynamodbTable: "prod-publicai-phone-verify"
+    smsRegion: "eu-central-2"
+    smsConfigurationSet: "prod-publicai-phone-verify-sms"
+    smsMaxPriceUsd: "0.20"
+    smsDryRun: "false"

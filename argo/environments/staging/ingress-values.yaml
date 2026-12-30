@@ -351,3 +351,21 @@ ingresses:
     targetService:
       name: chatwoot-service
       port: 3000
+
+  # Enable alongside phoneVerify.enabled: true in argo/environments/staging/chat-values.yaml.
+  - enabled: false
+    name: verify-public-ingress
+    namespace: chat
+    ingressClassName: alb
+    host: verify.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /healthz
+      alb.ingress.kubernetes.io/group.name: public-group
+    targetService:
+      name: phone-verify-service
+      port: 8000

@@ -219,6 +219,8 @@ app:
     signoutRedirectUrl: "http://localhost:8080/auth" # Default local redirect. Override in env-specific values.yaml
     oauthProviderName: "Public AI"
     defaultUserRole: "user"
+    pendingUserOverlayTitle: ""
+    pendingUserOverlayContent: ""
     enableAdminChatAccess: "false"
     userPermissionsChatControls: "false"
     userPermissionsWorkspaceToolsAccess: "false"
