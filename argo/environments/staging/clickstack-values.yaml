@@ -3120,7 +3120,7 @@ clickstack:
                 "source": "6b16de762c68f6b45aadec91",
                 "promqlExpression": "min by (job) (helper_job_last_run_status)",
                 "displayType": "bar",
-                "description": "Last execution outcome of lago-catalog-syncer, openwebui-config-syncer, and DB initializer hooks",
+                "description": "Last execution outcome of lago-catalog-syncer, openwebui-config-syncer, openwebui-db-migrations, and DB initializer hooks",
                 "legendTemplate": "{{job}}",
                 "numberFormat": {
                   "output": "number",
@@ -3192,7 +3192,7 @@ clickstack:
                 "source": "6b16de762c68f6b45aadec8b",
                 "displayType": "search",
                 "select": "",
-                "where": "(ServiceName:lago-* OR ServiceName:tika OR ServiceName:openwebui-config-syncer OR ServiceName:platform-db-initializer OR ServiceName:chat-db-initializer) (StatusCode:Error OR StatusCode:STATUS_CODE_ERROR OR Duration:>2000000000)",
+                "where": "(ServiceName:lago-* OR ServiceName:tika OR ServiceName:openwebui-config-syncer OR ServiceName:openwebui-db-migrations OR ServiceName:platform-db-initializer OR ServiceName:chat-db-initializer) (StatusCode:Error OR StatusCode:STATUS_CODE_ERROR OR Duration:>2000000000)",
                 "whereLanguage": "lucene",
                 "description": "Click any span to inspect Rails controller -> ActiveRecord SQL -> Redis/Sidekiq -> Stripe HTTP trace waterfalls"
               }
@@ -3711,7 +3711,7 @@ clickstack:
                 "source": "6b16de762c68f6b45aadec91",
                 "promqlExpression": "min by (job) (helper_job_last_run_status)",
                 "displayType": "line",
-                "description": "Tracks lago-catalog-syncer and openwebui-config-syncer post-upgrade runs",
+                "description": "Tracks lago-catalog-syncer, openwebui-config-syncer, and openwebui-db-migrations hook runs",
                 "legendTemplate": "{{job}}",
                 "numberFormat": {
                   "output": "number",
@@ -3747,7 +3747,7 @@ clickstack:
                 "source": "6b16de762c68f6b45aadec8b",
                 "displayType": "search",
                 "select": "",
-                "where": "ServiceName:platform-db-initializer OR ServiceName:chat-db-initializer OR ServiceName:lago-catalog-syncer OR ServiceName:openwebui-config-syncer OR ServiceName:lago-db-migrate",
+                "where": "ServiceName:platform-db-initializer OR ServiceName:chat-db-initializer OR ServiceName:lago-catalog-syncer OR ServiceName:openwebui-config-syncer OR ServiceName:openwebui-db-migrations OR ServiceName:lago-db-migrate",
                 "whereLanguage": "lucene",
                 "description": "Execution traces and exit status spans from pre/post-upgrade Kubernetes Jobs"
               }
@@ -5263,7 +5263,7 @@ additionalManifests:
                 "argocd",
                 "gitops"
               ],
-              "note": "An Argo CD Application is Degraded or a post-upgrade helper Job (lago-catalog-syncer / openwebui-config-syncer) failed its last run.",
+              "note": "An Argo CD Application is Degraded or a pre/post-upgrade helper Job (lago-catalog-syncer / openwebui-config-syncer / openwebui-db-migrations) failed its last run.",
               "kind": "sql_number",
               "sqlTemplate": "SELECT toFloat64( countIf(m_name = 'helper_job_last_run_status' AND latest_v < 1) + countIf(m_name = 'argocd_app_info' AND health = 'Degraded' AND latest_v >= 1) ) AS value FROM ( SELECT MetricName AS m_name, Attributes['job'] AS job_name, Attributes['name'] AS app_name, Attributes['health_status'] AS health, argMax(Value, TimeUnix) AS latest_v FROM default.otel_metrics_gauge WHERE $__timeFilter(TimeUnix) AND MetricName IN ('helper_job_last_run_status', 'argocd_app_info') GROUP BY m_name, job_name, app_name, health )"
             },

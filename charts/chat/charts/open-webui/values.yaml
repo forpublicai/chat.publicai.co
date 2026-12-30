@@ -34,11 +34,55 @@ app:
     maxIterations: "30"
     maxOutput: "30000"
 
-  # Serialized PostgreSQL advisory-locked Alembic initContainer (prevents multi-replica DDL/data races)
+  # Serialized, lock-bounded, per-revision, observable PostgreSQL Alembic migrations.
+  # Default (backward-compatible AND lock-safe migrations): Argo CD Sync hook Job
+  # (sync-wave: "-2") runs BEFORE Wave 0 Deployment rollout, stepping one revision
+  # per transaction as a modest bound on cross-revision lock hold windows (trade-off:
+  # removes all-or-nothing chain commits — a 55P03 lock_timeout at revision N leaves
+  # revisions 1..N-1 committed while old pods serve, acceptable only when every
+  # revision is backward-compatible) with PostgreSQL lock_timeout so DDL fails fast
+  # instead of waiting indefinitely behind app traffic.
+  # IMPORTANT: "Additive" alone is NOT enough for Job mode, and neither per-revision
+  # stepping nor lock_timeout (which only bounds waiting to ACQUIRE a lock, not lock
+  # HOLD duration) prevents long intra-revision locks (e.g. non-concurrent CREATE INDEX
+  # on large tables, table rewrites, or ADD COLUMN + multi-minute table scan inside a
+  # single revision before autocommit_block(), as in v0.14.3's 5e7a2c9d4b13).
+  # Breaking / long-lock escape hatch: set job.enabled=false, initContainer.enabled=true,
+  # strategy.type=Recreate, raise progressDeadlineSeconds AND lockWaitTimeoutSeconds to
+  # >= expected migration duration (or temporarily run 1 replica — when autoscaling.enabled=true,
+  # set BOTH autoscaling.minReplicas=1 AND autoscaling.maxReplicas=1, or disable autoscaling with
+  # app.replicas=1 — so waiting replicas do not crash-loop and fire helper_job_last_run_status=0
+  # alerts), then revert to Job + RollingUpdate + lockWaitTimeoutSeconds=300 after rollout (Helm
+  # enforces a fail guard if Recreate is combined with job.enabled=true).
   migrations:
+    lockKey: "7482910451928374"
+    # Bound pg_try_advisory_lock wait so a waiting job/replica can never hang forever
+    lockWaitTimeoutSeconds: 300
+    lockPollIntervalSeconds: 5
+    lockHeartbeatSeconds: 30
+    # Bound waiting to ACQUIRE a PostgreSQL lock on Alembic's session (PGOPTIONS=-c lock_timeout=...)
+    # so queued DDL fails fast instead of stalling subsequent queries on a table. Does not bound
+    # how long a lock is HELD once acquired inside a single revision. Set "0" to disable.
+    ddlLockTimeout: "10s"
+    # Dedicated sizing for the migration runner (much lighter than the web server; avoids
+    # triggering cold node launches on densely packed clusters during routine no-op syncs).
+    resources:
+      requests:
+        memory: "512Mi"
+        cpu: "100m"
+      limits:
+        memory: "2Gi"
+        cpu: "1000m"
+    otel:
+      serviceName: "openwebui-db-migrations"
+      httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+    job:
+      enabled: true
+      activeDeadlineSeconds: 1800
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 600
     initContainer:
       enabled: false
-      lockKey: "7482910451928374"
 
   # Browser session and cookie settings (v0.14.2+ HTTP-only cookies & Web Crypto session binding)
   session:

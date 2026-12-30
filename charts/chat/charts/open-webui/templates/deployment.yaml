@@ -1,3 +1,10 @@
+{{- $strategyType := dig "strategy" "type" "RollingUpdate" .Values.app }}
+{{- $migrations := .Values.app.migrations | default dict }}
+{{- $migrationJob := dig "job" "enabled" false $migrations }}
+{{- $migrationInit := dig "initContainer" "enabled" false $migrations }}
+{{- if and (eq $strategyType "Recreate") $migrationJob }}
+{{- fail "Invalid OpenWebUI migration config: app.strategy.type=Recreate cannot be combined with app.migrations.job.enabled=true because the Sync hook Job (sync-wave: -2) executes before Recreate terminates old pods. For schema-breaking or long-lock upgrades, set app.migrations.job.enabled=false, app.migrations.initContainer.enabled=true, and app.strategy.type=Recreate (plus elevated progressDeadlineSeconds and lockWaitTimeoutSeconds >= expected migration duration, or 1 replica), then revert to Job + RollingUpdate after rollout." }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -8,8 +15,8 @@ spec:
   replicas: {{ .Values.app.replicas }}
   {{- end }}
   strategy:
-    type: {{ .Values.app.strategy.type | default "RollingUpdate" }}
-    {{- if eq (.Values.app.strategy.type | default "RollingUpdate") "RollingUpdate" }}
+    type: {{ $strategyType }}
+    {{- if eq $strategyType "RollingUpdate" }}
     rollingUpdate:
       maxUnavailable: {{ .Values.app.strategy.rollingUpdate.maxUnavailable | default 0 }}
       maxSurge: {{ .Values.app.strategy.rollingUpdate.maxSurge | default 1 }}
@@ -19,10 +26,26 @@ spec:
   selector:
     matchLabels:
       app: {{ .Values.app.name }}
+  {{- $migrationManaged := or $migrationJob $migrationInit }}
+  {{- $lockKey := dig "initContainer" "lockKey" ($migrations.lockKey | default "7482910451928374") $migrations }}
+  {{- $ddlLockTimeout := "10s" }}
+  {{- if hasKey $migrations "ddlLockTimeout" }}
+  {{- $ddlLockTimeout = toString $migrations.ddlLockTimeout }}
+  {{- end }}
+  {{- $otelCfg := $migrations.otel | default dict }}
+  {{- $migOtelEnabled := and .Values.app.otel .Values.app.otel.enabled }}
+  {{- if hasKey $otelCfg "enabled" }}
+  {{- $migOtelEnabled = $otelCfg.enabled }}
+  {{- end }}
+  {{- $migResources := $migrations.resources | default .Values.app.resources }}
   template:
     metadata:
       labels:
         app: {{ .Values.app.name }}
+      {{- if $migrationInit }}
+      annotations:
+        checksum/db-migrations: {{ include (print $.Template.BasePath "/migrations-configmap.yaml") . | sha256sum }}
+      {{- end }}
     spec:
       serviceAccountName: {{ .Values.serviceAccount.name }}
       terminationGracePeriodSeconds: {{ .Values.app.terminationGracePeriodSeconds | default 45 }}
@@ -60,54 +83,18 @@ spec:
           matchLabels:
             app: {{ .Values.app.name }}
       {{- end }}
-      {{- $migrationInit := and .Values.app.migrations .Values.app.migrations.initContainer .Values.app.migrations.initContainer.enabled }}
       {{- if $migrationInit }}
       initContainers:
       - name: db-migrations
         image: {{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}
         imagePullPolicy: {{ .Values.app.image.pullPolicy | default "IfNotPresent" }}
+        workingDir: /app/backend
         command:
         - python3
-        - -c
-        - |
-          import os
-          from pathlib import Path
-          import psycopg2
-          from alembic import command
-          from alembic.config import Config as AlembicConfig
-          from open_webui.env import OPEN_WEBUI_DIR
-          from open_webui.internal.db import extract_ssl_params_from_url, reattach_ssl_params_to_url
-
-          db_url = os.environ["DATABASE_URL"].replace("postgres://", "postgresql://")
-          base_url, ssl_params = extract_ssl_params_from_url(db_url)
-          if ssl_params:
-              db_url = reattach_ssl_params_to_url(base_url, ssl_params)
-
-          lock_key = int(os.environ.get("MIGRATION_ADVISORY_LOCK_KEY", "7482910451928374"))
-          conn = psycopg2.connect(
-              db_url,
-              keepalives=1,
-              keepalives_idle=30,
-              keepalives_interval=10,
-              keepalives_count=5,
-          )
-          conn.autocommit = True
-          try:
-              with conn.cursor() as cur:
-                  print(f"Acquiring PostgreSQL advisory lock {lock_key} for OpenWebUI migrations...", flush=True)
-                  cur.execute("SELECT pg_advisory_lock(%s)", (lock_key,))
-              print("Advisory lock acquired; running Alembic upgrade head...", flush=True)
-              alembic_cfg = AlembicConfig(str(Path(OPEN_WEBUI_DIR) / "alembic.ini"))
-              alembic_cfg.set_main_option("script_location", str(Path(OPEN_WEBUI_DIR) / "migrations"))
-              command.upgrade(alembic_cfg, "head")
-              print("OpenWebUI Alembic migrations completed.", flush=True)
-          finally:
-              try:
-                  with conn.cursor() as cur:
-                      cur.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
-              finally:
-                  conn.close()
+        - /migrations/run-db-migrations.py
         env:
+        - name: PYTHONPATH
+          value: "/app/backend"
         - name: DATABASE_URL
           valueFrom:
             secretKeyRef:
@@ -118,6 +105,10 @@ spec:
             secretKeyRef:
               name: {{ .Values.secrets.name }}
               key: WEBUI_SECRET_KEY
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
         - name: ENABLE_DB_MIGRATIONS
           value: "false"
         - name: PYTHONUNBUFFERED
@@ -129,14 +120,38 @@ spec:
         - name: ENABLE_ORJSON
           value: "{{ if hasKey .Values.app "enableOrjson" }}{{ .Values.app.enableOrjson }}{{ else }}false{{ end }}"
         - name: MIGRATION_ADVISORY_LOCK_KEY
-          value: {{ .Values.app.migrations.initContainer.lockKey | default "7482910451928374" | quote }}
+          value: {{ $lockKey | quote }}
+        - name: MIGRATION_LOCK_TIMEOUT_SECONDS
+          value: {{ $migrations.lockWaitTimeoutSeconds | default 300 | toString | quote }}
+        - name: MIGRATION_LOCK_POLL_INTERVAL_SECONDS
+          value: {{ $migrations.lockPollIntervalSeconds | default 5 | toString | quote }}
+        - name: MIGRATION_LOCK_HEARTBEAT_SECONDS
+          value: {{ $migrations.lockHeartbeatSeconds | default 30 | toString | quote }}
+        - name: MIGRATION_DDL_LOCK_TIMEOUT
+          value: {{ $ddlLockTimeout | quote }}
+        {{- if and (ne $ddlLockTimeout "") (ne $ddlLockTimeout "0") (ne $ddlLockTimeout "0s") (ne $ddlLockTimeout "0ms") }}
+        - name: PGOPTIONS
+          value: {{ printf "-c lock_timeout=%s" $ddlLockTimeout | quote }}
+        {{- end }}
+        - name: MIGRATION_RUNNER_MODE
+          value: "init_container"
+        {{- if $migOtelEnabled }}
+        - name: OTEL_SERVICE_NAME
+          value: {{ $otelCfg.serviceName | default "openwebui-db-migrations" | quote }}
+        - name: OTEL_EXPORTER_OTLP_HTTP_ENDPOINT
+          value: {{ $otelCfg.httpEndpoint | default "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318" | quote }}
+        {{- end }}
+        volumeMounts:
+        - name: migration-script
+          mountPath: /migrations
+          readOnly: true
         resources:
           requests:
-            memory: "{{ .Values.app.resources.requests.memory }}"
-            cpu: "{{ .Values.app.resources.requests.cpu }}"
+            memory: "{{ $migResources.requests.memory }}"
+            cpu: "{{ $migResources.requests.cpu }}"
           limits:
-            memory: "{{ .Values.app.resources.limits.memory }}"
-            cpu: "{{ .Values.app.resources.limits.cpu }}"
+            memory: "{{ $migResources.limits.memory }}"
+            cpu: "{{ $migResources.limits.cpu }}"
       {{- end }}
       containers:
       - name: {{ .Values.app.name }}
@@ -163,7 +178,7 @@ spec:
           value: "{{ .Values.app.corsAllowOrigin | default .Values.app.webuiUrl }}"
         - name: FORWARDED_ALLOW_IPS
           value: {{ .Values.app.forwardedAllowIps | default "*" | quote }}
-        {{- if $migrationInit }}
+        {{- if $migrationManaged }}
         - name: ENABLE_DB_MIGRATIONS
           value: "false"
         {{- end }}
@@ -537,3 +552,9 @@ spec:
           timeoutSeconds: {{ .Values.app.probes.liveness.timeoutSeconds | default 5 }}
           failureThreshold: {{ .Values.app.probes.liveness.failureThreshold | default 5 }}
         {{- end }}
+      {{- if $migrationInit }}
+      volumes:
+      - name: migration-script
+        configMap:
+          name: {{ .Values.app.name }}-db-migrations
+      {{- end }}

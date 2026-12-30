@@ -15,16 +15,54 @@ open-webui:
         bucketName: "publicai-bucket"
         region: "eu-central-2"
         endpointUrl: "https://s3.eu-central-2.amazonaws.com"
-    # Safe Rollout & Zero-Downtime Strategy (v0.14.3 schema migrations are complete;
-    # keep advisory-locked db-migrations initContainer enabled for future additive migrations).
+    # Zero-downtime RollingUpdate (maxUnavailable: 0, maxSurge: 1) paired with a
+    # pre-Deployment Argo CD Sync hook Job (openwebui-db-migrations, sync-wave: "-2").
+    # The runner steps one Alembic revision per transaction as a modest bound on
+    # cross-revision lock hold windows (trade-off: no all-or-nothing chain commit —
+    # a 55P03 lock_timeout at revision N leaves revisions 1..N-1 committed while old
+    # pods keep serving, so every revision must be backward-compatible) and sets
+    # PGOPTIONS=-c lock_timeout=10s so DDL fails fast when waiting to acquire a lock.
+    # IMPORTANT: Because the Sync Job runs at wave -2 while old pods are still serving,
+    # always audit upstream Alembic migrations for BOTH backward compatibility AND
+    # long intra-revision locks / large backfills (e.g., non-concurrent CREATE INDEX
+    # on large tables, table rewrites, or ADD COLUMN + multi-minute table scan inside
+    # one revision before autocommit_block(), as in v0.14.3's 5e7a2c9d4b13 — neither
+    # per-revision stepping nor lock_timeout prevents locks held inside one revision,
+    # and "additive" alone does not guarantee zero impact on serving traffic).
+    # For schema-breaking or long-lock upgrades, do NOT combine Recreate with
+    # job.enabled=true (enforced via Helm fail); instead set migrations.job.enabled=false,
+    # migrations.initContainer.enabled=true, strategy.type=Recreate, raise BOTH
+    # progressDeadlineSeconds (e.g. 7200) AND migrations.lockWaitTimeoutSeconds to >=
+    # expected migration duration (or temporarily run 1 replica by setting BOTH
+    # autoscaling.minReplicas=1 AND autoscaling.maxReplicas=1 — minReplicas alone does
+    # not cap HPA — so waiting replicas do not crash-loop and fire
+    # helper_job_last_run_status=0 alerts), then revert to Job + RollingUpdate +
+    # progressDeadlineSeconds=600 + lockWaitTimeoutSeconds=300 + min/maxReplicas 2..5.
     strategy:
       type: RollingUpdate
       rollingUpdate:
         maxUnavailable: 0
         maxSurge: 1
     migrations:
-      initContainer:
+      lockWaitTimeoutSeconds: 300
+      ddlLockTimeout: "10s"
+      # Dedicated sizing sized from the measured 39m12s v0.14.3 prod backfill
+      # (peak working_set 404.8 MiB, peak RSS 357.3 MiB, peak CPU 250m) so routine
+      # Argo CD syncs schedule onto existing packed nodes (~90-97% memory-requested)
+      # instead of inheriting the 2Gi web-server request and triggering cold node spin-ups.
+      resources:
+        requests:
+          memory: "512Mi"
+          cpu: "100m"
+        limits:
+          memory: "2Gi"
+          cpu: "1000m"
+      job:
         enabled: true
+        # Allow up to 2h (~3x headroom over the measured 39m12s v0.14.3 backfill across 160.5k chats)
+        activeDeadlineSeconds: 7200
+      initContainer:
+        enabled: false
     progressDeadlineSeconds: 600
     minReadySeconds: 10
     probes:

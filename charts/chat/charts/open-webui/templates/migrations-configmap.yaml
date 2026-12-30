@@ -1,0 +1,15 @@
+{{- $migrations := .Values.app.migrations | default dict }}
+{{- $migrationJob := dig "job" "enabled" false $migrations }}
+{{- $migrationInit := dig "initContainer" "enabled" false $migrations }}
+{{- if or $migrationJob $migrationInit }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.app.name }}-db-migrations
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+data:
+  run-db-migrations.py: |
+{{ .Files.Get "scripts/run-db-migrations.py" | indent 4 }}
+{{- end }}

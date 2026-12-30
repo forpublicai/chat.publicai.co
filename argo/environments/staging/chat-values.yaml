@@ -8,11 +8,41 @@ open-webui:
     image:
       repository: ghcr.io/open-webui/open-webui
       tag: v0.14.3
-    # Safe Rollout & Zero-Downtime Strategy (inherits RollingUpdate maxUnavailable=0, maxSurge=1;
-    # keep advisory-locked db-migrations initContainer enabled for serialized Alembic upgrades).
+    # Zero-downtime RollingUpdate (maxUnavailable: 0, maxSurge: 1) paired with a
+    # pre-Deployment Argo CD Sync hook Job (openwebui-db-migrations, sync-wave: "-2")
+    # stepping one Alembic revision per transaction (modest bound on cross-revision
+    # lock windows; removes all-or-nothing chain commits so a 55P03 lock_timeout at
+    # revision N leaves prior revisions committed) with PGOPTIONS=-c lock_timeout=10s
+    # (bounds lock acquisition wait only, not intra-revision lock hold time).
+    # Audit every upgrade for BOTH backward compatibility AND long intra-revision DDL
+    # locks / large blocking backfills ("additive" alone is not enough for Job mode;
+    # e.g. v0.14.3's 5e7a2c9d4b13 held ACCESS EXCLUSIVE on chat_message ~5 min across
+    # a full chat scan before autocommit_block()). For schema-breaking or long-lock
+    # upgrades, switch temporarily to migrations.job.enabled=false,
+    # migrations.initContainer.enabled=true, strategy.type=Recreate, and raise
+    # lockWaitTimeoutSeconds >= expected migration duration (or set app.replicas=1
+    # in staging where autoscaling is disabled so waiting replicas do not crash-loop),
+    # then revert.
+    strategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 0
+        maxSurge: 1
     migrations:
-      initContainer:
+      lockWaitTimeoutSeconds: 300
+      ddlLockTimeout: "10s"
+      resources:
+        requests:
+          memory: "256Mi"
+          cpu: "100m"
+        limits:
+          memory: "1Gi"
+          cpu: "1000m"
+      job:
         enabled: true
+        activeDeadlineSeconds: 1800
+      initContainer:
+        enabled: false
     webuiUrl: "https://chat.ai-staging.chat"
     auth:
       signoutRedirectUrl: "https://chat.ai-staging.chat/auth"
