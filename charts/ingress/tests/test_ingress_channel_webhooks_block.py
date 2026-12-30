@@ -59,7 +59,7 @@ class TestWebPublicIngressWebhookBlock(unittest.TestCase):
                 self.assertEqual(block_rule["backend"]["service"]["name"], "block-channel-webhooks")
                 self.assertEqual(block_rule["backend"]["service"]["port"], {"name": "use-annotation"})
 
-                catch_all = paths[1]
+                catch_all = paths[-1]
                 self.assertEqual(catch_all["path"], "/")
                 self.assertEqual(catch_all["pathType"], "Prefix")
                 self.assertEqual(catch_all["backend"]["service"]["name"], "openwebui-service")
