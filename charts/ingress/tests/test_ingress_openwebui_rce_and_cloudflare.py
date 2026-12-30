@@ -91,8 +91,10 @@ class TestIngressOpenWebuiRceAndCloudflare(unittest.TestCase):
                 self.assertEqual(catch_all["path"], "/")
                 self.assertEqual(catch_all["backend"]["service"]["name"], "openwebui-service")
 
-    def test_prod_public_group_restricted_to_cloudflare_ipv4_cidrs(self):
+    def test_prod_public_and_api_groups_locked_down_to_loopback_cidr(self):
         docs = render_ingress_chart("argo/environments/prod/ingress-values.yaml")
+        self.assertEqual(len(docs), 7)
+
         public_ingresses = [
             d
             for d in docs
@@ -109,19 +111,29 @@ class TestIngressOpenWebuiRceAndCloudflare(unittest.TestCase):
             },
         )
 
-        expected_str = ",".join(CLOUDFLARE_IPV4_CIDRS)
-        for doc in public_ingresses:
+        api_ingresses = [
+            d
+            for d in docs
+            if d["metadata"]["annotations"].get("alb.ingress.kubernetes.io/group.name") == "api-group"
+        ]
+        self.assertEqual(
+            {d["metadata"]["name"] for d in api_ingresses},
+            {
+                "litellm-public-ingress",
+                "lago-api-ingress",
+            },
+        )
+
+        for doc in docs:
             name = doc["metadata"]["name"]
             cidrs_raw = doc["metadata"]["annotations"].get("alb.ingress.kubernetes.io/inbound-cidrs")
             self.assertEqual(
                 cidrs_raw,
-                expected_str,
-                f"Prod public-group ingress {name} must share exact Cloudflare IPv4 inbound-cidrs",
+                "127.0.0.1/32",
+                f"Prod ingress {name} must restrict inbound-cidrs to 127.0.0.1/32 during lockdown",
             )
             parsed = [ipaddress.IPv4Network(c.strip()) for c in cidrs_raw.split(",")]
-            self.assertEqual(len(parsed), 15)
-            # 15 CIDRs x 2 ports (80, 443) = 30 inbound SG rules, safely under AWS default SG quota (60).
-            self.assertLessEqual(len(parsed) * 2, 60)
+            self.assertEqual(parsed, [ipaddress.IPv4Network("127.0.0.1/32")])
 
     def test_staging_public_group_not_restricted_to_cloudflare(self):
         docs = render_ingress_chart("argo/environments/staging/ingress-values.yaml")
