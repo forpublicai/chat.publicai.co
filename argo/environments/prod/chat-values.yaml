@@ -17,16 +17,21 @@ open-webui:
         endpointUrl: "https://s3.eu-central-2.amazonaws.com"
     # Zero-downtime RollingUpdate (maxUnavailable: 0, maxSurge: 1) paired with a
     # pre-Deployment Argo CD Sync hook Job (openwebui-db-migrations, sync-wave: "-2").
-    # Backward-compatible migrations run to completion before Wave 0 touches
-    # Deployment/openwebui, so serving replicas stay live throughout the migration.
+    # The runner commits one Alembic revision per transaction with PostgreSQL
+    # lock_timeout (PGOPTIONS=-c lock_timeout=10s) so earlier DDL locks are released
+    # immediately and DDL fails fast instead of blocking live traffic.
     # IMPORTANT: Because the Sync Job runs at wave -2 while old pods are still serving,
-    # always audit upstream Alembic migrations for backward compatibility first.
-    # For schema-breaking / destructive upgrades where old pods cannot serve against
-    # the new schema (e.g., column drops/renames, in-place credential hashing, chat
-    # rewrites), do NOT combine Recreate with job.enabled=true (enforced via Helm fail);
-    # instead set migrations.job.enabled=false, migrations.initContainer.enabled=true,
-    # strategy.type=Recreate, and raise progressDeadlineSeconds (e.g. 7200) for that
-    # single release, then revert to Job + RollingUpdate + progressDeadlineSeconds=600.
+    # always audit upstream Alembic migrations for BOTH backward compatibility AND
+    # long-held DDL locks / large backfills (e.g., non-concurrent CREATE INDEX on large
+    # tables, table rewrites, or multi-minute row-locking backfills on hot tables —
+    # "additive" alone does not guarantee zero impact on serving traffic).
+    # For schema-breaking or long-lock upgrades, do NOT combine Recreate with
+    # job.enabled=true (enforced via Helm fail); instead set migrations.job.enabled=false,
+    # migrations.initContainer.enabled=true, strategy.type=Recreate, raise BOTH
+    # progressDeadlineSeconds (e.g. 7200) AND migrations.lockWaitTimeoutSeconds to >=
+    # expected migration duration (or temporarily run 1 replica so waiting replicas do
+    # not crash-loop and fire helper_job_last_run_status=0 alerts), then revert to
+    # Job + RollingUpdate + progressDeadlineSeconds=600 + lockWaitTimeoutSeconds=300.
     strategy:
       type: RollingUpdate
       rollingUpdate:
@@ -34,6 +39,7 @@ open-webui:
         maxSurge: 1
     migrations:
       lockWaitTimeoutSeconds: 300
+      ddlLockTimeout: "10s"
       job:
         enabled: true
         # Allow up to 2h (~3x headroom over the measured 39m12s v0.14.3 backfill across 160.5k chats)

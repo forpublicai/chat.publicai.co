@@ -4,9 +4,13 @@
 {{- $initCfg := $migrations.initContainer | default dict }}
 {{- if ($jobCfg.enabled | default false) }}
 {{- if eq $strategyType "Recreate" }}
-{{- fail "Invalid OpenWebUI migration config: app.strategy.type=Recreate cannot be combined with app.migrations.job.enabled=true because the Sync hook Job (sync-wave: -2) executes before Recreate terminates old pods. For schema-breaking upgrades, set app.migrations.job.enabled=false, app.migrations.initContainer.enabled=true, and app.strategy.type=Recreate (plus elevated progressDeadlineSeconds), then revert to Job + RollingUpdate after rollout." }}
+{{- fail "Invalid OpenWebUI migration config: app.strategy.type=Recreate cannot be combined with app.migrations.job.enabled=true because the Sync hook Job (sync-wave: -2) executes before Recreate terminates old pods. For schema-breaking or long-lock upgrades, set app.migrations.job.enabled=false, app.migrations.initContainer.enabled=true, and app.strategy.type=Recreate (plus elevated progressDeadlineSeconds and lockWaitTimeoutSeconds >= expected migration duration, or 1 replica), then revert to Job + RollingUpdate after rollout." }}
 {{- end }}
 {{- $lockKey := $initCfg.lockKey | default ($migrations.lockKey | default "7482910451928374") }}
+{{- $ddlLockTimeout := "10s" }}
+{{- if hasKey $migrations "ddlLockTimeout" }}
+{{- $ddlLockTimeout = toString $migrations.ddlLockTimeout }}
+{{- end }}
 {{- $otelCfg := $migrations.otel | default dict }}
 {{- $otelEnabled := and .Values.app.otel .Values.app.otel.enabled }}
 {{- if hasKey $otelCfg "enabled" }}
@@ -79,6 +83,12 @@ spec:
           value: {{ $migrations.lockPollIntervalSeconds | default 5 | toString | quote }}
         - name: MIGRATION_LOCK_HEARTBEAT_SECONDS
           value: {{ $migrations.lockHeartbeatSeconds | default 30 | toString | quote }}
+        - name: MIGRATION_DDL_LOCK_TIMEOUT
+          value: {{ $ddlLockTimeout | quote }}
+        {{- if and (ne $ddlLockTimeout "") (ne $ddlLockTimeout "0") (ne $ddlLockTimeout "0s") (ne $ddlLockTimeout "0ms") }}
+        - name: PGOPTIONS
+          value: {{ printf "-c lock_timeout=%s" $ddlLockTimeout | quote }}
+        {{- end }}
         - name: MIGRATION_RUNNER_MODE
           value: "job"
         {{- if $otelEnabled }}

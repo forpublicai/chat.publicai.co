@@ -34,19 +34,29 @@ app:
     maxIterations: "30"
     maxOutput: "30000"
 
-  # Serialized, lock-bounded, observable PostgreSQL Alembic migrations.
-  # Default (backward-compatible migrations): Argo CD Sync hook Job (sync-wave: "-2")
-  # runs BEFORE Wave 0 Deployment rollout so long migrations never terminate serving
-  # replicas and HPA scale-outs/restarts never contend on the advisory lock.
-  # Breaking-schema escape hatch: set job.enabled=false, initContainer.enabled=true,
-  # and strategy.type=Recreate (Helm enforces a fail guard if Recreate is combined
-  # with job.enabled=true), then restore Job + RollingUpdate after rollout.
+  # Serialized, lock-bounded, per-revision, observable PostgreSQL Alembic migrations.
+  # Default (backward-compatible AND lock-safe migrations): Argo CD Sync hook Job
+  # (sync-wave: "-2") runs BEFORE Wave 0 Deployment rollout, committing one revision
+  # per transaction with PostgreSQL lock_timeout so serving replicas stay live and
+  # DDL fails fast instead of queuing behind app traffic.
+  # IMPORTANT: "Additive" alone is NOT enough for Job mode — also audit for long-held
+  # DDL locks (e.g. non-concurrent CREATE INDEX on large tables, table rewrites) or
+  # multi-minute row-locking backfills on hot tables.
+  # Breaking / long-lock escape hatch: set job.enabled=false, initContainer.enabled=true,
+  # strategy.type=Recreate, raise progressDeadlineSeconds AND lockWaitTimeoutSeconds to
+  # >= expected migration duration (or temporarily run 1 replica so waiting replicas do
+  # not crash-loop and fire helper_job_last_run_status=0 alerts), then revert to Job +
+  # RollingUpdate + lockWaitTimeoutSeconds=300 after rollout (Helm enforces a fail guard
+  # if Recreate is combined with job.enabled=true).
   migrations:
     lockKey: "7482910451928374"
     # Bound pg_try_advisory_lock wait so a waiting job/replica can never hang forever
     lockWaitTimeoutSeconds: 300
     lockPollIntervalSeconds: 5
     lockHeartbeatSeconds: 30
+    # Bound PostgreSQL lock acquisition wait on Alembic's session (PGOPTIONS=-c lock_timeout=...)
+    # so DDL fails fast instead of blocking all subsequent queries on a table. Set "0" to disable.
+    ddlLockTimeout: "10s"
     otel:
       serviceName: "openwebui-db-migrations"
       httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"

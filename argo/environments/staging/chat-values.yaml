@@ -10,10 +10,13 @@ open-webui:
       tag: v0.14.3
     # Zero-downtime RollingUpdate (maxUnavailable: 0, maxSurge: 1) paired with a
     # pre-Deployment Argo CD Sync hook Job (openwebui-db-migrations, sync-wave: "-2")
-    # so backward-compatible migrations run once before Wave 0 without removing
-    # serving replicas. For schema-breaking upgrades where old pods cannot coexist
-    # with the new schema, switch temporarily to migrations.job.enabled=false,
-    # migrations.initContainer.enabled=true, and strategy.type=Recreate, then revert.
+    # committing one Alembic revision per transaction with PGOPTIONS=-c lock_timeout=10s.
+    # Audit every upgrade for BOTH backward compatibility AND long-held DDL locks /
+    # large blocking backfills ("additive" alone is not enough for Job mode). For
+    # schema-breaking or long-lock upgrades, switch temporarily to
+    # migrations.job.enabled=false, migrations.initContainer.enabled=true,
+    # strategy.type=Recreate, and raise lockWaitTimeoutSeconds >= expected migration
+    # duration (or run 1 replica so waiting replicas do not crash-loop), then revert.
     strategy:
       type: RollingUpdate
       rollingUpdate:
@@ -21,6 +24,7 @@ open-webui:
         maxSurge: 1
     migrations:
       lockWaitTimeoutSeconds: 300
+      ddlLockTimeout: "10s"
       job:
         enabled: true
         activeDeadlineSeconds: 1800

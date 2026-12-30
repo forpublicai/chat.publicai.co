@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit and Helm regression tests for zero-downtime, lock-bounded, observable OpenWebUI migrations."""
+"""Unit and Helm regression tests for zero-downtime, lock-bounded, per-revision, observable OpenWebUI migrations."""
 
 import importlib.util
 import io
@@ -12,6 +12,7 @@ import types
 import unittest
 import urllib.error
 from contextlib import redirect_stdout
+from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
 
@@ -23,6 +24,13 @@ CHAT_CHART = REPO_ROOT / "charts" / "chat"
 MIGRATION_SCRIPT = (
     CHAT_CHART / "charts" / "open-webui" / "scripts" / "run-db-migrations.py"
 )
+
+
+@dataclass
+class FakeScript:
+    revision: str
+    down_revision: str | tuple[str, ...] | None = None
+    depends_on: str | tuple[str, ...] | None = None
 
 
 def render_chat_chart(
@@ -114,7 +122,7 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
                     deploy["spec"]["strategy"]["rollingUpdate"]["maxSurge"], 1
                 )
 
-                # Job container mounts the ConfigMap and receives bounded lock + OTel env vars
+                # Job container mounts the ConfigMap and receives bounded lock, DDL lock_timeout, and OTel env vars
                 container = job["spec"]["template"]["spec"]["containers"][0]
                 self.assertEqual(
                     container["command"], ["python3", "/migrations/run-db-migrations.py"]
@@ -124,11 +132,32 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
                 self.assertEqual(c_env.get("MIGRATION_LOCK_TIMEOUT_SECONDS"), "300")
                 self.assertEqual(c_env.get("MIGRATION_LOCK_POLL_INTERVAL_SECONDS"), "5")
                 self.assertEqual(c_env.get("MIGRATION_LOCK_HEARTBEAT_SECONDS"), "30")
+                self.assertEqual(c_env.get("MIGRATION_DDL_LOCK_TIMEOUT"), "10s")
+                self.assertEqual(c_env.get("PGOPTIONS"), "-c lock_timeout=10s")
                 self.assertEqual(c_env.get("OTEL_SERVICE_NAME"), "openwebui-db-migrations")
                 self.assertEqual(
                     c_env.get("OTEL_EXPORTER_OTLP_HTTP_ENDPOINT"),
                     "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318",
                 )
+
+    def test_ddl_lock_timeout_can_be_tuned_or_disabled(self):
+        docs_custom = render_chat_chart(
+            "argo/environments/prod/chat-values.yaml",
+            extra_args=["--set", "open-webui.app.migrations.ddlLockTimeout=25s"],
+        )
+        job_custom = find_resource(docs_custom, "Job", "openwebui-db-migrations")
+        c_env = env_map(job_custom["spec"]["template"]["spec"]["containers"][0])
+        self.assertEqual(c_env.get("MIGRATION_DDL_LOCK_TIMEOUT"), "25s")
+        self.assertEqual(c_env.get("PGOPTIONS"), "-c lock_timeout=25s")
+
+        docs_disabled = render_chat_chart(
+            "argo/environments/prod/chat-values.yaml",
+            extra_args=["--set", "open-webui.app.migrations.ddlLockTimeout=0"],
+        )
+        job_disabled = find_resource(docs_disabled, "Job", "openwebui-db-migrations")
+        d_env = env_map(job_disabled["spec"]["template"]["spec"]["containers"][0])
+        self.assertEqual(d_env.get("MIGRATION_DDL_LOCK_TIMEOUT"), "0")
+        self.assertNotIn("PGOPTIONS", d_env)
 
     def test_opt_in_init_container_uses_same_bounded_observable_runner(self):
         docs = render_chat_chart(
@@ -160,6 +189,8 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
         i_env = env_map(init)
         self.assertEqual(i_env.get("MIGRATION_RUNNER_MODE"), "init_container")
         self.assertEqual(i_env.get("MIGRATION_LOCK_TIMEOUT_SECONDS"), "180")
+        self.assertEqual(i_env.get("MIGRATION_DDL_LOCK_TIMEOUT"), "10s")
+        self.assertEqual(i_env.get("PGOPTIONS"), "-c lock_timeout=10s")
         self.assertEqual(i_env.get("OTEL_SERVICE_NAME"), "openwebui-db-migrations")
         self.assertEqual(
             i_env.get("OTEL_EXPORTER_OTLP_HTTP_ENDPOINT"),
@@ -217,6 +248,7 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
                     self.assertIn("strategy.type=Recreate", res.stderr)
                     self.assertIn("migrations.job.enabled=false", res.stderr)
                     self.assertIn("migrations.initContainer.enabled=true", res.stderr)
+                    self.assertIn("lockWaitTimeoutSeconds", res.stderr)
 
     def test_breaking_upgrade_escape_hatch_recreate_with_init_container_renders(self):
         docs = render_chat_chart(
@@ -228,6 +260,8 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
                 "open-webui.app.migrations.job.enabled=false",
                 "--set",
                 "open-webui.app.migrations.initContainer.enabled=true",
+                "--set",
+                "open-webui.app.migrations.lockWaitTimeoutSeconds=7200",
                 "--set",
                 "open-webui.app.progressDeadlineSeconds=7200",
             ],
@@ -242,7 +276,10 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
         inits = pod_spec.get("initContainers", [])
         self.assertEqual(len(inits), 1)
         self.assertEqual(inits[0]["name"], "db-migrations")
-        self.assertEqual(env_map(inits[0]).get("MIGRATION_RUNNER_MODE"), "init_container")
+        i_env = env_map(inits[0])
+        self.assertEqual(i_env.get("MIGRATION_RUNNER_MODE"), "init_container")
+        self.assertEqual(i_env.get("MIGRATION_LOCK_TIMEOUT_SECONDS"), "7200")
+        self.assertEqual(i_env.get("PGOPTIONS"), "-c lock_timeout=10s")
         self.assertEqual(
             env_map(pod_spec["containers"][0]).get("ENABLE_DB_MIGRATIONS"), "false"
         )
@@ -266,6 +303,13 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
                 self.assertIn("migrations.job.enabled: false", agents_doc)
                 self.assertIn("migrations.initContainer.enabled: true", agents_doc)
                 self.assertIn("strategy.type: Recreate", agents_doc)
+                self.assertIn("long-held DDL locks", agents_doc)
+                self.assertIn("lockWaitTimeoutSeconds", agents_doc)
+                self.assertIn("1 replica", agents_doc)
+                self.assertIn("lock_timeout=10s", agents_doc)
+                if rel.endswith("component-playbooks.md"):
+                    self.assertIn("owui-mig-run:", agents_doc)
+                    self.assertIn("pg_terminate_backend", agents_doc)
 
     def test_clickstack_dashboards_include_openwebui_db_migrations_traces(self):
         for rel in (
@@ -279,7 +323,13 @@ class TestOpenWebUIMigrationHelmArchitecture(unittest.TestCase):
 
 
 class TestRunDbMigrationsBehavior(unittest.TestCase):
-    def _load_module(self, fake_psycopg2, fake_upgrade, fake_heads=("a8c3e5f2d917",), fake_pending=()):
+    def _load_module(
+        self,
+        fake_psycopg2,
+        fake_upgrade,
+        fake_heads=("a8c3e5f2d917",),
+        fake_pending=(),
+    ):
         fake_alembic = types.ModuleType("alembic")
         fake_command = types.ModuleType("alembic.command")
         fake_command.upgrade = fake_upgrade
@@ -343,16 +393,21 @@ class TestRunDbMigrationsBehavior(unittest.TestCase):
         revisions_before: list[str] | None = None,
         revisions_after: list[str] | None = None,
         holder_row=(4242, "owui-mig:openwebui-db-migrations-abcde", "active", 915),
+        orphan_rows=(),
     ):
         state = {
             "connect_kwargs": None,
             "try_lock_calls": 0,
             "unlocked_keys": [],
             "closed": False,
+            "current_revisions": list(revisions_before or []),
+            "revisions_after": (
+                list(revisions_after)
+                if revisions_after is not None
+                else list(revisions_before or [])
+            ),
             "upgraded": False,
         }
-        rev_before = list(revisions_before or [])
-        rev_after = list(revisions_after if revisions_after is not None else rev_before)
 
         class FakeCursor:
             def __init__(self):
@@ -368,6 +423,8 @@ class TestRunDbMigrationsBehavior(unittest.TestCase):
                 self._last_sql = sql
                 if "pg_locks" in sql:
                     state["holder_query"] = (sql, params)
+                if "owui-mig-run:%" in sql:
+                    state["orphan_query"] = sql
                 if "pg_advisory_unlock" in sql and params:
                     state["unlocked_keys"].append(params[0])
 
@@ -384,13 +441,23 @@ class TestRunDbMigrationsBehavior(unittest.TestCase):
                 if "pg_locks" in self._last_sql:
                     return holder_row
                 if "to_regclass" in self._last_sql:
-                    revs = rev_after if state["upgraded"] else rev_before
+                    revs = (
+                        state["revisions_after"]
+                        if state["upgraded"]
+                        else state["current_revisions"]
+                    )
                     return ("public.alembic_version",) if revs else (None,)
                 return None
 
             def fetchall(self):
+                if "owui-mig-run:%" in self._last_sql:
+                    return list(orphan_rows)
                 if "alembic_version" in self._last_sql:
-                    revs = rev_after if state["upgraded"] else rev_before
+                    revs = (
+                        state["revisions_after"]
+                        if state["upgraded"]
+                        else state["current_revisions"]
+                    )
                     return [(r,) for r in revs]
                 return []
 
@@ -414,22 +481,33 @@ class TestRunDbMigrationsBehavior(unittest.TestCase):
         fake_psycopg2.connect = connect
         return fake_psycopg2, state
 
-    def test_success_emits_structured_json_otel_trace_and_duration_metrics(self):
+    def test_success_steps_one_revision_per_transaction_with_pgoptions_and_telemetry(self):
         fake_psycopg2, state = self._make_fake_psycopg2(
             try_lock_sequence=[True],
             revisions_before=["0bd252b206fb"],
             revisions_after=["a8c3e5f2d917"],
         )
+        # iterate_revisions yields newest -> oldest
+        pending_desc = [
+            FakeScript("a8c3e5f2d917", down_revision="b7d4f1a2c960"),
+            FakeScript("b7d4f1a2c960", down_revision="9f6c2a8d1b43"),
+            FakeScript("9f6c2a8d1b43", down_revision="0bd252b206fb"),
+        ]
+        upgrade_calls = []
 
         def fake_upgrade(_cfg, target):
-            self.assertEqual(target, "head")
-            state["upgraded"] = True
+            upgrade_calls.append(
+                (target, os.environ.get("PGOPTIONS"), os.environ.get("PGAPPNAME"))
+            )
+            state["current_revisions"] = [target]
+            if target == "a8c3e5f2d917":
+                state["upgraded"] = True
 
         mod = self._load_module(
             fake_psycopg2,
             fake_upgrade,
             fake_heads=("a8c3e5f2d917",),
-            fake_pending=["r1", "r2", "r3"],
+            fake_pending=pending_desc,
         )
 
         posted = []
@@ -447,6 +525,7 @@ class TestRunDbMigrationsBehavior(unittest.TestCase):
             "POD_NAME": "openwebui-db-migrations-xyz",
             "MIGRATION_RUNNER_MODE": "job",
             "MIGRATION_LOCK_TIMEOUT_SECONDS": "30",
+            "MIGRATION_DDL_LOCK_TIMEOUT": "10s",
             "OTEL_SERVICE_NAME": "openwebui-db-migrations",
             "OTEL_EXPORTER_OTLP_HTTP_ENDPOINT": "http://collector:4318",
         }
@@ -455,9 +534,22 @@ class TestRunDbMigrationsBehavior(unittest.TestCase):
             with mock.patch.object(mod.urllib.request, "urlopen", side_effect=fake_urlopen):
                 with redirect_stdout(buf):
                     result = mod.run_migrations()
+            self.assertNotIn("PGOPTIONS", os.environ)
+            self.assertNotIn("PGAPPNAME", os.environ)
 
+        self.assertEqual(
+            upgrade_calls,
+            [
+                ("9f6c2a8d1b43", "-c lock_timeout=10s", "owui-mig-run:openwebui-db-migrations-xyz"),
+                ("b7d4f1a2c960", "-c lock_timeout=10s", "owui-mig-run:openwebui-db-migrations-xyz"),
+                ("a8c3e5f2d917", "-c lock_timeout=10s", "owui-mig-run:openwebui-db-migrations-xyz"),
+            ],
+        )
         self.assertEqual(result["status"], "success")
+        self.assertEqual(result["steps_planned"], 3)
+        self.assertEqual(result["steps_completed"], 3)
         self.assertEqual(result["migrations_applied"], 3)
+        self.assertEqual(result["ddl_lock_timeout"], "10s")
         self.assertEqual(state["unlocked_keys"], [7482910451928374])
         self.assertTrue(state["closed"])
         self.assertEqual(
@@ -476,7 +568,10 @@ class TestRunDbMigrationsBehavior(unittest.TestCase):
         summary = json_lines[0]
         self.assertEqual(summary["service"], "openwebui-db-migrations")
         self.assertEqual(summary["status"], "success")
+        self.assertEqual(summary["steps_planned"], 3)
+        self.assertEqual(summary["steps_completed"], 3)
         self.assertEqual(summary["migrations_applied"], 3)
+        self.assertEqual(summary["ddl_lock_timeout"], "10s")
         self.assertEqual(summary["from_revisions"], "0bd252b206fb")
         self.assertEqual(summary["to_revisions"], "a8c3e5f2d917")
         self.assertIn("duration_seconds", summary)
@@ -504,6 +599,177 @@ class TestRunDbMigrationsBehavior(unittest.TestCase):
         )
         status_metric = next(m for m in metrics if m["name"] == "helper_job_last_run_status")
         self.assertEqual(status_metric["gauge"]["dataPoints"][0]["asInt"], "1")
+
+    def test_branch_and_merge_diamond_collapses_parallel_branches_to_merge_point(self):
+        fake_psycopg2, state = self._make_fake_psycopg2(
+            try_lock_sequence=[True],
+            revisions_before=["r0"],
+            revisions_after=["r2"],
+        )
+        # r0 -> r1 -> (b1, b2) -> m -> r2  (reverse topological order)
+        pending_desc = [
+            FakeScript("r2", down_revision="m"),
+            FakeScript("m", down_revision=("b1", "b2")),
+            FakeScript("b2", down_revision="r1"),
+            FakeScript("b1", down_revision="r1"),
+            FakeScript("r1", down_revision="r0"),
+        ]
+        targets_called = []
+
+        def fake_upgrade(_cfg, target):
+            targets_called.append(target)
+            state["current_revisions"] = [target]
+            if target == "r2":
+                state["upgraded"] = True
+
+        mod = self._load_module(
+            fake_psycopg2,
+            fake_upgrade,
+            fake_heads=("r2",),
+            fake_pending=pending_desc,
+        )
+        env = {"DATABASE_URL": "postgresql://u:p@db:5432/openwebui"}
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True):
+            with redirect_stdout(buf):
+                result = mod.run_migrations()
+
+        self.assertEqual(targets_called, ["r1", "m", "r2"])
+        self.assertEqual(result["steps_planned"], 3)
+        self.assertEqual(result["steps_completed"], 3)
+        self.assertEqual(result["migrations_applied"], 5)
+
+    def test_ddl_lock_timeout_55p03_fails_fast_records_partial_progress_and_unlocks(self):
+        fake_psycopg2, state = self._make_fake_psycopg2(
+            try_lock_sequence=[True],
+            revisions_before=["r0"],
+        )
+        pending_desc = [
+            FakeScript("r3", down_revision="r2"),
+            FakeScript("r2", down_revision="r1"),
+            FakeScript("r1", down_revision="r0"),
+        ]
+
+        class SyntheticLockTimeout(RuntimeError):
+            pgcode = "55P03"
+
+        def fake_upgrade(_cfg, target):
+            if target == "r1":
+                state["current_revisions"] = ["r1"]
+                return
+            raise SyntheticLockTimeout("canceling statement due to lock timeout")
+
+        mod = self._load_module(
+            fake_psycopg2,
+            fake_upgrade,
+            fake_heads=("r3",),
+            fake_pending=pending_desc,
+        )
+        posted = []
+
+        class FakeResp:
+            def close(self):
+                pass
+
+        def fake_urlopen(req, timeout=None):
+            posted.append((req.full_url, json.loads(req.data.decode("utf-8"))))
+            return FakeResp()
+
+        env = {
+            "DATABASE_URL": "postgresql://u:p@db:5432/openwebui",
+            "MIGRATION_DDL_LOCK_TIMEOUT": "10s",
+            "OTEL_EXPORTER_OTLP_HTTP_ENDPOINT": "http://collector:4318",
+        }
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True):
+            with mock.patch.object(mod.urllib.request, "urlopen", side_effect=fake_urlopen):
+                with redirect_stdout(buf):
+                    with self.assertRaises(SyntheticLockTimeout):
+                        mod.run_migrations()
+
+        self.assertEqual(state["unlocked_keys"], [7482910451928374])
+        self.assertTrue(state["closed"])
+        json_lines = [
+            json.loads(line)
+            for line in buf.getvalue().splitlines()
+            if line.strip().startswith("{")
+        ]
+        summary = json_lines[0]
+        self.assertEqual(summary["status"], "ddl_lock_timeout")
+        self.assertEqual(summary["steps_planned"], 3)
+        self.assertEqual(summary["steps_completed"], 1)
+        self.assertEqual(summary["migrations_applied"], 1)
+        self.assertEqual(summary["from_revisions"], "r0")
+        self.assertEqual(summary["to_revisions"], "r1")
+        self.assertIn("lock_timeout", summary["error"])
+
+        metrics = posted[1][1]["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]
+        status_metric = next(m for m in metrics if m["name"] == "helper_job_last_run_status")
+        self.assertEqual(status_metric["gauge"]["dataPoints"][0]["asInt"], "0")
+
+    def test_pgoptions_helpers_preserve_existing_options_and_validate_duration(self):
+        fake_psycopg2, _ = self._make_fake_psycopg2(try_lock_sequence=[True])
+        mod = self._load_module(fake_psycopg2, lambda _cfg, _target: None)
+
+        self.assertEqual(mod.normalize_ddl_lock_timeout(None), "10s")
+        self.assertEqual(mod.normalize_ddl_lock_timeout("15s"), "15s")
+        self.assertEqual(mod.normalize_ddl_lock_timeout("5000ms"), "5000ms")
+        self.assertEqual(mod.normalize_ddl_lock_timeout("0"), "")
+        self.assertEqual(mod.normalize_ddl_lock_timeout("0s"), "")
+        self.assertEqual(mod.normalize_ddl_lock_timeout(""), "")
+        with self.assertRaises(ValueError):
+            mod.normalize_ddl_lock_timeout("10s -c statement_timeout=0")
+
+        self.assertEqual(mod.build_pgoptions(None, "10s"), "-c lock_timeout=10s")
+        self.assertEqual(
+            mod.build_pgoptions("-c work_mem=64MB", "10s"),
+            "-c work_mem=64MB -c lock_timeout=10s",
+        )
+        self.assertEqual(
+            mod.build_pgoptions("-c lock_timeout=5s", "10s"),
+            "-c lock_timeout=5s",
+        )
+        self.assertEqual(mod.build_pgoptions("-c work_mem=64MB", ""), "-c work_mem=64MB")
+
+    def test_orphaned_alembic_backend_blocks_execution_and_releases_advisory_lock(self):
+        fake_psycopg2, state = self._make_fake_psycopg2(
+            try_lock_sequence=[True],
+            revisions_before=["0bd252b206fb"],
+            orphan_rows=[
+                (
+                    9001,
+                    "owui-mig-run:openwebui-db-migrations-old",
+                    "active",
+                    420,
+                    "CREATE INDEX ix_message_parent_id ON message (parent_id)",
+                )
+            ],
+        )
+        upgrade_called = False
+
+        def fake_upgrade(_cfg, _target):
+            nonlocal upgrade_called
+            upgrade_called = True
+
+        mod = self._load_module(fake_psycopg2, fake_upgrade)
+        env = {"DATABASE_URL": "postgresql://u:p@db:5432/openwebui"}
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True):
+            with redirect_stdout(buf):
+                with self.assertRaises(mod.OrphanedMigrationBackendError) as ctx:
+                    mod.run_migrations()
+
+        self.assertFalse(upgrade_called)
+        self.assertEqual(state["unlocked_keys"], [7482910451928374])
+        self.assertTrue(state["closed"])
+        self.assertIn("pid=9001", str(ctx.exception))
+        self.assertIn("pg_terminate_backend", str(ctx.exception))
+        json_lines = [
+            json.loads(line)
+            for line in buf.getvalue().splitlines()
+            if line.strip().startswith("{")
+        ]
+        self.assertEqual(json_lines[0]["status"], "orphaned_backend")
 
     def test_lock_wait_polls_with_heartbeat_then_acquires(self):
         fake_psycopg2, state = self._make_fake_psycopg2(
@@ -618,7 +884,12 @@ class TestRunDbMigrationsBehavior(unittest.TestCase):
         def failing_upgrade(_cfg, _target):
             raise RuntimeError("synthetic migration failure")
 
-        mod = self._load_module(fake_psycopg2, failing_upgrade)
+        mod = self._load_module(
+            fake_psycopg2,
+            failing_upgrade,
+            fake_heads=("a8c3e5f2d917",),
+            fake_pending=[FakeScript("a8c3e5f2d917", down_revision="0bd252b206fb")],
+        )
         env = {"DATABASE_URL": "postgresql://u:p@db:5432/openwebui"}
         buf = io.StringIO()
         with mock.patch.dict(os.environ, env, clear=True):

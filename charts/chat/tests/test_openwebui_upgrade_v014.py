@@ -113,6 +113,8 @@ class TestOpenWebUIV014Upgrade(unittest.TestCase):
                 self.assertEqual(mig_env.get("ENABLE_DB_MIGRATIONS"), "false")
                 self.assertEqual(mig_env.get("PYTHONUNBUFFERED"), "1")
                 self.assertEqual(mig_env.get("MIGRATION_LOCK_TIMEOUT_SECONDS"), "300")
+                self.assertEqual(mig_env.get("MIGRATION_DDL_LOCK_TIMEOUT"), "10s")
+                self.assertEqual(mig_env.get("PGOPTIONS"), "-c lock_timeout=10s")
                 self.assertEqual(mig_env.get("OTEL_SERVICE_NAME"), "openwebui-db-migrations")
 
                 main_container = pod_spec["containers"][0]
