@@ -317,6 +317,14 @@ spec:
           value: "{{ .Values.app.auth.enableAdminChatAccess }}"
         - name: USER_PERMISSIONS_CHAT_CONTROLS
           value: "{{ .Values.app.auth.userPermissionsChatControls }}"
+        - name: USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS
+          value: "{{ if hasKey .Values.app.auth "userPermissionsWorkspaceToolsAccess" }}{{ .Values.app.auth.userPermissionsWorkspaceToolsAccess }}{{ else }}false{{ end }}"
+        - name: USER_PERMISSIONS_WORKSPACE_TOOLS_IMPORT
+          value: "{{ if hasKey .Values.app.auth "userPermissionsWorkspaceToolsImport" }}{{ .Values.app.auth.userPermissionsWorkspaceToolsImport }}{{ else }}false{{ end }}"
+        - name: USER_PERMISSIONS_WORKSPACE_TOOLS_ALLOW_SHARING
+          value: "{{ if hasKey .Values.app.auth "userPermissionsWorkspaceToolsAllowSharing" }}{{ .Values.app.auth.userPermissionsWorkspaceToolsAllowSharing }}{{ else }}false{{ end }}"
+        - name: USER_PERMISSIONS_WORKSPACE_TOOLS_ALLOW_PUBLIC_SHARING
+          value: "{{ if hasKey .Values.app.auth "userPermissionsWorkspaceToolsAllowPublicSharing" }}{{ .Values.app.auth.userPermissionsWorkspaceToolsAllowPublicSharing }}{{ else }}false{{ end }}"
         {{- $cookieSecure := "" }}
         {{- if and .Values.app.session (hasKey .Values.app.session "cookieSecure") }}
           {{- $cookieSecure = toString .Values.app.session.cookieSecure }}
@@ -359,6 +367,12 @@ spec:
           value: "{{ if hasKey .Values.app "enableOrjson" }}{{ .Values.app.enableOrjson }}{{ else }}false{{ end }}"
 
         # Runtime Safety & Abuse Guardrails (override permissive v0.13-v0.14+ defaults)
+        - name: ENABLE_TOOLS
+          value: "{{ if hasKey .Values.app "enableTools" }}{{ .Values.app.enableTools }}{{ else }}false{{ end }}"
+        - name: ENABLE_TOOL_SANDBOX
+          value: "{{ if hasKey .Values.app "enableToolSandbox" }}{{ .Values.app.enableToolSandbox }}{{ else }}true{{ end }}"
+        - name: TOOL_SANDBOX_ENGINE
+          value: {{ .Values.app.toolSandboxEngine | default "monty" | toString | quote }}
         - name: ENABLE_AUTOMATION_WEBHOOKS
           value: "{{ if hasKey .Values.app "enableAutomationWebhooks" }}{{ .Values.app.enableAutomationWebhooks }}{{ else }}false{{ end }}"
         - name: CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS
