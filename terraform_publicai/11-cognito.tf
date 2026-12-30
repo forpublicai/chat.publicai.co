@@ -4,7 +4,7 @@ data "aws_cognito_user_pool" "this" {
 
 data "aws_cognito_user_pool_client" "publicai_app" {
   user_pool_id = data.aws_cognito_user_pool.this.id
-  client_id    = "4c3er1ug19vpu5vdufaqsntqdc"
+  client_id    = "49dtipjdllj7l96qhlvo5r7mis"
 }
 
 # --- Cognito Pre Sign-Up Lambda Trigger (Auto-Confirm & Auto-Verify) ---
