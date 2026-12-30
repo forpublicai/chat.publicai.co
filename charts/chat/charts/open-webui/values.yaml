@@ -129,6 +129,16 @@ app:
   rag:
     embeddingEngine: "openai"
     embeddingModel: "Cohere/Cohere-embed-multilingual-v3.0"
+    # Batch multiple chunks per /v1/embeddings call (AWS Bedrock cohere.embed-multilingual-v3
+    # supports up to 96 texts/request; 64 gives a 64x reduction in HTTP calls with safety
+    # margin below Bedrock's 96-text cap and LiteLLM's per-user 30 RPM / 500k TPM budgets).
+    embeddingBatchSize: 64
+    # Bound concurrent /v1/embeddings requests per indexing buffer (0 = unlimited fan-out).
+    embeddingConcurrentRequests: 4
+    # Retry budget for transient 429/5xx embedding responses. OpenWebUI clamps Retry-After
+    # sleep to 10s, so 7 retries (70s) outlasts LiteLLM's 60s rate-limit window on very
+    # large documents or bulk Knowledge Base uploads.
+    embeddingMaxRetries: 7
     openaiApiBaseUrl: ""
     rerankingEngine: "external"
     rerankingModel: "Cohere/rerank-v3.5"

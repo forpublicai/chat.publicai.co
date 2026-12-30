@@ -63,6 +63,22 @@ spec:
           value: {{ if and (hasKey (index .Values "open-webui") "app") (hasKey (index .Values "open-webui").app "defaultModels") (index .Values "open-webui").app.defaultModels }}{{ (index .Values "open-webui").app.defaultModels | quote }}{{ else }}"swiss-ai/apertus-v1.5-70b"{{ end }}
         - name: TIKA_SERVER_VERSION
           value: {{ if and (hasKey (index .Values "open-webui") "app") (hasKey (index .Values "open-webui").app "contentExtraction") (index .Values "open-webui").app.contentExtraction.tikaServerVersion }}{{ (index .Values "open-webui").app.contentExtraction.tikaServerVersion | quote }}{{ else }}"4"{{ end }}
+        {{- $owRag := dict }}
+        {{- if and (hasKey (index .Values "open-webui") "app") (hasKey (index .Values "open-webui").app "rag") (index .Values "open-webui").app.rag }}
+          {{- $owRag = (index .Values "open-webui").app.rag }}
+        {{- end }}
+        {{- $syncEmbeddingBatchSize := 64 }}
+        {{- if and (hasKey $owRag "embeddingBatchSize") (not (kindIs "invalid" $owRag.embeddingBatchSize)) }}
+          {{- $syncEmbeddingBatchSize = $owRag.embeddingBatchSize }}
+        {{- end }}
+        {{- $syncEmbeddingConcurrentRequests := 4 }}
+        {{- if and (hasKey $owRag "embeddingConcurrentRequests") (not (kindIs "invalid" $owRag.embeddingConcurrentRequests)) }}
+          {{- $syncEmbeddingConcurrentRequests = $owRag.embeddingConcurrentRequests }}
+        {{- end }}
+        - name: EMBEDDING_BATCH_SIZE
+          value: {{ $syncEmbeddingBatchSize | toString | quote }}
+        - name: EMBEDDING_CONCURRENT_REQUESTS
+          value: {{ $syncEmbeddingConcurrentRequests | toString | quote }}
         - name: MODELS_CONFIG_FILE
           value: "/config/models.yaml"
         {{- if and .Values.helperJobs .Values.helperJobs.otel .Values.helperJobs.otel.enabled }}

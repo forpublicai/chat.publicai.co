@@ -455,6 +455,18 @@ spec:
         {{- if .Values.app.rag }}
         {{- $ragApiBase := .Values.app.rag.openaiApiBaseUrl | default (.Values.openai.baseUrl | default (printf "http://litellm-service.%s.svc.cluster.local:4000/v1" (.Values.global.platformNamespace | default "platform"))) }}
         {{- $ragRerankerUrl := .Values.app.rag.externalRerankerUrl | default (printf "%s/rerank" ((.Values.openai.baseUrl | default (printf "http://litellm-service.%s.svc.cluster.local:4000/v1" (.Values.global.platformNamespace | default "platform"))) | trimSuffix "/")) }}
+        {{- $ragEmbeddingBatchSize := 64 }}
+        {{- if and (hasKey .Values.app.rag "embeddingBatchSize") (not (kindIs "invalid" .Values.app.rag.embeddingBatchSize)) }}
+          {{- $ragEmbeddingBatchSize = .Values.app.rag.embeddingBatchSize }}
+        {{- end }}
+        {{- $ragEmbeddingConcurrentRequests := 4 }}
+        {{- if and (hasKey .Values.app.rag "embeddingConcurrentRequests") (not (kindIs "invalid" .Values.app.rag.embeddingConcurrentRequests)) }}
+          {{- $ragEmbeddingConcurrentRequests = .Values.app.rag.embeddingConcurrentRequests }}
+        {{- end }}
+        {{- $ragEmbeddingMaxRetries := 7 }}
+        {{- if and (hasKey .Values.app.rag "embeddingMaxRetries") (not (kindIs "invalid" .Values.app.rag.embeddingMaxRetries)) }}
+          {{- $ragEmbeddingMaxRetries = .Values.app.rag.embeddingMaxRetries }}
+        {{- end }}
         - name: EMBEDDING_ENGINE
           value: {{ .Values.app.rag.embeddingEngine | default "openai" | quote }}
         - name: RAG_EMBEDDING_ENGINE
@@ -463,6 +475,16 @@ spec:
           value: {{ .Values.app.rag.embeddingModel | default "Cohere/Cohere-embed-multilingual-v3.0" | quote }}
         - name: RAG_EMBEDDING_MODEL
           value: {{ .Values.app.rag.embeddingModel | default "Cohere/Cohere-embed-multilingual-v3.0" | quote }}
+        - name: EMBEDDING_BATCH_SIZE
+          value: {{ $ragEmbeddingBatchSize | toString | quote }}
+        - name: RAG_EMBEDDING_BATCH_SIZE
+          value: {{ $ragEmbeddingBatchSize | toString | quote }}
+        - name: EMBEDDING_CONCURRENT_REQUESTS
+          value: {{ $ragEmbeddingConcurrentRequests | toString | quote }}
+        - name: RAG_EMBEDDING_CONCURRENT_REQUESTS
+          value: {{ $ragEmbeddingConcurrentRequests | toString | quote }}
+        - name: EMBEDDING_MAX_RETRIES
+          value: {{ $ragEmbeddingMaxRetries | toString | quote }}
         - name: EMBEDDING_OPENAI_API_BASE_URL
           value: {{ $ragApiBase | quote }}
         - name: RAG_OPENAI_API_BASE_URL
