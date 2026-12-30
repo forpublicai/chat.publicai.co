@@ -14,13 +14,29 @@ ingresses:
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/group.name: public-group
+      # TEMPORARY EMERGENCY LOCKDOWN: block all external access while keeping the ALB running.
+      # Identical across all 5 public-group ingresses to avoid AWS LBC IngressGroup merge conflicts.
+      # Revert this PR to restore Cloudflare-only IPv4 inbound-cidrs.
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
       alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400
       alb.ingress.kubernetes.io/actions.block-channel-webhooks: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"404","messageBody":"Not Found"}}'
-    # Block unused public unauthenticated channel webhook endpoint at the ALB edge before forwarding to OpenWebUI.
+      alb.ingress.kubernetes.io/actions.block-openwebui-code-exec: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"403","messageBody":"Forbidden"}}'
+      alb.ingress.kubernetes.io/conditions.block-openwebui-code-exec: '[{"field":"http-request-method","httpRequestMethodConfig":{"Values":["POST","PUT","PATCH"]}}]'
+    # Block unused public unauthenticated channel webhooks and OpenWebUI Python tool/function
+    # write endpoints (POST/PUT/PATCH) at the ALB edge before forwarding to OpenWebUI.
+    # Uses ImplementationSpecific wildcard paths (1 path-pattern evaluation) + 1 host + 3 methods = 5 (AWS ALB rule max).
     paths:
       - path: /api/v1/channels/webhooks
         pathType: Prefix
         serviceName: block-channel-webhooks
+        portName: use-annotation
+      - path: /api/v1/tools*
+        pathType: ImplementationSpecific
+        serviceName: block-openwebui-code-exec
+        portName: use-annotation
+      - path: /api/v1/functions*
+        pathType: ImplementationSpecific
+        serviceName: block-openwebui-code-exec
         portName: use-annotation
       - path: /
         pathType: Prefix
@@ -40,6 +56,7 @@ ingresses:
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/group.name: public-group
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     targetService:
       name: model-list-service
       port: 8000
@@ -57,6 +74,10 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /health/readiness
       alb.ingress.kubernetes.io/group.name: api-group
+      # TEMPORARY EMERGENCY LOCKDOWN: block all external access while keeping the ALB running.
+      # Identical across all api-group ingresses to avoid AWS LBC IngressGroup merge conflicts.
+      # Revert this PR to restore external api-group access.
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     # Allowlist external inference/API routes only (no blanket /v1 so /v1/mcp/oauth/* stays blocked;
     # Admin UI is served separately on litellm.<domain> via Cloudflare Tunnel; /metrics and /health/* stay internal-only).
     paths:
@@ -96,6 +117,7 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /health
       alb.ingress.kubernetes.io/group.name: api-group
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     # Allowlist public API/UI/webhook routes only; keep /sidekiq and /metrics internal-only
     # (ClickStack scrapes /sidekiq/prometheus/metrics directly via platform-api-svc:3000).
     paths:
@@ -123,6 +145,7 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /api/health
       alb.ingress.kubernetes.io/group.name: public-group
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
       alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400
     targetService:
       name: clickstack-app
@@ -140,6 +163,7 @@ ingresses:
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/group.name: public-group
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     targetService:
       name: status-service
       port: 3000
@@ -157,6 +181,7 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /health
       alb.ingress.kubernetes.io/group.name: public-group
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     paths:
       - path: /subscription
       - path: /link
