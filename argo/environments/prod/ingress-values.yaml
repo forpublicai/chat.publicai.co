@@ -80,22 +80,39 @@ ingresses:
       alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     # Allowlist external inference/API routes only (no blanket /v1 so /v1/mcp/oauth/* stays blocked;
     # Admin UI is served separately on litellm.<domain> via Cloudflare Tunnel; /metrics and /health/* stay internal-only).
+    # Use pathType: Exact on single-endpoint routes so unexpected subpaths are rejected at the ALB;
+    # keep Prefix only on routes that legitimately serve resource/pass-through subpaths.
     paths:
       - path: /v1/chat/completions
+        pathType: Exact
       - path: /v1/completions
+        pathType: Exact
       - path: /v1/models
+        pathType: Exact
       - path: /v1/model/info
+        pathType: Exact
       - path: /v1/embeddings
+        pathType: Exact
       - path: /v1/rerank
+        pathType: Exact
       - path: /rerank
-      - path: /v1/responses
+        pathType: Exact
       - path: /v1/messages
-      - path: /v1/files
-      - path: /v1/batches
-      - path: /v1/cloudflare
-      - path: /v1/systemone
+        pathType: Exact
       - path: /spend/logs/v2
+        pathType: Exact
       - path: /deprecated/chat/completions
+        pathType: Exact
+      - path: /v1/responses
+        pathType: Prefix
+      - path: /v1/files
+        pathType: Prefix
+      - path: /v1/batches
+        pathType: Prefix
+      - path: /v1/cloudflare
+        pathType: Prefix
+      - path: /v1/systemone
+        pathType: Prefix
     targetService:
       name: litellm-service
       port: 4000
