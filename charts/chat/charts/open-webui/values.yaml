@@ -284,6 +284,9 @@ serviceAccount:
 
 secrets:
   name: chat-secrets
+  dbUser: "postgres"
+  # Leave empty to auto-disable MASTER_DATABASE_URL whenever dbUser != "postgres"
+  includeMasterDatabaseUrl: ""
   licenseKey: ""
   webuiSecretKey: ""
   databaseUrl: ""
