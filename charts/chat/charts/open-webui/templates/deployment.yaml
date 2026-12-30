@@ -739,17 +739,17 @@ spec:
         - name: REDACTION_PROXY_UPSTREAM_HOST
           value: "127.0.0.1"
         - name: REDACTION_PROXY_UPSTREAM_PORT
-          value: {{ .Values.app.port | quote }}
+          value: {{ .Values.app.port | int64 | quote }}
         - name: REDACTION_PROXY_LISTEN_HOST
           value: "0.0.0.0"
         - name: REDACTION_PROXY_LISTEN_PORT
-          value: {{ (.Values.app.secretRedaction.proxyPort | default 8081) | quote }}
+          value: {{ (.Values.app.secretRedaction.proxyPort | default 8081) | int64 | quote }}
         - name: REDACTION_PROXY_MAX_SCAN_BYTES
-          value: {{ (.Values.app.secretRedaction.maxScanBytes | default 52428800) | quote }}
+          value: {{ (.Values.app.secretRedaction.maxScanBytes | default 52428800) | int64 | quote }}
         - name: REDACTION_PROXY_MAX_ZIP_UNCOMPRESSED_BYTES
-          value: {{ (.Values.app.secretRedaction.maxZipUncompressedBytes | default 104857600) | quote }}
+          value: {{ (.Values.app.secretRedaction.maxZipUncompressedBytes | default 104857600) | int64 | quote }}
         - name: REDACTION_PROXY_MAX_ZIP_ENTRIES
-          value: {{ (.Values.app.secretRedaction.maxZipEntries | default 10000) | quote }}
+          value: {{ (.Values.app.secretRedaction.maxZipEntries | default 10000) | int64 | quote }}
         - name: REDACTION_PROXY_LOG_LEVEL
           value: {{ (.Values.app.secretRedaction.logLevel | default "warning") | quote }}
         resources:

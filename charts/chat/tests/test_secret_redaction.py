@@ -4,6 +4,7 @@
 import ast
 import importlib.util
 import io
+import os
 import shutil
 import subprocess
 import sys
@@ -312,6 +313,30 @@ class TestSecretRedactionHelmRendering(unittest.TestCase):
                 self.assertIsNotNone(job)
                 env = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
                 self.assertEqual(env.get("ENABLE_SECRET_REDACTION_TRIGGERS"), "true")
+
+                # 5. All numeric REDACTION_PROXY_* env vars render as plain integers (never Go float64 scientific notation)
+                proxy_c = next(c for c in dep["spec"]["template"]["spec"]["containers"] if c["name"] == "secret-redaction-proxy")
+                proxy_env = {e["name"]: e.get("value") for e in proxy_c["env"]}
+                for var, expected in [
+                    ("REDACTION_PROXY_UPSTREAM_PORT", "8080"),
+                    ("REDACTION_PROXY_LISTEN_PORT", "8081"),
+                    ("REDACTION_PROXY_MAX_SCAN_BYTES", "52428800"),
+                    ("REDACTION_PROXY_MAX_ZIP_UNCOMPRESSED_BYTES", "104857600"),
+                    ("REDACTION_PROXY_MAX_ZIP_ENTRIES", "10000"),
+                ]:
+                    raw_val = proxy_env.get(var)
+                    self.assertEqual(raw_val, expected, f"{var} rendered as {raw_val!r} instead of {expected!r}")
+                    self.assertTrue(raw_val.isdigit(), f"{var} must be plain digits, got {raw_val!r}")
+
+    def test_parse_env_int_handles_scientific_notation_and_plain_ints(self):
+        proxy = load_proxy_module()
+        with mock.patch.dict(os.environ, {"REDACTION_PROXY_TEST_INT": "5.24288e+07"}):
+            self.assertEqual(proxy._parse_env_int("REDACTION_PROXY_TEST_INT", 1), 52428800)
+        with mock.patch.dict(os.environ, {"REDACTION_PROXY_TEST_INT": "104857600"}):
+            self.assertEqual(proxy._parse_env_int("REDACTION_PROXY_TEST_INT", 1), 104857600)
+        with mock.patch.dict(os.environ, {"REDACTION_PROXY_TEST_INT": "3.14"}):
+            with self.assertRaises(ValueError):
+                proxy._parse_env_int("REDACTION_PROXY_TEST_INT", 1)
 
     def test_can_be_cleanly_disabled_via_values(self):
         docs = render_chat_chart(
