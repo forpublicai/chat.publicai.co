@@ -77,10 +77,9 @@ class TestOpenWebUIToolsHardeningHelm(unittest.TestCase):
                 self.assertEqual(ow_env.get("USER_PERMISSIONS_WORKSPACE_TOOLS_ALLOW_SHARING"), "false")
                 self.assertEqual(ow_env.get("USER_PERMISSIONS_WORKSPACE_TOOLS_ALLOW_PUBLIC_SHARING"), "false")
 
-                # Admin-only Functions (filters/toggles) and MCP Tool Servers must remain enabled
+                # Admin-only Functions (filters/toggles) must remain enabled
                 self.assertNotEqual(ow_env.get("ENABLE_PLUGINS"), "false")
                 self.assertNotEqual(ow_env.get("ENABLE_FUNCTIONS"), "false")
-                self.assertNotEqual(ow_env.get("ENABLE_TOOL_SERVERS"), "false")
 
                 syncer_env = env_map(syncer["spec"]["template"]["spec"]["containers"][0])
                 self.assertEqual(syncer_env.get("ENFORCE_WORKSPACE_TOOLS_DISABLED"), "true")
@@ -209,7 +208,11 @@ class TestSyncOpenWebUIConfigToolsHardening(unittest.TestCase):
             ),
         ]
 
-        upserts, group_updates = self._run_sync(existing_user_perms, group_rows)
+        upserts, group_updates = self._run_sync(
+            existing_user_perms,
+            group_rows,
+            extra_env={"ENFORCE_BARE_MINIMUM_LOCKDOWN": "false"},
+        )
 
         self.assertIs(upserts.get("tools.sandbox.enable"), True)
         self.assertEqual(upserts.get("tools.sandbox.engine"), "monty")
@@ -241,7 +244,10 @@ class TestSyncOpenWebUIConfigToolsHardening(unittest.TestCase):
         upserts, group_updates = self._run_sync(
             existing_user_perms,
             group_rows,
-            extra_env={"ENFORCE_WORKSPACE_TOOLS_DISABLED": "false"},
+            extra_env={
+                "ENFORCE_BARE_MINIMUM_LOCKDOWN": "false",
+                "ENFORCE_WORKSPACE_TOOLS_DISABLED": "false",
+            },
         )
         self.assertNotIn("user.permissions", upserts)
         self.assertEqual(group_updates, {})

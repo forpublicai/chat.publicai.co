@@ -25,11 +25,67 @@ app:
   # Runtime safety & abuse guardrails (override permissive v0.13-v0.14+ upstream defaults)
   # Hard kill-switch: disable custom Python workspace tools (POST /api/v1/tools/create executes
   # user-supplied Python server-side on import). Env-only (cannot be overridden by persistent DB
-  # config). Leaves admin-only Functions (filters/toggles) and MCP Tool Servers intact.
+  # config). Leaves admin-only Functions (filters/toggles) intact.
   enableTools: "false"
   # Defense-in-depth: if workspace tools are ever re-enabled, force sandboxed execution (pydantic_monty)
   enableToolSandbox: "true"
   toolSandboxEngine: "monty"
+  # Bare-minimum attack-surface lockdown: disable every non-essential OpenWebUI v0.14+ subsystem
+  # (env-only kill-switches + persisted DB config & user/group permission enforcement via config-syncer).
+  # Keeps core chat, OAuth SSO, SearxNG web search, Tika/RAG file upload, and admin-only Functions.
+  hardening:
+    bareMinimumLockdown: "true"
+    # Env-only hard kill-switches (cannot be overridden by persisted DB config)
+    enableToolServers: "false"
+    enablePipInstallFrontmatterRequirements: "false"
+    enableRuntimes: "false"
+    enableKbExec: "false"
+    enableScim: "false"
+    enableOpenaiApiPassthrough: "false"
+    enableInitialAdminSignup: "false"
+    enablePublicActiveUsersCount: "false"
+    enableProfileImageUrlForwarding: "false"
+    enablePyodideFilePersistence: "false"
+    enableEasterEggs: "false"
+    enableLocalWebFetch: "false"
+    enableOllamaApi: "false"
+    # Feature kill-switches (mirrored to persisted DB config by config-syncer)
+    enableApiKeys: "false"
+    enablePasswordChangeForm: "false"
+    enableCodeExecution: "false"
+    enableCodeInterpreter: "false"
+    enableAutomations: "false"
+    enableSubagents: "false"
+    enableTether: "false"
+    enableTasks: "false"
+    enableApps: "false"
+    enableProgrammaticToolCalling: "false"
+    enableToolSearch: "false"
+    enableUserWebhooks: "false"
+    enableCalendar: "false"
+    enableCalendarCaldav: "false"
+    enableCalendarPublishing: "false"
+    enableCalendarSubscriptions: "false"
+    enableGoogleDriveIntegration: "false"
+    enableOnedriveIntegration: "false"
+    enableDirectConnections: "false"
+    enableLdap: "false"
+    enableChannels: "false"
+    enableEncryptedChannels: "false"
+    enableComments: "false"
+    enableTeams: "false"
+    enableNotes: "false"
+    enableCanvas: "false"
+    enableArtifacts: "false"
+    enableFolders: "false"
+    enableMemories: "false"
+    enableMemoryBackgroundReview: "false"
+    enableCommunitySharing: "false"
+    enableUserStatus: "false"
+    enableNotifications: "false"
+    enableImageGeneration: "false"
+    enableImageEdit: "false"
+    enableVideoGeneration: "false"
   # Disable unused unauthenticated /api/v1/automations/hooks/{id}/{token} webhook surface (v0.14.0+)
   enableAutomationWebhooks: "false"
   # Keep pre-v0.13.0 tool-call loop cap instead of the new 1024-round default
