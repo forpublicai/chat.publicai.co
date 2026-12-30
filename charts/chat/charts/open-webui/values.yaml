@@ -36,12 +36,17 @@ app:
 
   # Serialized, lock-bounded, per-revision, observable PostgreSQL Alembic migrations.
   # Default (backward-compatible AND lock-safe migrations): Argo CD Sync hook Job
-  # (sync-wave: "-2") runs BEFORE Wave 0 Deployment rollout, committing one revision
-  # per transaction with PostgreSQL lock_timeout so serving replicas stay live and
-  # DDL fails fast instead of queuing behind app traffic.
-  # IMPORTANT: "Additive" alone is NOT enough for Job mode — also audit for long-held
-  # DDL locks (e.g. non-concurrent CREATE INDEX on large tables, table rewrites) or
-  # multi-minute row-locking backfills on hot tables.
+  # (sync-wave: "-2") runs BEFORE Wave 0 Deployment rollout, stepping one revision
+  # per transaction as a modest bound on cross-revision lock hold windows (trade-off:
+  # removes all-or-nothing chain commits — a 55P03 lock_timeout at revision N leaves
+  # revisions 1..N-1 committed while old pods serve, acceptable only when every
+  # revision is backward-compatible) with PostgreSQL lock_timeout so DDL fails fast
+  # instead of waiting indefinitely behind app traffic.
+  # IMPORTANT: "Additive" alone is NOT enough for Job mode, and neither per-revision
+  # stepping nor lock_timeout (which only bounds waiting to ACQUIRE a lock, not lock
+  # HOLD duration) prevents long intra-revision locks (e.g. non-concurrent CREATE INDEX
+  # on large tables, table rewrites, or ADD COLUMN + multi-minute table scan inside a
+  # single revision before autocommit_block(), as in v0.14.3's 5e7a2c9d4b13).
   # Breaking / long-lock escape hatch: set job.enabled=false, initContainer.enabled=true,
   # strategy.type=Recreate, raise progressDeadlineSeconds AND lockWaitTimeoutSeconds to
   # >= expected migration duration (or temporarily run 1 replica so waiting replicas do
@@ -54,8 +59,9 @@ app:
     lockWaitTimeoutSeconds: 300
     lockPollIntervalSeconds: 5
     lockHeartbeatSeconds: 30
-    # Bound PostgreSQL lock acquisition wait on Alembic's session (PGOPTIONS=-c lock_timeout=...)
-    # so DDL fails fast instead of blocking all subsequent queries on a table. Set "0" to disable.
+    # Bound waiting to ACQUIRE a PostgreSQL lock on Alembic's session (PGOPTIONS=-c lock_timeout=...)
+    # so queued DDL fails fast instead of stalling subsequent queries on a table. Does not bound
+    # how long a lock is HELD once acquired inside a single revision. Set "0" to disable.
     ddlLockTimeout: "10s"
     otel:
       serviceName: "openwebui-db-migrations"

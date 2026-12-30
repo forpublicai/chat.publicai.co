@@ -17,14 +17,18 @@ open-webui:
         endpointUrl: "https://s3.eu-central-2.amazonaws.com"
     # Zero-downtime RollingUpdate (maxUnavailable: 0, maxSurge: 1) paired with a
     # pre-Deployment Argo CD Sync hook Job (openwebui-db-migrations, sync-wave: "-2").
-    # The runner commits one Alembic revision per transaction with PostgreSQL
-    # lock_timeout (PGOPTIONS=-c lock_timeout=10s) so earlier DDL locks are released
-    # immediately and DDL fails fast instead of blocking live traffic.
+    # The runner steps one Alembic revision per transaction as a modest bound on
+    # cross-revision lock hold windows (trade-off: no all-or-nothing chain commit —
+    # a 55P03 lock_timeout at revision N leaves revisions 1..N-1 committed while old
+    # pods keep serving, so every revision must be backward-compatible) and sets
+    # PGOPTIONS=-c lock_timeout=10s so DDL fails fast when waiting to acquire a lock.
     # IMPORTANT: Because the Sync Job runs at wave -2 while old pods are still serving,
     # always audit upstream Alembic migrations for BOTH backward compatibility AND
-    # long-held DDL locks / large backfills (e.g., non-concurrent CREATE INDEX on large
-    # tables, table rewrites, or multi-minute row-locking backfills on hot tables —
-    # "additive" alone does not guarantee zero impact on serving traffic).
+    # long intra-revision locks / large backfills (e.g., non-concurrent CREATE INDEX
+    # on large tables, table rewrites, or ADD COLUMN + multi-minute table scan inside
+    # one revision before autocommit_block(), as in v0.14.3's 5e7a2c9d4b13 — neither
+    # per-revision stepping nor lock_timeout prevents locks held inside one revision,
+    # and "additive" alone does not guarantee zero impact on serving traffic).
     # For schema-breaking or long-lock upgrades, do NOT combine Recreate with
     # job.enabled=true (enforced via Helm fail); instead set migrations.job.enabled=false,
     # migrations.initContainer.enabled=true, strategy.type=Recreate, raise BOTH

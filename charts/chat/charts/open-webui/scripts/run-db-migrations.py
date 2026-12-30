@@ -5,22 +5,38 @@ Designed to run either in an Argo CD pre-Deployment Sync hook Job (default, so
 long migrations never remove serving replicas) or in an optional Deployment
 initContainer.
 
-Key safety guarantees:
+Key safety properties and explicit limits:
 - Enforces a bounded pg_try_advisory_lock wait with periodic holder diagnostics
   so waiting replicas/jobs can never hang indefinitely.
 - Checks pg_stat_activity for any orphaned active Alembic SQLAlchemy backend
   (owui-mig-run:*) from a previously killed pod before running migrations.
 - Configures a PostgreSQL migration-session lock_timeout via PGOPTIONS so DDL
-  fails fast instead of queuing behind live app queries and stalling all
-  subsequent traffic on the table.
-- Steps through pending Alembic revisions one revision at a time so upstream
-  open_webui/migrations/env.py (which uses a single begin_transaction() without
-  transaction_per_migration=True) commits and releases DDL/row locks after each
-  revision instead of holding them across an entire multi-revision upgrade chain.
-- Handles SIGTERM/SIGINT cleanly so graceful pod deletion rolls back the active
-  single-revision transaction and closes Alembic's connection before releasing
-  the advisory lock.
-- Emits structured JSON logs plus OTLP HTTP trace and metric telemetry.
+  fails fast instead of waiting indefinitely behind live app queries and
+  queuing subsequent traffic on the table. Note: lock_timeout only bounds
+  waiting to ACQUIRE a lock — it does not cap how long a lock is HELD once
+  acquired inside a single revision (e.g., ADD COLUMN followed by a long table
+  scan before an autocommit_block()).
+- Steps through pending Alembic revisions one revision at a time because
+  upstream backend/open_webui/migrations/env.py (lines 108-109) calls
+  alembic.context.begin_transaction() without transaction_per_migration=True.
+  This provides a modest bound on cross-revision lock hold windows (earlier
+  revisions commit before later revisions begin), NOT protection against long
+  intra-revision locks. Trade-off: per-revision commits remove all-or-nothing
+  chain semantics — a failure or 55P03 lock_timeout at revision N leaves
+  revisions 1..N-1 committed while old pods keep serving (safe only when every
+  intermediate revision is backward-compatible).
+- Handles SIGTERM/SIGINT so graceful pod deletion aborts cleanly before
+  releasing the advisory lock. Any uncommitted SQL transaction rolls back, but
+  prior committed revisions and any batches already committed inside a
+  revision's op.get_context().autocommit_block() (such as 5e7a2c9d4b13's
+  per-100-chat backfill) STAY committed while alembic_version remains at the
+  previous revision; recovering a partially applied autocommit_block() data
+  migration requires either a forward re-run (if the revision is re-entrant)
+  or a database snapshot restore.
+- Emits step-boundary stdout logs plus end-of-run structured JSON summary logs
+  and OTLP HTTP trace/metric telemetry (no in-flight periodic progress/ETA
+  gauge during a single long revision; live batch progress comes from upstream
+  migration log lines).
 """
 
 import json
@@ -309,15 +325,22 @@ def plan_upgrade_targets(
 ) -> tuple[list[tuple[str, int]], int | None]:
     """Build an ordered list of (target_revision, covered_revision_count) steps.
 
-    Upstream open_webui/migrations/env.py calls context.begin_transaction()
-    without transaction_per_migration=True, so a single command.upgrade(..., 'head')
-    wraps all pending revisions in one transaction and holds earlier DDL locks
-    (e.g., ALTER TABLE / CREATE INDEX) until the final revision commits.
+    Upstream backend/open_webui/migrations/env.py (lines 108-109) calls
+    alembic.context.begin_transaction() without transaction_per_migration=True,
+    so a single command.upgrade(..., 'head') wraps pending revisions in one
+    outer transaction until the chain completes (or until a revision enters
+    op.get_context().autocommit_block(), which commits the outer transaction
+    before its internal batches).
 
-    On linear chains, this plans one target per pending revision so each revision
-    commits and releases its locks immediately. If a branch/merge diamond appears
-    in the path, parallel branches are collapsed up to their single-head merge
-    revision so command.upgrade() never fails with RangeNotAncestorError.
+    On linear chains, this plans one target per pending revision as a modest
+    bound on cross-revision lock hold windows (each revision commits before the
+    next begins). Note that this does not shorten locks held within a single
+    revision, and it removes all-or-nothing chain commit semantics: a failure or
+    55P03 lock timeout at revision N leaves revisions 1..N-1 committed while old
+    pods continue serving (acceptable only when every revision is
+    backward-compatible). If a branch/merge diamond appears in the path,
+    parallel branches are collapsed up to their single-head merge revision so
+    command.upgrade() never fails with RangeNotAncestorError.
     """
     if head_revs and set(from_revs) == set(head_revs):
         return [], 0
@@ -634,8 +657,10 @@ def run_migrations() -> dict[str, Any]:
     def _handle_termination_signal(signum: int, _frame: Any) -> None:
         sig_name = signal.Signals(signum).name
         raise MigrationTerminatedError(
-            f"Received {sig_name}; aborting migration runner cleanly so the active "
-            "single-revision transaction rolls back before releasing the advisory lock."
+            f"Received {sig_name}; aborting migration runner before releasing the advisory lock. "
+            "Any uncommitted transaction rolls back, but prior revisions and already-committed "
+            "autocommit_block() batches stay committed while alembic_version remains at the "
+            "previous revision — recover via forward re-run (if re-entrant) or DB snapshot restore."
         )
 
     try:

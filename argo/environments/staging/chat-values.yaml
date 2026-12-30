@@ -10,13 +10,18 @@ open-webui:
       tag: v0.14.3
     # Zero-downtime RollingUpdate (maxUnavailable: 0, maxSurge: 1) paired with a
     # pre-Deployment Argo CD Sync hook Job (openwebui-db-migrations, sync-wave: "-2")
-    # committing one Alembic revision per transaction with PGOPTIONS=-c lock_timeout=10s.
-    # Audit every upgrade for BOTH backward compatibility AND long-held DDL locks /
-    # large blocking backfills ("additive" alone is not enough for Job mode). For
-    # schema-breaking or long-lock upgrades, switch temporarily to
-    # migrations.job.enabled=false, migrations.initContainer.enabled=true,
-    # strategy.type=Recreate, and raise lockWaitTimeoutSeconds >= expected migration
-    # duration (or run 1 replica so waiting replicas do not crash-loop), then revert.
+    # stepping one Alembic revision per transaction (modest bound on cross-revision
+    # lock windows; removes all-or-nothing chain commits so a 55P03 lock_timeout at
+    # revision N leaves prior revisions committed) with PGOPTIONS=-c lock_timeout=10s
+    # (bounds lock acquisition wait only, not intra-revision lock hold time).
+    # Audit every upgrade for BOTH backward compatibility AND long intra-revision DDL
+    # locks / large blocking backfills ("additive" alone is not enough for Job mode;
+    # e.g. v0.14.3's 5e7a2c9d4b13 held ACCESS EXCLUSIVE on chat_message ~5 min across
+    # a full chat scan before autocommit_block()). For schema-breaking or long-lock
+    # upgrades, switch temporarily to migrations.job.enabled=false,
+    # migrations.initContainer.enabled=true, strategy.type=Recreate, and raise
+    # lockWaitTimeoutSeconds >= expected migration duration (or run 1 replica so
+    # waiting replicas do not crash-loop), then revert.
     strategy:
       type: RollingUpdate
       rollingUpdate:
