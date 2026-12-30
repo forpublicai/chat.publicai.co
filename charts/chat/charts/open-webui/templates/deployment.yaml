@@ -724,3 +724,80 @@ spec:
           timeoutSeconds: {{ .Values.app.probes.liveness.timeoutSeconds | default 5 }}
           failureThreshold: {{ .Values.app.probes.liveness.failureThreshold | default 5 }}
         {{- end }}
+      {{- if and .Values.app.secretRedaction .Values.app.secretRedaction.uploadProxyEnabled }}
+      - name: secret-redaction-proxy
+        image: {{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}
+        imagePullPolicy: {{ .Values.app.image.pullPolicy | default "IfNotPresent" }}
+        command:
+        - python3
+        - /proxy/secret-redaction-proxy.py
+        ports:
+        - containerPort: {{ .Values.app.secretRedaction.proxyPort | default 8081 }}
+        env:
+        - name: PYTHONUNBUFFERED
+          value: "1"
+        - name: REDACTION_PROXY_UPSTREAM_HOST
+          value: "127.0.0.1"
+        - name: REDACTION_PROXY_UPSTREAM_PORT
+          value: {{ .Values.app.port | quote }}
+        - name: REDACTION_PROXY_LISTEN_HOST
+          value: "0.0.0.0"
+        - name: REDACTION_PROXY_LISTEN_PORT
+          value: {{ (.Values.app.secretRedaction.proxyPort | default 8081) | quote }}
+        - name: REDACTION_PROXY_MAX_SCAN_BYTES
+          value: {{ (.Values.app.secretRedaction.maxScanBytes | default 52428800) | quote }}
+        - name: REDACTION_PROXY_MAX_ZIP_UNCOMPRESSED_BYTES
+          value: {{ (.Values.app.secretRedaction.maxZipUncompressedBytes | default 104857600) | quote }}
+        - name: REDACTION_PROXY_MAX_ZIP_ENTRIES
+          value: {{ (.Values.app.secretRedaction.maxZipEntries | default 10000) | quote }}
+        - name: REDACTION_PROXY_LOG_LEVEL
+          value: {{ (.Values.app.secretRedaction.logLevel | default "warning") | quote }}
+        resources:
+          requests:
+            memory: {{ (.Values.app.secretRedaction.resources.requests.memory | default "128Mi") | quote }}
+            cpu: {{ (.Values.app.secretRedaction.resources.requests.cpu | default "50m") | quote }}
+          limits:
+            memory: {{ (.Values.app.secretRedaction.resources.limits.memory | default "256Mi") | quote }}
+            cpu: {{ (.Values.app.secretRedaction.resources.limits.cpu | default "500m") | quote }}
+        {{- if and .Values.app.preStop .Values.app.preStop.enabled }}
+        lifecycle:
+          preStop:
+            exec:
+              command:
+              - /bin/sh
+              - -c
+              - "sleep {{ .Values.app.preStop.sleepSeconds | default 5 }}"
+        {{- end }}
+        startupProbe:
+          httpGet:
+            path: /_proxy/health
+            port: {{ .Values.app.secretRedaction.proxyPort | default 8081 }}
+          initialDelaySeconds: 2
+          periodSeconds: 2
+          timeoutSeconds: 3
+          failureThreshold: 15
+        readinessProbe:
+          httpGet:
+            path: /_proxy/ready
+            port: {{ .Values.app.secretRedaction.proxyPort | default 8081 }}
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        livenessProbe:
+          httpGet:
+            path: /_proxy/health
+            port: {{ .Values.app.secretRedaction.proxyPort | default 8081 }}
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 5
+        volumeMounts:
+        - name: secret-redaction-proxy-script
+          mountPath: /proxy
+          readOnly: true
+      volumes:
+      - name: secret-redaction-proxy-script
+        configMap:
+          name: {{ .Values.app.secretRedaction.configMapName | default (printf "%s-secret-redaction-proxy" .Release.Name) }}
+      {{- end }}

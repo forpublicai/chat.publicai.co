@@ -71,6 +71,8 @@ spec:
           value: {{ if and (hasKey (index .Values "open-webui") "app") (hasKey (index .Values "open-webui").app "enableToolSandbox") }}{{ (index .Values "open-webui").app.enableToolSandbox | toString | quote }}{{ else }}"true"{{ end }}
         - name: TOOL_SANDBOX_ENGINE
           value: {{ if and (hasKey (index .Values "open-webui") "app") (index .Values "open-webui").app.toolSandboxEngine }}{{ (index .Values "open-webui").app.toolSandboxEngine | toString | quote }}{{ else }}"monty"{{ end }}
+        - name: ENABLE_SECRET_REDACTION_TRIGGERS
+          value: {{ if and (hasKey (index .Values "open-webui") "app") (hasKey (index .Values "open-webui").app "secretRedaction") (hasKey (index .Values "open-webui").app.secretRedaction "dbTriggersEnabled") }}{{ (index .Values "open-webui").app.secretRedaction.dbTriggersEnabled | toString | quote }}{{ else }}"true"{{ end }}
         - name: MODELS_CONFIG_FILE
           value: "/config/models.yaml"
         {{- if and .Values.helperJobs .Values.helperJobs.otel .Values.helperJobs.otel.enabled }}
