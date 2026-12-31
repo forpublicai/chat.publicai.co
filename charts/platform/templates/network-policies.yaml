@@ -1,0 +1,668 @@
+{{- if .Values.networkPolicies.enabled }}
+{{- $ns := .Values.global.namespace | default .Release.Namespace }}
+{{- $np := .Values.networkPolicies }}
+{{- $dnsCidrs := $np.dnsCidrs }}
+{{- $vpcCidr := $np.vpcCidr }}
+{{- $albSubnets := $np.albSubnets }}
+{{- $blockedPrivateCidrs := $np.blockedPrivateCidrs }}
+{{- $otelNs := $np.otelCollector.namespace | default "clickstack" }}
+{{- $otelPodLabel := $np.otelCollector.podNameLabel | default "otel-collector" }}
+---
+# 1. Namespace-wide default-deny Ingress and Egress for `platform`.
+# Enforced natively at eBPF speed by Amazon EKS Auto Mode's AWS Network Policy Agent.
+# Every pod in `platform` must explicitly match an allow policy below to send or receive traffic.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: platform-default-deny
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# 2. LiteLLM AI Gateway (`app: litellm`)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: litellm-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app: litellm
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Public api-internal ALB (target-type: ip ENIs)
+    - from:
+        {{- range $albSubnets }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 4000
+    # OpenWebUI & config-syncer in `chat` namespace
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: chat
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  - openwebui
+                  - chat-config-syncer
+      ports:
+        - protocol: TCP
+          port: 4000
+    # Same-namespace internal callers (model-list, health-check)
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  - model-list
+                  - health-check
+      ports:
+        - protocol: TCP
+          port: 4000
+    # Cloudflare Tunnel admin UI route (`litellm.publicai.co`)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudflared
+      ports:
+        - protocol: TCP
+          port: 4000
+    # Prometheus & ClickStack OTel Collector metrics scrapes
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 4000
+  egress:
+    # Cluster/VPC DNS
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Aurora PostgreSQL & ElastiCache Redis
+    - to:
+        - ipBlock:
+            cidr: {{ $vpcCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6379
+    # Lago internal billing API
+    - to:
+        - podSelector:
+            matchLabels:
+              io.lago.service: {{ printf "%s-api" .Release.Name | quote }}
+      ports:
+        - protocol: TCP
+          port: 3000
+    # ClickStack OTel Collector (gRPC + HTTP)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 4318
+    # Public internet HTTPS only (upstream LLM suppliers, AWS Bedrock/STS, Slack webhooks).
+    # Blocks RFC1918, K8s API (172.20.0.1), EKS ENIs, and IMDS (169.254.169.254).
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              {{- range $blockedPrivateCidrs }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# 3. Model List (`app: model-list`) — zero internet, zero DB/Redis, zero K8s API
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: model-list-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app: model-list
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        {{- range $albSubnets }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8000
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: litellm
+      ports:
+        - protocol: TCP
+          port: 4000
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 4318
+---
+# 4. Health Check Prober (`app: health-check`) — internal-only, strict ingress allowlist
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: health-check-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app: health-check
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # ONLY status dashboard, Prometheus, and ClickStack OTel Collector may reach port 8000
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app: status
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: server
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Internal LiteLLM & isolated platform-e2e results fetch
+    - to:
+        - podSelector:
+            matchLabels:
+              app: litellm
+      ports:
+        - protocol: TCP
+          port: 4000
+    - to:
+        - podSelector:
+            matchLabels:
+              app: platform-e2e
+      ports:
+        - protocol: TCP
+          port: 8000
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 4318
+    # Public HTTPS only (LLM suppliers, api.publicai.co, api-internal.publicai.co).
+    # Blocks all RFC1918, K8s API, RDS, Redis, and IMDS.
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              {{- range $blockedPrivateCidrs }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# 5. Isolated Platform E2E Playwright Canary (`app: platform-e2e`)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: platform-e2e-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app: platform-e2e
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: health-check
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: server
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 4318
+    # Public HTTPS only (platform.publicai.co, Auth0, AgentMail, Zuplo, lago-api.publicai.co).
+    # Zero access to internal cluster services, DB, Redis, K8s API, or IMDS.
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              {{- range $blockedPrivateCidrs }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# 6. Lago API, Frontend, Workers, Exporter, Catalog Syncer, and Migration Job
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: lago-api-ingress-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      io.lago.service: {{ printf "%s-api" .Release.Name | quote }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- range $albSubnets }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 3000
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  - litellm
+                  - lago-catalog-syncer
+      ports:
+        - protocol: TCP
+          port: 3000
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: lago-front-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      io.lago.service: {{ printf "%s-front" .Release.Name | quote }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudflared
+        {{- range $albSubnets }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 80
+  egress:
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: lago-workers-and-jobs-egress-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: io.lago.service
+        operator: In
+        values:
+          - {{ printf "%s-billing-worker" .Release.Name | quote }}
+          - {{ printf "%s-clock" .Release.Name | quote }}
+          - {{ printf "%s-clock-worker" .Release.Name | quote }}
+          - {{ printf "%s-events-worker" .Release.Name | quote }}
+          - {{ printf "%s-events-processor-worker" .Release.Name | quote }}
+          - {{ printf "%s-payment-worker" .Release.Name | quote }}
+          - {{ printf "%s-pdf-worker" .Release.Name | quote }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: {{ $vpcCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6379
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 4318
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              {{- range $blockedPrivateCidrs }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: platform-jobs-and-exporters-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - lago-business-exporter
+          - lago-catalog-syncer
+          - platform-db-initializer
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: {{ $vpcCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              io.lago.service: {{ printf "%s-api" .Release.Name | quote }}
+      ports:
+        - protocol: TCP
+          port: 3000
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 4318
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: lago-migrate-job-egress-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      batch.kubernetes.io/job-name: {{ printf "%s-migrate-db" .Release.Name | quote }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: {{ $vpcCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6379
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 4318
+{{- if .Values.zuploProxy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: zuplo-proxy-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app: zuplo-proxy
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        {{- range $albSubnets }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 80
+  egress:
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              {{- range $blockedPrivateCidrs }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
+{{- end }}

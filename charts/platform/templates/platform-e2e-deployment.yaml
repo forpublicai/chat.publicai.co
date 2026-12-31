@@ -1,0 +1,131 @@
+{{- $e2e := .Values.healthcheck.platformE2E | default dict }}
+{{- if and .Values.healthcheck.enabled $e2e.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: platform-e2e
+  namespace: {{ .Values.global.namespace | default .Release.Namespace }}
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  progressDeadlineSeconds: 300
+  selector:
+    matchLabels:
+      app: platform-e2e
+  template:
+    metadata:
+      labels:
+        app: platform-e2e
+    spec:
+      automountServiceAccountToken: false
+      # Share the pod PID namespace so the Kubernetes pause container runs as PID 1
+      # and reaps orphaned Playwright/Chromium headless_shell child processes.
+      shareProcessNamespace: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+      containers:
+        - name: platform-e2e
+          image: "{{ .Values.healthcheck.image.repository }}:{{ .Values.healthcheck.image.tag | default "latest" }}"
+          imagePullPolicy: {{ .Values.healthcheck.image.pullPolicy | default "Always" | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - containerPort: {{ $e2e.port | default 8000 }}
+              name: http
+          volumeMounts:
+            - name: dshm
+              mountPath: /dev/shm
+            - name: tmp
+              mountPath: /tmp
+          env:
+            - name: PORT
+              value: {{ $e2e.port | default 8000 | quote }}
+            - name: HOME
+              value: "/tmp"
+            - name: XDG_CACHE_HOME
+              value: "/tmp/.cache"
+            - name: XDG_CONFIG_HOME
+              value: "/tmp/.config"
+            - name: HEALTH_CHECK_MODE
+              value: "e2e"
+            - name: PLATFORM_E2E_ENABLED
+              value: "true"
+            - name: PLATFORM_E2E_BASE_URL
+              value: {{ $e2e.baseUrl | default "https://platform.publicai.co" | quote }}
+            - name: PLATFORM_E2E_API_URL
+              value: {{ $e2e.apiUrl | default "https://api.publicai.co" | quote }}
+            - name: PLATFORM_E2E_EMAIL_INBOX
+              value: {{ $e2e.emailInbox | default "publicaitests@agentmail.to" | quote }}
+            - name: PLATFORM_E2E_TEST_MODEL
+              value: {{ $e2e.testModel | default "swiss-ai/apertus-v1.5-8b" | quote }}
+            - name: PLATFORM_E2E_TIMEOUT_SECONDS
+              value: {{ $e2e.timeoutSeconds | default 480 | quote }}
+            - name: PLATFORM_E2E_CHAT_MODEL_TIMEOUT_SECONDS
+              value: {{ $e2e.chatModelTimeoutSeconds | default 30 | quote }}
+            - name: PLATFORM_E2E_CHAT_STEP_TIMEOUT_SECONDS
+              value: {{ $e2e.chatStepTimeoutSeconds | default 300 | quote }}
+            - name: LAGO_API_URL
+              value: {{ $e2e.lagoApiUrl | default "https://lago-api.publicai.co" | quote }}
+            - name: ZUPLO_ACCOUNT_NAME
+              value: {{ $e2e.zuploAccountName | default "maroon_confused_gopher" | quote }}
+            - name: ZUPLO_PROJECT_NAME
+              value: {{ $e2e.zuploProjectName | default "dev-portal-with-api-keys" | quote }}
+            {{- if $e2e.zuploBucketName }}
+            - name: ZUPLO_BUCKET_NAME
+              value: {{ $e2e.zuploBucketName | quote }}
+            {{- end }}
+            - name: AUTH0_DOMAIN
+              value: {{ $e2e.auth0Domain | default "login.publicai.co" | quote }}
+            {{- if $e2e.auth0MgmtDomain }}
+            - name: AUTH0_MGMT_DOMAIN
+              value: {{ $e2e.auth0MgmtDomain | quote }}
+            {{- end }}
+            {{- if and .Values.healthcheck.otel .Values.healthcheck.otel.enabled }}
+            - name: OTEL_SERVICE_NAME
+              value: {{ $e2e.serviceName | default "platform-e2e" | quote }}
+            - name: OTEL_EXPORTER_OTLP_HTTP_ENDPOINT
+              value: {{ .Values.healthcheck.otel.httpEndpoint | default "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318" | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ $e2e.secretName | default "platform-e2e-secrets" }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml ($e2e.resources | default .Values.healthcheck.resources) | nindent 12 }}
+{{- end }}

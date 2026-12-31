@@ -189,11 +189,6 @@ resource "aws_iam_instance_profile" "eks_auto_node_profile" {
   role = aws_iam_role.eks_auto_node_role.name
 }
 
-resource "aws_iam_role_policy_attachment" "eks_auto_node_role_AmazonEC2FullAccess" {
-  role       = aws_iam_role.eks_auto_node_role.name
-  policy_arn = "arn:aws:iam::aws:policy/AmazonEC2FullAccess"
-}
-
 resource "aws_iam_role_policy_attachment" "eks_auto_node_role_AmazonEKSWorkerNodePolicy" {
   role       = aws_iam_role.eks_auto_node_role.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy"

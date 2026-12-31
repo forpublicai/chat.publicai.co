@@ -1,0 +1,43 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: health-check-models-config
+  namespace: {{ .Values.global.namespace | default .Release.Namespace }}
+data:
+  models.yaml: |
+    models:
+    {{- $env := "" }}
+    {{- if and .Values.global (hasKey .Values.global "environment") }}
+      {{- $env = .Values.global.environment }}
+    {{- end }}
+    {{- range $path, $_ := .Files.Glob "models/**/*.yaml" }}
+    {{- $data := $.Files.Get $path | fromYaml }}
+    {{- $shouldRender := true }}
+    {{- if and $data $data.environments }}
+      {{- if not (has $env $data.environments) }}
+        {{- $shouldRender = false }}
+      {{- end }}
+    {{- end }}
+    {{- if and $shouldRender $data $data.models }}
+    {{- range $data.models }}
+    {{- if or (and .litellm_params .litellm_params.api_base) (and .litellm_params .litellm_params.model (hasPrefix "mistral/" .litellm_params.model)) }}
+    - model_name: {{ .model_name | quote }}
+      litellm_params:
+        model: {{ .litellm_params.model | quote }}
+        {{- if .litellm_params.api_base }}
+        api_base: {{ .litellm_params.api_base | quote }}
+        {{- end }}
+        {{- if .litellm_params.api_key }}
+        api_key: {{ .litellm_params.api_key | quote }}
+        {{- end }}
+        {{- if eq .litellm_params.ssl_verify false }}
+        ssl_verify: false
+        {{- end }}
+        {{- if .litellm_params.extra_headers }}
+        extra_headers:
+          {{- toYaml .litellm_params.extra_headers | nindent 10 }}
+        {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- end }}

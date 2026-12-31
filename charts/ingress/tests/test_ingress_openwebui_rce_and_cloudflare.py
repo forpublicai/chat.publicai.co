@@ -93,7 +93,7 @@ class TestIngressOpenWebuiRceAndCloudflare(unittest.TestCase):
 
     def test_prod_public_and_api_groups_locked_down_to_loopback_cidr(self):
         docs = render_ingress_chart("argo/environments/prod/ingress-values.yaml")
-        self.assertEqual(len(docs), 7)
+        self.assertEqual(len(docs), 6)
 
         public_ingresses = [
             d
@@ -105,7 +105,6 @@ class TestIngressOpenWebuiRceAndCloudflare(unittest.TestCase):
             {
                 "web-public-ingress",
                 "model-list-public-ingress",
-                "clickstack-ingress",
                 "status-public-ingress",
                 "listmonk-public-ingress",
             },

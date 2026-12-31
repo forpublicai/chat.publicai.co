@@ -38,7 +38,6 @@ status:
   prometheusUrl: "http://prometheus-server.monitoring.svc.cluster.local:80"
   healthCheckUrl: "http://health-check-service.platform.svc.cluster.local:8000"
   clickhousePrometheusUrl: ""
-  clickstackInternalUrl: ""
   otel:
     enabled: false
     serviceName: "status-dashboard"
@@ -69,3 +68,28 @@ status:
     limits:
       cpu: "500m"
       memory: "512Mi"
+
+# Zero-trust Kubernetes NetworkPolicies for `monitoring` (enforced natively by EKS Auto Mode eBPF)
+networkPolicies:
+  enabled: true
+  albSubnets:
+    - "10.0.0.0/20"
+    - "10.0.16.0/20"
+  dnsCidrs:
+    - "10.0.0.0/16"
+    - "172.20.0.0/16"
+    - "169.254.20.10/32"
+  otelCollector:
+    namespace: "clickstack"
+    podNameLabel: "otel-collector"
+
+# Cluster-wide native Kubernetes ValidatingAdmissionPolicy guardrails for application namespaces
+podSecurityGuardrails:
+  enabled: true
+  validationActions:
+    - Deny
+  namespaces:
+    - chat
+    - platform
+    - listmonk
+    - cloudflared

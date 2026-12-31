@@ -22,7 +22,7 @@ def render_chart(chart_dir: Path, release_name: str, namespace: str, *values_rel
 
 
 class TestProdCloudflaredAndNoAdminAlb(unittest.TestCase):
-    def test_prod_has_no_admin_group_ingresses_and_keeps_clickstack_public(self):
+    def test_prod_has_no_admin_group_ingresses_and_moves_clickstack_off_public_alb(self):
         docs = render_chart(
             INGRESS_CHART,
             "ingress",
@@ -47,18 +47,11 @@ class TestProdCloudflaredAndNoAdminAlb(unittest.TestCase):
                 "model-list-public-ingress",
                 "litellm-public-ingress",
                 "lago-api-ingress",
-                "clickstack-ingress",
                 "status-public-ingress",
                 "listmonk-public-ingress",
             },
         )
-
-        clickstack = by_name["clickstack-ingress"]
-        self.assertEqual(
-            clickstack["metadata"]["annotations"].get("alb.ingress.kubernetes.io/group.name"),
-            "public-group",
-        )
-        self.assertEqual(clickstack["spec"]["rules"][0]["host"], "clickstack.publicai.co")
+        self.assertNotIn("clickstack-ingress", by_name)
 
     def test_cloudflared_is_production_only_in_argo(self):
         prod_app = REPO_ROOT / "argo" / "apps" / "production" / "cloudflared.yaml"

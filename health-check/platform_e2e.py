@@ -1322,16 +1322,45 @@ def cleanup_agentmail_messages(
             pass
 
 
+_BROWSER_SAFE_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "USER",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "LC_ALL",
+    "TZ",
+    "DISPLAY",
+    "PLAYWRIGHT_BROWSERS_PATH",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+)
+
+
+def _sanitized_browser_env() -> dict[str, str]:
+    """Return a minimal environment for Chromium so browser processes never inherit API secrets."""
+    return {k: os.environ[k] for k in _BROWSER_SAFE_ENV_KEYS if k in os.environ}
+
+
 async def _launch_browser(playwright: Any, cfg: E2EConfig) -> Any:
     launch_args = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]
+    browser_env = _sanitized_browser_env()
     if cfg.chromium_executable_path:
         return await playwright.chromium.launch(
             executable_path=cfg.chromium_executable_path,
             headless=not cfg.headed,
             args=launch_args,
+            env=browser_env,
         )
     try:
-        return await playwright.chromium.launch(headless=not cfg.headed, args=launch_args)
+        return await playwright.chromium.launch(headless=not cfg.headed, args=launch_args, env=browser_env)
     except Exception:
         for fallback_bin in ("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"):
             if os.path.exists(fallback_bin):
@@ -1339,6 +1368,7 @@ async def _launch_browser(playwright: Any, cfg: E2EConfig) -> Any:
                     executable_path=fallback_bin,
                     headless=not cfg.headed,
                     args=launch_args,
+                    env=browser_env,
                 )
         raise
 

@@ -18,6 +18,7 @@ spec:
         app.kubernetes.io/name: cloudflared
         app.kubernetes.io/instance: {{ .Release.Name }}
     spec:
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true

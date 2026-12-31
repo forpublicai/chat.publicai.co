@@ -38,6 +38,10 @@ global:
                 scrape_interval: 30s
                 static_configs:
                   - targets: ['health-check-service.platform.svc.cluster.local:8000']
+              - job_name: 'platform-e2e'
+                scrape_interval: 30s
+                static_configs:
+                  - targets: ['platform-e2e-service.platform.svc.cluster.local:8000']
               - job_name: 'model-list'
                 scrape_interval: 30s
                 static_configs:
@@ -6137,7 +6141,6 @@ additionalManifests:
           - namespaces
           - namespaces/status
           - nodes
-          - nodes/proxy
           - nodes/spec
           - nodes/stats
           - pods
@@ -6149,9 +6152,8 @@ additionalManifests:
         verbs: ["get", "list", "watch"]
       - apiGroups: [""]
         resources:
-          - nodes/proxy
           - nodes/stats
-        verbs: ["get", "create"]
+        verbs: ["get"]
       - apiGroups: ["apps"]
         resources:
           - daemonsets

@@ -309,8 +309,36 @@ def is_http_5xx_error(results, last_error):
     return False
 
 
+def get_health_check_mode():
+    mode = (os.environ.get("HEALTH_CHECK_MODE") or "all").strip().lower()
+    return mode if mode in ("all", "prober", "e2e") else "all"
+
+
 def is_platform_e2e_enabled():
+    mode = get_health_check_mode()
+    if mode == "prober":
+        return False
+    if mode == "e2e":
+        return True
     return os.environ.get("PLATFORM_E2E_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+
+
+def fetch_remote_platform_e2e_layer():
+    """When running in prober mode, optionally fetch the platform_e2e layer from the isolated platform-e2e service."""
+    remote_base = (os.environ.get("PLATFORM_E2E_URL") or "").strip().rstrip("/")
+    if not remote_base:
+        return None
+    try:
+        req = urllib.request.Request(f"{remote_base}/results", method="GET")
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            if resp.status != 200:
+                return None
+            payload = json.loads(resp.read().decode("utf-8"))
+            layer = (payload.get("layers") or {}).get("platform_e2e")
+            return layer if isinstance(layer, dict) else None
+    except Exception as exc:
+        logger.warning(f"Failed to fetch remote platform_e2e results from {remote_base}: {exc}")
+        return None
 
 
 def _ts_to_iso(ts):
@@ -663,18 +691,25 @@ def hourly_scheduler_loop():
     while True:
         start_time = time.time()
         try:
+            mode = get_health_check_mode()
             e2e_enabled = is_platform_e2e_enabled()
-            logger.info(
-                f"Starting hourly health checks (Zuplo{', Platform E2E' if e2e_enabled else ''})...",
-                extra={"type": "scheduler"},
-            )
-            threads = [threading.Thread(target=run_zuplo_check)]
+            threads = []
+            labels = []
+            if mode in ("all", "prober"):
+                threads.append(threading.Thread(target=run_zuplo_check))
+                labels.append("Zuplo")
             if e2e_enabled:
                 threads.append(threading.Thread(target=run_platform_e2e_check))
-            for t in threads:
-                t.start()
-            for t in threads:
-                t.join()
+                labels.append("Platform E2E")
+            if threads:
+                logger.info(
+                    f"Starting hourly health checks ({', '.join(labels)})...",
+                    extra={"type": "scheduler"},
+                )
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
         except Exception as e:
             logger.error(f"Error in hourly_scheduler_loop: {e}", exc_info=True, extra={"type": "scheduler"})
         elapsed = time.time() - start_time
@@ -693,87 +728,89 @@ class MetricsHandler(BaseHTTPRequestHandler):
             self.end_headers()
 
             lines = []
+            mode = get_health_check_mode()
             with data_lock:
-                # --- Suppliers Metrics ---
-                lines.append("# HELP suppliers_last_run_timestamp_seconds Unix timestamp of the last health check run")
-                lines.append("# TYPE suppliers_last_run_timestamp_seconds gauge")
-                lines.append(f"suppliers_last_run_timestamp_seconds {suppliers_last_run_timestamp}")
+                if mode in ("all", "prober"):
+                    # --- Suppliers Metrics ---
+                    lines.append("# HELP suppliers_last_run_timestamp_seconds Unix timestamp of the last health check run")
+                    lines.append("# TYPE suppliers_last_run_timestamp_seconds gauge")
+                    lines.append(f"suppliers_last_run_timestamp_seconds {suppliers_last_run_timestamp}")
 
-                suppliers_global_success = 1 if suppliers_last_error is None else 0
-                lines.append("# HELP suppliers_test_global_success Overall status of the health checks (1 = success, 0 = failure)")
-                lines.append("# TYPE suppliers_test_global_success gauge")
-                lines.append(f"suppliers_test_global_success {suppliers_global_success}")
+                    suppliers_global_success = 1 if suppliers_last_error is None else 0
+                    lines.append("# HELP suppliers_test_global_success Overall status of the health checks (1 = success, 0 = failure)")
+                    lines.append("# TYPE suppliers_test_global_success gauge")
+                    lines.append(f"suppliers_test_global_success {suppliers_global_success}")
 
-                lines.append("# HELP suppliers_model_test_success Success status of individual model test (1 = success, 0 = failure)")
-                lines.append("# TYPE suppliers_model_test_success gauge")
-                for r in suppliers_results:
-                    model = r.get("model", "")
-                    success_val = 1 if r.get("success", False) else 0
-                    lines.append(f'suppliers_model_test_success{{model="{model}"}} {success_val}')
+                    lines.append("# HELP suppliers_model_test_success Success status of individual model test (1 = success, 0 = failure)")
+                    lines.append("# TYPE suppliers_model_test_success gauge")
+                    for r in suppliers_results:
+                        model = r.get("model", "")
+                        success_val = 1 if r.get("success", False) else 0
+                        lines.append(f'suppliers_model_test_success{{model="{model}"}} {success_val}')
 
-                lines.append("# HELP suppliers_model_ttft_seconds Time to First Token (TTFT) in seconds for model")
-                lines.append("# TYPE suppliers_model_ttft_seconds gauge")
-                for r in suppliers_results:
-                    model = r.get("model", "")
-                    ttft = r.get("ttft")
-                    if ttft is not None:
-                        lines.append(f'suppliers_model_ttft_seconds{{model="{model}"}} {ttft}')
-                    else:
-                        lines.append(f'suppliers_model_ttft_seconds{{model="{model}"}} NaN')
+                    lines.append("# HELP suppliers_model_ttft_seconds Time to First Token (TTFT) in seconds for model")
+                    lines.append("# TYPE suppliers_model_ttft_seconds gauge")
+                    for r in suppliers_results:
+                        model = r.get("model", "")
+                        ttft = r.get("ttft")
+                        if ttft is not None:
+                            lines.append(f'suppliers_model_ttft_seconds{{model="{model}"}} {ttft}')
+                        else:
+                            lines.append(f'suppliers_model_ttft_seconds{{model="{model}"}} NaN')
 
-                # --- PublicAI Router (LiteLLM) Metrics ---
-                lines.append("# HELP publicai_router_last_run_timestamp_seconds Unix timestamp of the last health check run")
-                lines.append("# TYPE publicai_router_last_run_timestamp_seconds gauge")
-                lines.append(f"publicai_router_last_run_timestamp_seconds {publicai_last_run_timestamp}")
+                    # --- PublicAI Router (LiteLLM) Metrics ---
+                    lines.append("# HELP publicai_router_last_run_timestamp_seconds Unix timestamp of the last health check run")
+                    lines.append("# TYPE publicai_router_last_run_timestamp_seconds gauge")
+                    lines.append(f"publicai_router_last_run_timestamp_seconds {publicai_last_run_timestamp}")
 
-                publicai_global_success = 1 if publicai_last_error is None else 0
-                lines.append("# HELP publicai_router_test_global_success Overall status of the health checks (1 = success, 0 = failure)")
-                lines.append("# TYPE publicai_router_test_global_success gauge")
-                lines.append(f"publicai_router_test_global_success {publicai_global_success}")
+                    publicai_global_success = 1 if publicai_last_error is None else 0
+                    lines.append("# HELP publicai_router_test_global_success Overall status of the health checks (1 = success, 0 = failure)")
+                    lines.append("# TYPE publicai_router_test_global_success gauge")
+                    lines.append(f"publicai_router_test_global_success {publicai_global_success}")
 
-                lines.append("# HELP publicai_router_model_test_success Success status of individual model test (1 = success, 0 = failure)")
-                lines.append("# TYPE publicai_router_model_test_success gauge")
-                for r in publicai_results:
-                    model = r.get("model", "")
-                    success_val = 1 if r.get("success", False) else 0
-                    lines.append(f'publicai_router_model_test_success{{model="{model}"}} {success_val}')
+                    lines.append("# HELP publicai_router_model_test_success Success status of individual model test (1 = success, 0 = failure)")
+                    lines.append("# TYPE publicai_router_model_test_success gauge")
+                    for r in publicai_results:
+                        model = r.get("model", "")
+                        success_val = 1 if r.get("success", False) else 0
+                        lines.append(f'publicai_router_model_test_success{{model="{model}"}} {success_val}')
 
-                lines.append("# HELP publicai_router_model_ttft_seconds Time to First Token (TTFT) in seconds for model")
-                lines.append("# TYPE publicai_router_model_ttft_seconds gauge")
-                for r in publicai_results:
-                    model = r.get("model", "")
-                    ttft = r.get("ttft")
-                    if ttft is not None:
-                        lines.append(f'publicai_router_model_ttft_seconds{{model="{model}"}} {ttft}')
-                    else:
-                        lines.append(f'publicai_router_model_ttft_seconds{{model="{model}"}} NaN')
+                    lines.append("# HELP publicai_router_model_ttft_seconds Time to First Token (TTFT) in seconds for model")
+                    lines.append("# TYPE publicai_router_model_ttft_seconds gauge")
+                    for r in publicai_results:
+                        model = r.get("model", "")
+                        ttft = r.get("ttft")
+                        if ttft is not None:
+                            lines.append(f'publicai_router_model_ttft_seconds{{model="{model}"}} {ttft}')
+                        else:
+                            lines.append(f'publicai_router_model_ttft_seconds{{model="{model}"}} NaN')
 
-                # --- Zuplo Metrics ---
-                lines.append("# HELP zuplo_last_run_timestamp_seconds Unix timestamp of the last health check run")
-                lines.append("# TYPE zuplo_last_run_timestamp_seconds gauge")
-                lines.append(f"zuplo_last_run_timestamp_seconds {zuplo_last_run_timestamp}")
+                    # --- Zuplo Metrics ---
+                    lines.append("# HELP zuplo_last_run_timestamp_seconds Unix timestamp of the last health check run")
+                    lines.append("# TYPE zuplo_last_run_timestamp_seconds gauge")
+                    lines.append(f"zuplo_last_run_timestamp_seconds {zuplo_last_run_timestamp}")
 
-                zuplo_global_success = 1 if zuplo_last_error is None else 0
-                lines.append("# HELP zuplo_test_global_success Overall status of the health checks (1 = success, 0 = failure)")
-                lines.append("# TYPE zuplo_test_global_success gauge")
-                lines.append(f"zuplo_test_global_success {zuplo_global_success}")
+                    zuplo_global_success = 1 if zuplo_last_error is None else 0
+                    lines.append("# HELP zuplo_test_global_success Overall status of the health checks (1 = success, 0 = failure)")
+                    lines.append("# TYPE zuplo_test_global_success gauge")
+                    lines.append(f"zuplo_test_global_success {zuplo_global_success}")
 
-                lines.append("# HELP zuplo_model_test_success Success status of individual model test (1 = success, 0 = failure)")
-                lines.append("# TYPE zuplo_model_test_success gauge")
-                for r in zuplo_results:
-                    model = r.get("model", "")
-                    success_val = 1 if r.get("success", False) else 0
-                    lines.append(f'zuplo_model_test_success{{model="{model}"}} {success_val}')
+                    lines.append("# HELP zuplo_model_test_success Success status of individual model test (1 = success, 0 = failure)")
+                    lines.append("# TYPE zuplo_model_test_success gauge")
+                    for r in zuplo_results:
+                        model = r.get("model", "")
+                        success_val = 1 if r.get("success", False) else 0
+                        lines.append(f'zuplo_model_test_success{{model="{model}"}} {success_val}')
 
-                lines.append("# HELP zuplo_model_ttft_seconds Time to First Token (TTFT) in seconds for model")
-                lines.append("# TYPE zuplo_model_ttft_seconds gauge")
-                for r in zuplo_results:
-                    model = r.get("model", "")
-                    ttft = r.get("ttft")
-                    if ttft is not None:
-                        lines.append(f'zuplo_model_ttft_seconds{{model="{model}"}} {ttft}')
-                    else:
-                        lines.append(f'zuplo_model_ttft_seconds{{model="{model}"}} NaN')
+                    lines.append("# HELP zuplo_model_ttft_seconds Time to First Token (TTFT) in seconds for model")
+                    lines.append("# TYPE zuplo_model_ttft_seconds gauge")
+                    for r in zuplo_results:
+                        model = r.get("model", "")
+                        ttft = r.get("ttft")
+                        if ttft is not None:
+                            lines.append(f'zuplo_model_ttft_seconds{{model="{model}"}} {ttft}')
+                        else:
+                            lines.append(f'zuplo_model_ttft_seconds{{model="{model}"}} NaN')
 
                 # --- Platform E2E Synthetic Metrics (when enabled) ---
                 if is_platform_e2e_enabled() or platform_e2e_last_run_timestamp > 0:
@@ -842,30 +879,32 @@ class MetricsHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             now_ts = time.time()
+            mode = get_health_check_mode()
+            remote_e2e_layer = fetch_remote_platform_e2e_layer() if mode == "prober" else None
             with data_lock:
-                layers_payload = {
-                    "suppliers": format_layer_results(
+                layers_payload = {}
+                if mode in ("all", "prober"):
+                    layers_payload["suppliers"] = format_layer_results(
                         "suppliers",
                         suppliers_results,
                         suppliers_last_run_timestamp,
                         suppliers_last_error,
                         MINUTELY_INTERVAL_SECONDS,
-                    ),
-                    "publicai_router": format_layer_results(
+                    )
+                    layers_payload["publicai_router"] = format_layer_results(
                         "publicai_router",
                         publicai_results,
                         publicai_last_run_timestamp,
                         publicai_last_error,
                         MINUTELY_INTERVAL_SECONDS,
-                    ),
-                    "zuplo": format_layer_results(
+                    )
+                    layers_payload["zuplo"] = format_layer_results(
                         "zuplo",
                         zuplo_results,
                         zuplo_last_run_timestamp,
                         zuplo_last_error,
                         HOURLY_INTERVAL_SECONDS,
-                    ),
-                }
+                    )
                 if is_platform_e2e_enabled() or platform_e2e_last_run_timestamp > 0:
                     layers_payload["platform_e2e"] = format_layer_results(
                         "platform_e2e",
@@ -881,6 +920,8 @@ class MetricsHandler(BaseHTTPRequestHandler):
                             "attempted_models": platform_e2e_attempted_models,
                         },
                     )
+                elif remote_e2e_layer is not None:
+                    layers_payload["platform_e2e"] = remote_e2e_layer
                 payload = {
                     "generated_at": _ts_to_iso(now_ts),
                     "layers": layers_payload,
@@ -944,8 +985,12 @@ class MetricsHandler(BaseHTTPRequestHandler):
             self.wfile.write(b"Not Found")
 
 def main():
-    t_min = threading.Thread(target=minutely_scheduler_loop, daemon=True)
-    t_min.start()
+    mode = get_health_check_mode()
+    logger.info(f"Starting health-check runner in mode={mode}...", extra={"type": "startup", "mode": mode})
+
+    if mode in ("all", "prober"):
+        t_min = threading.Thread(target=minutely_scheduler_loop, daemon=True)
+        t_min.start()
 
     t_hour = threading.Thread(target=hourly_scheduler_loop, daemon=True)
     t_hour.start()

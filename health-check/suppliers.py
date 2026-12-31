@@ -110,12 +110,32 @@ def parse_active_endpoints(models_dir, verbose=True):
     return models
 
 
+_FORBIDDEN_SUPPLIER_ENV_VARS = frozenset({
+    "LITELLM_MASTER_KEY",
+    "LITELLM_SALT_KEY",
+    "LAGO_API_KEY",
+    "AUTH0_MGMT_CLIENT_ID",
+    "AUTH0_MGMT_CLIENT_SECRET",
+    "STRIPE_API_KEY",
+    "ZUPLO_API_KEY",
+    "ZP_DEVELOPER_API_KEY",
+    "AGENTMAIL_API_KEY",
+    "DATABASE_URL",
+    "REDIS_URL",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "SLACK_WEBHOOK_URL",
+})
+
+
 def resolve_api_key(api_key_str):
     """Resolve API key which may refer to an environment variable."""
     if not api_key_str:
         return ""
     if api_key_str.startswith("os.environ/"):
-        env_var = api_key_str.split("/", 1)[1]
+        env_var = api_key_str.split("/", 1)[1].strip()
+        if env_var in _FORBIDDEN_SUPPLIER_ENV_VARS:
+            raise ValueError(f"Refusing to resolve forbidden non-supplier secret env var: {env_var}")
         key = os.environ.get(env_var, "")
         if not key:
             # Fallback for Hugging Face tokens
@@ -271,42 +291,61 @@ def main():
         import shutil
         import subprocess
 
-        # 1. Primary models directory (Always pull dynamically from Git)
-        repo_url = os.environ.get("MODELS_REPO_URL", "https://github.com/forpublicai/chat.publicai.co.git")
-        repo_branch = os.environ.get("MODELS_REPO_BRANCH", "main")
-        repo_dir = "/tmp/chat.publicai.co"
-        if os.path.exists(repo_dir):
-            try:
-                shutil.rmtree(repo_dir)
-            except Exception as e:
-                log(f"Warning: Failed to clean {repo_dir}: {e}")
+        # 1. Primary models directory: prefer mounted local ConfigMap/directory (MODELS_DIR)
+        #    and only fall back to git clone when ALLOW_GIT_CLONE is enabled (disabled in K8s).
+        configured_models_dir = (os.environ.get("MODELS_DIR") or "").strip()
+        allow_git_clone = os.environ.get("ALLOW_GIT_CLONE", "true").strip().lower() in ("1", "true", "yes", "on")
 
-        log(f"Cloning primary models from {repo_url} (branch: {repo_branch})...")
-        try:
-            clone_cmd = ["git", "clone", "--depth", "1"]
-            if repo_branch:
-                clone_cmd.extend(["-b", repo_branch])
-            clone_cmd.extend([repo_url, repo_dir])
-            subprocess.run(
-                clone_cmd,
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
-            )
-            found_primary = find_models_dir(repo_dir)
-            if found_primary:
-                model_dirs.append(found_primary)
+        if configured_models_dir:
+            found_mounted = find_models_dir(configured_models_dir)
+            if found_mounted:
+                log(f"Using mounted models directory: {found_mounted}")
+                model_dirs.append(found_mounted)
             else:
-                log(f"Warning: No models directory found in cloned repo at {repo_dir}")
-        except Exception as e:
-            log(f"Error cloning primary repo {repo_url}: {e}")
-            if not json_mode:
-                raise RuntimeError(f"Failed to clone primary models repository {repo_url}: {e}")
+                log(f"Warning: No model YAML files found in configured MODELS_DIR={configured_models_dir}")
 
-        # 2. Extra models directory (Optional, only pulled when EXTRA_MODELS_REPO_URL is set)
+        if not model_dirs and allow_git_clone:
+            repo_url = os.environ.get("MODELS_REPO_URL", "https://github.com/forpublicai/chat.publicai.co.git")
+            repo_branch = os.environ.get("MODELS_REPO_BRANCH", "main")
+            repo_dir = "/tmp/chat.publicai.co"
+            if os.path.exists(repo_dir):
+                try:
+                    shutil.rmtree(repo_dir)
+                except Exception as e:
+                    log(f"Warning: Failed to clean {repo_dir}: {e}")
+
+            log(f"Cloning primary models from {repo_url} (branch: {repo_branch})...")
+            try:
+                clone_cmd = ["git", "clone", "--depth", "1"]
+                if repo_branch:
+                    clone_cmd.extend(["-b", repo_branch])
+                clone_cmd.extend([repo_url, repo_dir])
+                subprocess.run(
+                    clone_cmd,
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL
+                )
+                found_primary = find_models_dir(repo_dir)
+                if found_primary:
+                    model_dirs.append(found_primary)
+                else:
+                    log(f"Warning: No models directory found in cloned repo at {repo_dir}")
+            except Exception as e:
+                log(f"Error cloning primary repo {repo_url}: {e}")
+                if not json_mode:
+                    raise RuntimeError(f"Failed to clone primary models repository {repo_url}: {e}")
+
+        # 2. Extra models directory (Optional, local path or git clone when ALLOW_GIT_CLONE=true)
+        extra_models_dir = (os.environ.get("EXTRA_MODELS_DIR") or "").strip()
+        if extra_models_dir:
+            found_extra_local = find_models_dir(extra_models_dir)
+            if found_extra_local:
+                model_dirs.append(found_extra_local)
+
         extra_repo_url = os.environ.get("EXTRA_MODELS_REPO_URL", "").strip()
         extra_branch = os.environ.get("EXTRA_MODELS_REPO_BRANCH", "").strip()
-        if extra_repo_url:
+        if extra_repo_url and allow_git_clone:
             extra_repo_dir = "/tmp/infra_models"
             if os.path.exists(extra_repo_dir):
                 try:

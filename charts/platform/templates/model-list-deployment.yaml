@@ -20,13 +20,30 @@ spec:
       labels:
         app: model-list
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: model-list
           image: "{{ .Values.modellist.image.repository }}:{{ .Values.modellist.image.tag | default "latest" }}"
           imagePullPolicy: {{ .Values.modellist.image.pullPolicy | default "Always" | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           ports:
             - containerPort: 8000
               name: http
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           env:
             - name: LITELLM_ENDPOINT
               value: {{ .Values.modellist.litellmEndpoint | default "http://litellm-service.platform.svc.cluster.local:4000" | quote }}
@@ -36,6 +53,8 @@ spec:
               value: {{ .Values.modellist.checkIntervalSeconds | default 600 | quote }}
             - name: PORT
               value: "8000"
+            - name: ENABLE_DOCS
+              value: "false"
             {{- if and .Values.modellist.otel .Values.modellist.otel.enabled }}
             - name: OTEL_SERVICE_NAME
               value: {{ .Values.modellist.otel.serviceName | default "model-list" | quote }}
@@ -45,6 +64,26 @@ spec:
           envFrom:
             - secretRef:
                 name: {{ .Values.modellist.secrets.name | default "model-list-secrets" }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
           resources:
             {{- toYaml .Values.modellist.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
 {{- end }}

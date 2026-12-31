@@ -7,10 +7,19 @@ import {
 
 export const dynamic = "force-dynamic";
 
+const FORCE_REFRESH_COOLDOWN_MS = 10_000;
+let lastForcedHealthRefreshMs = 0;
+
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
   const failuresOnly = searchParams.get("failures_only") === "true";
-  const refresh = searchParams.get("refresh") === "true";
+  const wantsRefresh = searchParams.get("refresh") === "true";
+  const nowMs = Date.now();
+  let refresh = false;
+  if (wantsRefresh && nowMs - lastForcedHealthRefreshMs >= FORCE_REFRESH_COOLDOWN_MS) {
+    lastForcedHealthRefreshMs = nowMs;
+    refresh = true;
+  }
   const sourceParam = searchParams.get("source");
   const sources = sourceParam
     ? sourceParam

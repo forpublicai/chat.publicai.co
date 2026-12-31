@@ -1,0 +1,139 @@
+{{- if .Values.networkPolicies.enabled }}
+{{- $ns := .Values.global.namespace | default .Release.Namespace }}
+{{- $np := .Values.networkPolicies }}
+---
+# 1. Default-deny Ingress and Egress for `listmonk`
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: listmonk-default-deny
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# 2. Listmonk App (`app: listmonk`)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: listmonk-app-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app: listmonk
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        {{- range $np.albSubnets }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudflared
+        - podSelector:
+            matchLabels:
+              app: listmonk-user-sync
+      ports:
+        - protocol: TCP
+          port: {{ .Values.app.port | default 9000 }}
+  egress:
+    - to:
+        {{- range $np.dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: {{ $np.vpcCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Public HTTPS (443) + AWS SES SMTP (587) — blocks RFC1918, K8s API, IMDS
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              {{- range $np.blockedPrivateCidrs }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 587
+---
+# 3. Listmonk User Sync CronJob & DB Initializer Job
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: listmonk-jobs-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - listmonk-user-sync
+          - listmonk-db-initializer
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        {{- range $np.dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: {{ $np.vpcCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: listmonk
+      ports:
+        - protocol: TCP
+          port: {{ .Values.app.port | default 9000 }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: clickstack
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: otel-collector
+      ports:
+        - protocol: TCP
+          port: 4318
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              {{- range $np.blockedPrivateCidrs }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}

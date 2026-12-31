@@ -28,12 +28,28 @@ spec:
   ttlSecondsAfterFinished: 600
   {{- end }}
   template:
+    metadata:
+      labels:
+        app: lago-catalog-syncer
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       restartPolicy: OnFailure
       containers:
       - name: catalog-syncer
-        image: "{{ .Values.healthcheck.image.repository }}:{{ .Values.healthcheck.image.tag | default "latest" }}"
+        image: "{{ .Values.healthcheck.proberImage.repository | default "ghcr.io/forpublicai/chat.publicai.co/health-check-prober" }}:{{ .Values.healthcheck.proberImage.tag | default .Values.healthcheck.image.tag | default "latest" }}"
         imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
         command:
         - /bin/sh
         - -c

@@ -35,15 +35,36 @@ def _render_platform(env: str | None = None, extra_args: list[str] | None = None
 
 class TestHealthCheckZombieReaping(unittest.TestCase):
     @unittest.skipUnless(shutil.which("helm"), "helm binary is required")
-    def test_deployment_enables_share_process_namespace(self) -> None:
+    def test_platform_e2e_enables_share_process_namespace_and_prober_does_not(self) -> None:
         cases = [
             ("prod", "prod", None),
-            ("staging-enabled", "staging", ["--set", "healthcheck.enabled=true"]),
+            (
+                "staging-enabled",
+                "staging",
+                ["--set", "healthcheck.enabled=true", "--set", "healthcheck.platformE2E.enabled=true"],
+            ),
         ]
         for label, env, extra_args in cases:
             with self.subTest(case=label):
                 docs = _render_platform(env, extra_args)
-                deploy = next(
+                e2e_deploy = next(
+                    (
+                        d
+                        for d in docs
+                        if d.get("kind") == "Deployment"
+                        and d.get("metadata", {}).get("name") == "platform-e2e"
+                    ),
+                    None,
+                )
+                self.assertIsNotNone(e2e_deploy, f"Expected Deployment/platform-e2e for {label}")
+                e2e_pod_spec = e2e_deploy["spec"]["template"]["spec"]
+                self.assertIs(
+                    e2e_pod_spec.get("shareProcessNamespace"),
+                    True,
+                    "platform-e2e Deployment must enable shareProcessNamespace so pause reaps Playwright zombies",
+                )
+
+                prober_deploy = next(
                     (
                         d
                         for d in docs
@@ -52,12 +73,12 @@ class TestHealthCheckZombieReaping(unittest.TestCase):
                     ),
                     None,
                 )
-                self.assertIsNotNone(deploy, f"Expected Deployment/health-check for {label}")
-                pod_spec = deploy["spec"]["template"]["spec"]
-                self.assertIs(
-                    pod_spec.get("shareProcessNamespace"),
+                self.assertIsNotNone(prober_deploy, f"Expected Deployment/health-check for {label}")
+                prober_pod_spec = prober_deploy["spec"]["template"]["spec"]
+                self.assertNotEqual(
+                    prober_pod_spec.get("shareProcessNamespace"),
                     True,
-                    "health-check Deployment must enable shareProcessNamespace so pause reaps Playwright zombies",
+                    "Non-browser health-check prober must not enable shareProcessNamespace",
                 )
 
     def test_dockerfile_uses_tini_subreaper_entrypoint(self) -> None:

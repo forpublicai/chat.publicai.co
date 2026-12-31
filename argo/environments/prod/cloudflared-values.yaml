@@ -8,8 +8,8 @@
 #   - grafana.publicai.co    -> http://grafana.monitoring.svc.cluster.local:80
 #   - prometheus.publicai.co -> http://prometheus-server.monitoring.svc.cluster.local:80
 #   - listmonk.publicai.co   -> http://listmonk-service.listmonk.svc.cluster.local:9000
+#   - clickstack.publicai.co -> http://clickstack-app.clickstack.svc.cluster.local:3000
 #
-# Note: clickstack.publicai.co remains served on the public-group ALB (see ingress-values.yaml).
 # Application-level authentication remains enabled on all admin services behind Cloudflare Access.
 
 replicaCount: 2

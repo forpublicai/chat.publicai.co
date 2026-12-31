@@ -230,21 +230,54 @@ lagoEgressNetworkPolicy:
     - "172.16.0.0/12"
     - "192.168.0.0/16"
 
+# Namespace-wide zero-trust Kubernetes NetworkPolicies (enforced natively by EKS Auto Mode eBPF)
+networkPolicies:
+  enabled: true
+  vpcCidr: "10.0.0.0/16"
+  albSubnets:
+    - "10.0.0.0/20"
+    - "10.0.16.0/20"
+  dnsCidrs:
+    - "10.0.0.0/16"
+    - "172.20.0.0/16"
+    - "169.254.20.10/32"
+  otelCollector:
+    namespace: "clickstack"
+    podNameLabel: "otel-collector"
+  blockedPrivateCidrs:
+    - "0.0.0.0/8"
+    - "10.0.0.0/8"
+    - "100.64.0.0/10"
+    - "127.0.0.0/8"
+    - "169.254.0.0/16"
+    - "172.16.0.0/12"
+    - "192.168.0.0/16"
+
 
 # Health check configuration
+# Split into two isolated pods:
+#   1. `health-check` (proberImage): lightweight Python-only supplier/LiteLLM/Zuplo prober (no browser, scoped keys)
+#   2. `platform-e2e` (image): isolated Playwright/Chromium synthetic canary (no supplier or LiteLLM master keys)
 healthcheck:
   enabled: true
   replicaCount: 1
+  proberImage:
+    repository: "ghcr.io/forpublicai/chat.publicai.co/health-check-prober"
+    tag: "latest"
+    pullPolicy: "Always"
   image:
     repository: "ghcr.io/forpublicai/chat.publicai.co/health-check"
     tag: "build-24"
     pullPolicy: "Always"
   port: 8000
-  modelsDir: ""
-  modelsRepoUrl: "https://github.com/forpublicai/chat.publicai.co.git"
-  extraModelsDir: ""
-  extraModelsRepoUrl: ""
-  extraModelsRepoBranch: ""
+  modelsDir: "/etc/health-check/models"
+  proberResources:
+    requests:
+      memory: "128Mi"
+      cpu: "50m"
+    limits:
+      memory: "256Mi"
+      cpu: "300m"
   resources:
     requests:
       memory: "256Mi"
@@ -256,12 +289,19 @@ healthcheck:
     name: health-check-secrets
     manualSecretsName: ""
     managedSecretsName: ""
+    litellmKeyProperty: "LITELLM_HEALTH_CHECK_API_KEY"
+    zuploTestKeyProperty: "ZUPLO_TEST"
   otel:
     enabled: false
     serviceName: "health-check"
     httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
   platformE2E:
     enabled: false
+    port: 8000
+    secretName: "platform-e2e-secrets"
+    remoteSecretsName: ""
+    includeStripeKey: false
+    serviceName: "platform-e2e"
     baseUrl: "https://platform.publicai.co"
     apiUrl: "https://api.publicai.co"
     emailInbox: "publicaitests@agentmail.to"
@@ -275,6 +315,13 @@ healthcheck:
     zuploBucketName: ""
     auth0Domain: "login.publicai.co"
     auth0MgmtDomain: ""
+    resources:
+      requests:
+        memory: "384Mi"
+        cpu: "150m"
+      limits:
+        memory: "1536Mi"
+        cpu: "1500m"
 
 
 # Prometheus config for web authentication
@@ -313,6 +360,7 @@ modellist:
   secrets:
     name: model-list-secrets
     manualSecretsName: ""
+    apiKeyProperty: "LITELLM_MODEL_LIST_API_KEY"
   otel:
     enabled: false
     serviceName: "model-list"

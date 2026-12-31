@@ -1,0 +1,161 @@
+{{- if .Values.networkPolicies.enabled }}
+{{- $ns := .Values.status.namespace | default .Release.Namespace }}
+{{- $np := .Values.networkPolicies }}
+{{- $dnsCidrs := $np.dnsCidrs }}
+{{- $albSubnets := $np.albSubnets }}
+{{- $otelNs := $np.otelCollector.namespace | default "clickstack" }}
+{{- $otelPodLabel := $np.otelCollector.podNameLabel | default "otel-collector" }}
+---
+# 1. Status Page (`app: status`) — Zero internet, zero DB/Redis, zero K8s API, zero Argo/ClickStack app access.
+# Enforced natively by Amazon EKS Auto Mode's built-in eBPF AWS Network Policy Agent.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: status-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app: status
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        {{- range $albSubnets }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.status.port | default 3000 }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: server
+      ports:
+        - protocol: TCP
+          port: {{ .Values.status.port | default 3000 }}
+  egress:
+    # Cluster/VPC DNS
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Prometheus server in `monitoring`
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: server
+      ports:
+        - protocol: TCP
+          port: 9090
+        - protocol: TCP
+          port: 80
+    # Health-check prober `/results` in `platform`
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform
+          podSelector:
+            matchLabels:
+              app: health-check
+      ports:
+        - protocol: TCP
+          port: 8000
+    # ClickStack OTel Collector (OTLP HTTP traces)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 4318
+---
+# 2. Restrict inbound access to Prometheus server to ONLY status, Grafana, Cloudflare Tunnel, and ClickStack
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-server-ingress-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: status
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudflared
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+        {{- range $albSubnets }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 9090
+        - protocol: TCP
+          port: 80
+---
+# 3. Restrict inbound access to Grafana to ONLY Cloudflare Tunnel & internal admin ALB subnets
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana-ingress-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudflared
+        {{- range $albSubnets }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 3000
+        - protocol: TCP
+          port: 80
+{{- end }}

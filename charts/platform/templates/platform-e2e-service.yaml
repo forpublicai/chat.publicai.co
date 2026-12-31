@@ -1,0 +1,16 @@
+{{- $e2e := .Values.healthcheck.platformE2E | default dict }}
+{{- if and .Values.healthcheck.enabled $e2e.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: platform-e2e-service
+  namespace: {{ .Values.global.namespace | default .Release.Namespace }}
+spec:
+  selector:
+    app: platform-e2e
+  ports:
+    - protocol: TCP
+      port: {{ $e2e.port | default 8000 }}
+      targetPort: {{ $e2e.port | default 8000 }}
+      name: http
+{{- end }}

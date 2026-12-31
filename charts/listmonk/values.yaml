@@ -59,3 +59,23 @@ userSync:
     limits:
       cpu: "500m"
       memory: "512Mi"
+
+# Zero-trust Kubernetes NetworkPolicies for `listmonk` (enforced natively by EKS Auto Mode eBPF)
+networkPolicies:
+  enabled: true
+  vpcCidr: "10.0.0.0/16"
+  albSubnets:
+    - "10.0.0.0/20"
+    - "10.0.16.0/20"
+  dnsCidrs:
+    - "10.0.0.0/16"
+    - "172.20.0.0/16"
+    - "169.254.20.10/32"
+  blockedPrivateCidrs:
+    - "0.0.0.0/8"
+    - "10.0.0.0/8"
+    - "100.64.0.0/10"
+    - "127.0.0.0/8"
+    - "169.254.0.0/16"
+    - "172.16.0.0/12"
+    - "192.168.0.0/16"

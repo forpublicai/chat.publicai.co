@@ -298,21 +298,41 @@ clickstack:
     HYPERDX_OTEL_EXPORTER_SESSIONS_TTL: "14d"
     HYPERDX_OTEL_EXPORTER_RECONCILE_TABLE_TTL: "true"
 
-  # Cluster-internal credentials shared between HyperDX, OTel Collector, ClickHouse, and MongoDB.
-  # Note: clickstack Helm chart 3.9.0 requires clickstack.secrets to be non-null when bundled
-  # mongodb/clickhouse/otel-collector are enabled. Admin login credentials, EXPRESS_SESSION_SECRET,
-  # and TOKEN_ENCRYPTION_KEY are managed via AWS Secrets Manager + ESO (`clickstack-eso-secrets`).
+  # Non-sensitive placeholders required by clickstack chart 3.9.0 when bundled subcharts
+  # are enabled. Real credentials are synced from AWS Secrets Manager (`staging/aichat/clickstack/secrets`)
+  # into `clickstack-eso-secrets` and injected via pod env overrides below.
   secrets:
-    HYPERDX_API_KEY: "pai-stg-internal-hdx-key-8f42b9d1"
-    CLICKHOUSE_PASSWORD: "pai-stg-ch-otel-7c3e91a4"
-    CLICKHOUSE_APP_PASSWORD: "pai-stg-ch-app-5d2a84f6"
-    MONGODB_PASSWORD: "pai-stg-mongo-9b1f63e2"
+    HYPERDX_API_KEY: "overridden-by-clickstack-eso-secrets"
+    CLICKHOUSE_PASSWORD: "overridden-by-clickstack-eso-secrets"
+    CLICKHOUSE_APP_PASSWORD: "overridden-by-clickstack-eso-secrets"
+    MONGODB_PASSWORD: "overridden-by-clickstack-eso-secrets"
 
   deployment:
     replicas: 1
-    # Pin Express session and token encryption keys from AWS Secrets Manager (via ESO)
-    # so UI sessions and encrypted tokens persist cleanly across clickstack-app pod restarts.
+    # Inject rotated ClickStack credentials, session secret, and token encryption key from AWS Secrets Manager (via ESO).
     env:
+      - name: HYPERDX_API_KEY
+        valueFrom:
+          secretKeyRef:
+            name: clickstack-eso-secrets
+            key: HYPERDX_API_KEY
+      - name: CLICKHOUSE_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: clickstack-eso-secrets
+            key: CLICKHOUSE_PASSWORD
+      - name: CLICKHOUSE_APP_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: clickstack-eso-secrets
+            key: CLICKHOUSE_APP_PASSWORD
+      - name: MONGODB_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: clickstack-eso-secrets
+            key: MONGODB_PASSWORD
+      - name: MONGO_URI
+        value: "mongodb://hyperdx:$(MONGODB_PASSWORD)@clickstack-mongodb-svc.clickstack.svc.cluster.local:27017/hyperdx?authSource=hyperdx"
       - name: EXPRESS_SESSION_SECRET
         valueFrom:
           secretKeyRef:
@@ -6076,7 +6096,6 @@ additionalManifests:
           - namespaces
           - namespaces/status
           - nodes
-          - nodes/proxy
           - nodes/spec
           - nodes/stats
           - pods
@@ -6088,9 +6107,8 @@ additionalManifests:
         verbs: ["get", "list", "watch"]
       - apiGroups: [""]
         resources:
-          - nodes/proxy
           - nodes/stats
-        verbs: ["get", "create"]
+        verbs: ["get"]
       - apiGroups: ["apps"]
         resources:
           - daemonsets

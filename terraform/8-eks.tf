@@ -109,7 +109,6 @@ resource "aws_eks_cluster" "eks" {
     aws_iam_role_policy_attachment.eks_block_storage,
     aws_iam_role_policy_attachment.eks_load_balancing,
     aws_iam_role_policy_attachment.eks_networking,
-    aws_iam_role_policy_attachment.eks_auto_node_role_AmazonEC2FullAccess,
     aws_iam_role_policy_attachment.eks_auto_node_role_AmazonEKSWorkerNodePolicy,
     aws_iam_role_policy_attachment.eks_auto_node_role_AmazonEKSWorkerNodeMinimalPolicy,
     aws_iam_role_policy_attachment.eks_auto_node_role_AmazonEC2ContainerRegistryPullOnly

@@ -1,0 +1,44 @@
+{{- if and .Values.podSecurityGuardrails .Values.podSecurityGuardrails.enabled }}
+# Native Kubernetes ValidatingAdmissionPolicy (no third-party admission controller needed).
+# Audits/warns (and can enforce Deny) against common container-escape and lateral-movement misconfigurations
+# in application namespaces (`chat`, `platform`, `listmonk`, `cloudflared`).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: publicai-pod-containment-guardrails
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  validations:
+    - expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
+      message: "Pods in application namespaces must not use hostNetwork."
+    - expression: "!has(object.spec.hostIPC) || !object.spec.hostIPC"
+      message: "Pods in application namespaces must not use hostIPC."
+    - expression: "!has(object.spec.hostPID) || !object.spec.hostPID"
+      message: "Pods in application namespaces must not use hostPID."
+    - expression: "object.spec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)"
+      message: "Privileged containers are forbidden in application namespaces."
+    - expression: "object.spec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.allowPrivilegeEscalation) || !c.securityContext.allowPrivilegeEscalation)"
+      message: "Containers must not set allowPrivilegeEscalation: true."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: publicai-pod-containment-guardrails-binding
+spec:
+  policyName: publicai-pod-containment-guardrails
+  validationActions:
+    {{- toYaml .Values.podSecurityGuardrails.validationActions | nindent 4 }}
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+            {{- toYaml .Values.podSecurityGuardrails.namespaces | nindent 12 }}
+{{- end }}

@@ -22,10 +22,19 @@ spec:
       labels:
         app: {{ .Values.tika.name }}
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       {{- if $otel.enabled }}
       initContainers:
       - name: otel-javaagent
         image: curlimages/curl:8.12.1
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
         command:
         - /bin/sh
         - -c
@@ -43,6 +52,11 @@ spec:
       containers:
       - name: {{ .Values.tika.name }}
         image: {{ .Values.tika.image.repository }}:{{ .Values.tika.image.tag }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
         ports:
         - containerPort: {{ .Values.tika.port }}
         env:

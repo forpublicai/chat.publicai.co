@@ -1,20 +1,27 @@
-FROM python:3.10-slim
+FROM python:3.12-slim
 
 # Set environment variables
 ENV PYTHONUNBUFFERED=1 \
-    PORT=8000
+    PORT=8000 \
+    PYTHONDONTWRITEBYTECODE=1
 
 WORKDIR /app
 
-# Install dependencies
+# Install pinned dependencies
 COPY requirements.txt* model-list/requirements.txt* /app/
-RUN if [ -f requirements.txt ]; then pip install --no-cache-dir -r requirements.txt; else pip install --no-cache-dir fastapi uvicorn pyyaml httpx; fi
+RUN pip install --no-cache-dir -r /app/requirements.txt
+
+# Create unprivileged runtime user
+RUN groupadd --system --gid 10001 appgroup && \
+    useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin appuser
+
+# Copy application script
+COPY --chown=appuser:appgroup main.py* model-list/main.py* /app/
+
+USER 10001:10001
 
 # Expose HTTP API port
 EXPOSE 8000
-
-# Copy application script
-COPY main.py* model-list/main.py* /app/
 
 # Run the model-list service
 CMD ["python", "-u", "main.py"]

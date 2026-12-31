@@ -1,0 +1,374 @@
+{{- if .Values.networkPolicies.enabled }}
+{{- $ns := .Values.global.namespace | default .Release.Namespace }}
+{{- $platformNs := .Values.global.platformNamespace | default "platform" }}
+{{- $np := .Values.networkPolicies }}
+{{- $dnsCidrs := $np.dnsCidrs }}
+{{- $vpcCidr := $np.vpcCidr }}
+{{- $albSubnets := $np.albSubnets }}
+{{- $blockedPrivateCidrs := $np.blockedPrivateCidrs }}
+{{- $otelNs := $np.otelCollector.namespace | default "clickstack" }}
+{{- $otelPodLabel := $np.otelCollector.podNameLabel | default "otel-collector" }}
+---
+# 1. Namespace-wide default-deny Ingress and Egress for `chat`.
+# Enforced natively by Amazon EKS Auto Mode's built-in eBPF AWS Network Policy Agent.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: chat-default-deny
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# 2. OpenWebUI (`app: openwebui`)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openwebui-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app: openwebui
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        {{- range $albSubnets }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Aurora PostgreSQL & ElastiCache Redis
+    - to:
+        - ipBlock:
+            cidr: {{ $vpcCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6379
+    # LiteLLM Gateway in `platform`
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $platformNs | quote }}
+          podSelector:
+            matchLabels:
+              app: litellm
+      ports:
+        - protocol: TCP
+          port: 4000
+    # Tika, SearXNG, and Phone Verify inside `chat`
+    - to:
+        - podSelector:
+            matchLabels:
+              app: tika
+      ports:
+        - protocol: TCP
+          port: 9998
+    - to:
+        - podSelector:
+            matchLabels:
+              app: searxng
+      ports:
+        - protocol: TCP
+          port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app: phone-verify
+      ports:
+        - protocol: TCP
+          port: 8000
+    # ClickStack OTel Collector
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 4318
+    # Public HTTPS only (AWS S3, Cognito OIDC, AWS STS for IRSA).
+    # Blocks RFC1918, K8s API (172.20.0.1), health-check, lago, argocd, prometheus, and IMDS.
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              {{- range $blockedPrivateCidrs }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# 3. Apache Tika (`app: tika`) — Ingress ONLY from OpenWebUI; ZERO VPC/DB/Redis/K8s API egress
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tika-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app: tika
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: openwebui
+      ports:
+        - protocol: TCP
+          port: 9998
+  egress:
+    {{- if and .Values.tika .Values.tika.otel .Values.tika.otel.enabled }}
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 4318
+    # Public HTTPS only for otel-javaagent initContainer download; blocks all private/K8s/IMDS CIDRs
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              {{- range $blockedPrivateCidrs }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+    {{- end }}
+---
+# 4. SearXNG (`app: searxng`) — Ingress ONLY from OpenWebUI + metrics; public search egress only (blocks internal SSRF)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: searxng-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app: searxng
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: openwebui
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: {{ $vpcCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 6379
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 4318
+    # Public internet only (blocks RFC1918, K8s API, RDS, IMDS — prevents internal SSRF)
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              {{- range $blockedPrivateCidrs }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 80
+---
+# 5. Phone Verify (`app: phone-verify`)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: phone-verify-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app: phone-verify
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        {{- range $albSubnets }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+        - podSelector:
+            matchLabels:
+              app: openwebui
+      ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: {{ $vpcCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              {{- range $blockedPrivateCidrs }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# 6. Chat helper Jobs (`app: chat-config-syncer`, `app: chat-db-initializer`)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: chat-helper-jobs-egress-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - chat-config-syncer
+          - chat-db-initializer
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        {{- range $dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: {{ $vpcCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6379
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $platformNs | quote }}
+          podSelector:
+            matchLabels:
+              app: litellm
+      ports:
+        - protocol: TCP
+          port: 4000
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $otelNs | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $otelPodLabel | quote }}
+      ports:
+        - protocol: TCP
+          port: 4318
+{{- end }}

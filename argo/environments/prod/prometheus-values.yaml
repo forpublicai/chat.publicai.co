@@ -81,6 +81,9 @@ extraScrapeConfigs: |
   - job_name: 'health-check'
     static_configs:
       - targets: ['health-check-service.platform.svc.cluster.local:8000']
+  - job_name: 'platform-e2e'
+    static_configs:
+      - targets: ['platform-e2e-service.platform.svc.cluster.local:8000']
   - job_name: 'model-list'
     static_configs:
       - targets: ['model-list-service.platform.svc.cluster.local:8000']

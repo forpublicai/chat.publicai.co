@@ -11,10 +11,22 @@ metadata:
 spec:
   ttlSecondsAfterFinished: 600
   template:
+    metadata:
+      labels:
+        app: listmonk-db-initializer
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       restartPolicy: Never
       containers:
       - name: db-initializer
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
         image: {{ .Values.dbInitializer.image | default "postgres:16-alpine" }}
         env:
         - name: MASTER_DATABASE_URL

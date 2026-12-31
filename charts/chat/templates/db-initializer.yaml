@@ -19,10 +19,22 @@ spec:
   ttlSecondsAfterFinished: 600
   {{- end }}
   template:
+    metadata:
+      labels:
+        app: chat-db-initializer
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       restartPolicy: Never
       containers:
       - name: db-initializer
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
         image: postgres:16-alpine
         env:
         - name: MASTER_DATABASE_URL

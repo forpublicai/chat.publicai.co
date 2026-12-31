@@ -1,0 +1,28 @@
+FROM python:3.12-slim
+
+# Lightweight API/supplier prober image: no Playwright, no Chromium, no git/curl
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PORT=8000 \
+    HEALTH_CHECK_MODE=prober \
+    ALLOW_GIT_CLONE=false
+
+WORKDIR /app
+
+RUN pip install --no-cache-dir \
+    pyyaml==6.0.2 \
+    httpx==0.28.1
+
+RUN groupadd --system --gid 10001 appgroup && \
+    useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin appuser
+
+COPY --chown=appuser:appgroup health-check/main.py /app/main.py
+COPY --chown=appuser:appgroup health-check/suppliers.py /app/suppliers.py
+COPY --chown=appuser:appgroup health-check/litellm.py /app/litellm.py
+COPY --chown=appuser:appgroup health-check/zuplo.py /app/zuplo.py
+
+USER 10001:10001
+
+EXPOSE 8000
+
+CMD ["python", "-u", "main.py"]

@@ -24,10 +24,22 @@ spec:
   ttlSecondsAfterFinished: 600
   {{- end }}
   template:
+    metadata:
+      labels:
+        app: chat-config-syncer
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       restartPolicy: OnFailure
       containers:
       - name: config-syncer
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
         image: {{ if and (hasKey (index .Values "open-webui") "app") (hasKey (index .Values "open-webui").app "image") (index .Values "open-webui").app.image.repository }}{{ printf "%s:%s" (index .Values "open-webui").app.image.repository (index .Values "open-webui").app.image.tag | quote }}{{ else }}"ghcr.io/open-webui/open-webui:v0.14.3"{{ end }}
         imagePullPolicy: IfNotPresent
         command:

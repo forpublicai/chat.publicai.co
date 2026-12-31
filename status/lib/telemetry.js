@@ -40,7 +40,26 @@ function observeHistogram(hist, seconds) {
   }
 }
 
+const MAX_SESSIONS = 5000;
+const MAX_MAP_CARDINALITY = 128;
+const ALLOWED_EVENTS = new Set(["pageview", "tab_switch"]);
+const ALLOWED_API_ROUTES = new Set(["/", "/api/metrics", "/api/health"]);
+const ALLOWED_API_METHODS = new Set(["GET", "HEAD"]);
+const ALLOWED_API_SOURCES = new Set([
+  "all",
+  "ssr_home",
+  "publicai_router",
+  "currentai_router",
+  "supply_model",
+  "supply_supplier",
+]);
+const ALLOWED_API_BACKENDS = new Set(["prometheus", "clickstack"]);
+const ALLOWED_API_CACHE = new Set(["hit", "cache", "refresh", "isr", "error"]);
+
 function incMap(map, key, delta = 1) {
+  if (!map.has(key) && map.size >= MAX_MAP_CARDINALITY) {
+    return;
+  }
   map.set(key, (map.get(key) || 0) + delta);
 }
 
@@ -64,7 +83,8 @@ export function normalizeReferrer(rawRef = "") {
     if (host.includes("publicai") || host.includes("ai-staging.chat")) return "publicai_internal";
     if (host.includes("google") || host.includes("bing") || host.includes("duckduckgo")) return "search";
     if (host.includes("github.com")) return "github";
-    return host.slice(0, 48);
+    // Bucket all arbitrary external domains into a fixed label to prevent Prometheus cardinality explosion
+    return "external";
   } catch {
     return "direct";
   }
@@ -187,25 +207,31 @@ export function recordClientEvent({
   const refBucket = normalizeReferrer(referrer);
 
   if (sessionId && typeof sessionId === "string" && sessionId.length <= 64) {
-    globalStore.sessions.set(sessionId, nowMs);
+    if (!globalStore.sessions.has(sessionId) && globalStore.sessions.size >= MAX_SESSIONS) {
+      pruneSessions(nowMs);
+    }
+    if (globalStore.sessions.has(sessionId) || globalStore.sessions.size < MAX_SESSIONS) {
+      globalStore.sessions.set(sessionId, nowMs);
+    }
   }
 
-  if (event === "pageview") {
+  const safeEvent = ALLOWED_EVENTS.has(event) ? event : "interaction";
+
+  if (safeEvent === "pageview") {
     incMap(globalStore.pageViews, `${deviceType}|${refBucket}`);
     incMap(globalStore.tabViews, safeTab);
     if (typeof loadMs === "number" && loadMs >= 0 && loadMs < 120000) {
       observeHistogram(globalStore.clientLoadHist, loadMs / 1000);
     }
-  } else if (event === "tab_switch") {
+  } else if (safeEvent === "tab_switch") {
     incMap(globalStore.tabViews, safeTab);
     incMap(globalStore.uiInteractions, `tab_switch|${safeTab}`);
   } else {
-    const safeEvent = String(event).replace(/[^a-z0-9_-]/gi, "_").slice(0, 32) || "interaction";
-    incMap(globalStore.uiInteractions, `${safeEvent}|${safeTab}`);
+    incMap(globalStore.uiInteractions, `interaction|${safeTab}`);
   }
 
-  logStructuredEvent("INFO", `status.ui.${event}`, {
-    event_type: event,
+  logStructuredEvent("INFO", `status.ui.${safeEvent}`, {
+    event_type: safeEvent,
     tab: safeTab,
     device_type: deviceType,
     referrer: refBucket,
@@ -214,12 +240,12 @@ export function recordClientEvent({
 
   const startMs = typeof loadMs === "number" && loadMs > 0 ? nowMs - Math.min(loadMs, 60000) : nowMs - 5;
   emitOtlpSpan({
-    name: `status.ui.${event}`,
+    name: `status.ui.${safeEvent}`,
     kind: 1,
     startTimeMs: startMs,
     endTimeMs: nowMs,
     attributes: {
-      "status.event": event,
+      "status.event": safeEvent,
       "status.tab": safeTab,
       "status.device_type": deviceType,
       "status.referrer": refBucket,
@@ -241,25 +267,32 @@ export function recordApiRequest({
 }) {
   if (isHealthOrScraperAgent(userAgent)) return;
 
+  const safeRoute = ALLOWED_API_ROUTES.has(route) ? route : "other";
+  const safeMethod = ALLOWED_API_METHODS.has(method) ? method : "OTHER";
+  const safeStatus = Number.isInteger(status) && status >= 100 && status < 600 ? status : 500;
+  const safeSource = ALLOWED_API_SOURCES.has(source) ? source : "other";
+  const safeBackend = ALLOWED_API_BACKENDS.has(backend) ? backend : "prometheus";
+  const safeCache = ALLOWED_API_CACHE.has(cacheStatus) ? cacheStatus : "other";
+
   const endMs = Date.now();
   const startMs = Math.max(endMs - Math.max(durationMs, 1), 0);
-  incMap(globalStore.apiRequests, `${route}|${method}|${status}|${source}|${backend}|${cacheStatus}`);
+  incMap(globalStore.apiRequests, `${safeRoute}|${safeMethod}|${safeStatus}|${safeSource}|${safeBackend}|${safeCache}`);
   observeHistogram(globalStore.apiDurationHist, Math.max(durationMs, 0) / 1000);
 
   emitOtlpSpan({
-    name: `${method} ${route}`,
+    name: `${safeMethod} ${safeRoute}`,
     kind: 1,
     startTimeMs: startMs,
     endTimeMs: endMs,
     attributes: {
-      "http.method": method,
-      "http.route": route,
-      "http.status_code": status,
-      "status.source": source,
-      "status.backend": backend,
-      "status.cache": cacheStatus,
+      "http.method": safeMethod,
+      "http.route": safeRoute,
+      "http.status_code": safeStatus,
+      "status.source": safeSource,
+      "status.backend": safeBackend,
+      "status.cache": safeCache,
     },
-    ok: status < 500,
+    ok: safeStatus < 500,
     errorMessage,
   });
 }

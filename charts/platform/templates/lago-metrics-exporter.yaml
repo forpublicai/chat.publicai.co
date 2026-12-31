@@ -27,10 +27,19 @@ spec:
       annotations:
         checksum/script: {{ .Files.Get "scripts/lago-business-exporter.py" | sha256sum }}
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: exporter
           image: "{{ .Values.lagoMetricsExporter.image.repository | default "ghcr.io/forpublicai/litellm-v2" }}:{{ .Values.lagoMetricsExporter.image.tag | default "pai-v1.104.2-b23" }}"
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           command: ["python3", "-u", "/exporter/exporter.py"]
           ports:
             - name: metrics

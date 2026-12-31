@@ -183,9 +183,10 @@ def get_config(args=None):
         or DEFAULT_ENDPOINT
     ).strip()
 
-    # API Key
+    # API Key (prefer dedicated read-only model-list key over master key)
     api_key = (
         (args and getattr(args, "api_key", None))
+        or os.environ.get("LITELLM_MODEL_LIST_API_KEY")
         or os.environ.get("LITELLM_API_KEY")
         or os.environ.get("LITELLM_KEY")
         or os.environ.get("LITELLM_MASTER_KEY")
@@ -452,9 +453,9 @@ def run_single_check(config: dict, verbose: bool = False, update_cache: bool = T
     ssl_verify = config["ssl_verify"]
     exclude_patterns = config["exclude_patterns"]
     target_url = normalize_info_url(endpoint)
-    masked_key = f"{api_key[:4]}...{api_key[-4:]}" if api_key and len(api_key) > 8 else ("***" if api_key else "[None]")
+    key_state = "[configured]" if api_key else "[None]"
 
-    logger.info(f"Fetching LiteLLM model info from: {target_url} (API Key: {masked_key}, SSL Verify: {ssl_verify})")
+    logger.info(f"Fetching LiteLLM model info from: {target_url} (API Key: {key_state}, SSL Verify: {ssl_verify})")
 
     raw_data, latency, error = fetch_model_info(
         endpoint=endpoint,
@@ -553,7 +554,7 @@ async def background_poller():
     logger.info(f"Starting background polling task (interval: {app_config['interval']}s)...")
     while True:
         try:
-            run_single_check(app_config, update_cache=True)
+            await asyncio.to_thread(run_single_check, app_config, False, True)
         except asyncio.CancelledError:
             logger.info("Background polling task cancelled.")
             break
@@ -586,9 +587,9 @@ async def lifespan(app: FastAPI):
     logger.info(f"SSL Verify:      {app_config['ssl_verify']}")
     logger.info("=" * 70)
 
-    # Initial warm-up check
+    # Initial warm-up check (off event loop)
     try:
-        run_single_check(app_config, update_cache=True)
+        await asyncio.to_thread(run_single_check, app_config, False, True)
     except Exception as e:
         logger.error(f"Initial warm-up check failed: {e}")
 
@@ -607,31 +608,35 @@ async def lifespan(app: FastAPI):
     logger.info("LiteLLM Model List Service stopped cleanly.")
 
 
-# Initialize FastAPI application
+# Initialize FastAPI application (disable public Swagger/OpenAPI docs unless explicitly enabled)
+_enable_docs = os.environ.get("ENABLE_DOCS", "false").strip().lower() in ("true", "1", "yes")
 app = FastAPI(
     title="Model List Service",
     description="Caches LiteLLM model info with exclusion filters and serves via HTTP API.",
     version="1.0.0",
-    lifespan=lifespan
+    lifespan=lifespan,
+    docs_url="/docs" if _enable_docs else None,
+    redoc_url="/redoc" if _enable_docs else None,
+    openapi_url="/openapi.json" if _enable_docs else None,
 )
 
-# Enable CORS for all origins
+# Public read-only CORS without credentials reflection
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "HEAD", "OPTIONS"],
+    allow_headers=["Accept", "Content-Type"],
 )
 
 
 @app.exception_handler(StarletteHTTPException)
 async def custom_http_exception_handler(request: Request, exc: StarletteHTTPException):
-    """Custom 404 handler with available endpoints hint."""
+    """Custom 404 handler with minimal public endpoints hint."""
     if exc.status_code == 404:
         return JSONResponse(
             status_code=404,
-            content={"error": "Not Found", "available_endpoints": ["/", "/info", "/docs"]}
+            content={"error": "Not Found", "available_endpoints": ["/info"]}
         )
     return JSONResponse(
         status_code=exc.status_code,
@@ -648,7 +653,7 @@ async def custom_http_exception_handler(request: Request, exc: StarletteHTTPExce
 @app.get("/healthz", include_in_schema=False)
 @app.get("/health", include_in_schema=False)
 async def get_status():
-    """Root endpoint returning service status & health."""
+    """Root endpoint returning service status & health (without raw upstream error details)."""
     status_text = "healthy" if last_error is None else "degraded"
     if last_run_timestamp is None and last_error is None:
         status_text = "warming"
@@ -660,9 +665,9 @@ async def get_status():
         "filtered_model_count": len(cached_models_list),
         "total_unfiltered_model_count": total_unfiltered_count,
         "models": cached_models_list,
-        "last_error": last_error
+        "last_error": "Upstream model info unavailable" if last_error else None,
     }
-    status_code = status.HTTP_200_OK if last_error is None else status.HTTP_500_INTERNAL_SERVER_ERROR
+    status_code = status.HTTP_200_OK if last_error is None else status.HTTP_503_SERVICE_UNAVAILABLE
     return JSONResponse(status_code=status_code, content=health_data)
 
 
@@ -701,7 +706,7 @@ async def get_info():
     else:
         response_obj = {
             "data": [],
-            "error": last_error or "Cache warming in progress...",
+            "error": "Upstream model info unavailable" if last_error else "Cache warming in progress...",
             "status": "error" if last_error else "cache_empty"
         }
         status_code = status.HTTP_503_SERVICE_UNAVAILABLE if last_error else status.HTTP_202_ACCEPTED

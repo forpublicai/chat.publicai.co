@@ -29,6 +29,11 @@ envValueFrom:
     secretKeyRef:
       name: prometheus-web-config
       key: admin-password
+  CLICKHOUSE_APP_PASSWORD:
+    secretKeyRef:
+      name: grafana-admin-credentials
+      key: clickhouse-app-password
+      optional: true
 plugins:
   - grafana-clickhouse-datasource
 
@@ -72,7 +77,7 @@ datasources:
             otelEnabled: true
             otelVersion: latest
         secureJsonData:
-          password: pai-stg-ch-app-5d2a84f6
+          password: ${CLICKHOUSE_APP_PASSWORD}
       - name: ClickStack-PromQL
         type: prometheus
         access: proxy
@@ -81,7 +86,7 @@ datasources:
         basicAuth: true
         basicAuthUser: app
         secureJsonData:
-          basicAuthPassword: pai-stg-ch-app-5d2a84f6
+          basicAuthPassword: ${CLICKHOUSE_APP_PASSWORD}
 
 dashboardProviders:
   dashboardproviders.yaml:

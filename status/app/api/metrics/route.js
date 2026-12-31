@@ -4,13 +4,37 @@ import { recordApiRequest } from "@/lib/telemetry";
 
 export const revalidate = 300;
 
+const ALLOWED_SOURCES = new Set([
+  "all",
+  "publicai_router",
+  "currentai_router",
+  "supply_model",
+  "supply_supplier",
+]);
+const ALLOWED_BACKENDS = new Set(["prometheus", "clickstack"]);
+const FORCE_REFRESH_COOLDOWN_MS = 60_000;
+let lastForcedMetricsRefreshMs = 0;
+
 export async function GET(request) {
   const startMs = Date.now();
   const userAgent = request.headers.get("user-agent") || "";
   const { searchParams } = new URL(request.url);
-  const source = searchParams.get("source") || "all";
-  const backend = searchParams.get("backend") || "prometheus";
-  const refresh = searchParams.get("refresh") === "true";
+  const rawSource = (searchParams.get("source") || "all").trim().toLowerCase();
+  const source = ALLOWED_SOURCES.has(rawSource) ? rawSource : "invalid";
+  const rawBackend = (searchParams.get("backend") || "prometheus").trim().toLowerCase();
+  const backend = ALLOWED_BACKENDS.has(rawBackend) ? rawBackend : "prometheus";
+  const wantsRefresh = searchParams.get("refresh") === "true";
+
+  if (source === "invalid") {
+    return NextResponse.json({ error: "Invalid source parameter" }, { status: 400 });
+  }
+
+  // Throttle unauthenticated ?refresh=true requests to prevent PromQL DoS
+  let refresh = false;
+  if (wantsRefresh && startMs - lastForcedMetricsRefreshMs >= FORCE_REFRESH_COOLDOWN_MS) {
+    lastForcedMetricsRefreshMs = startMs;
+    refresh = true;
+  }
 
   try {
     const data = await getCachedMetrics(refresh, backend);
@@ -63,8 +87,8 @@ export async function GET(request) {
       backend,
       cacheStatus: "error",
       userAgent,
-      errorMessage: error.message,
+      errorMessage: "metrics_upstream_error",
     });
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: "Metrics service unavailable" }, { status: 503 });
   }
 }

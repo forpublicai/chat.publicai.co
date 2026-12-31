@@ -25,8 +25,6 @@ healthcheck:
 awsRegion: "us-east-1"
 
 status:
-  clickhousePrometheusUrl: "http://app:pai-stg-ch-app-5d2a84f6@clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:8123/prometheus"
-  clickstackInternalUrl: "http://clickstack-app.clickstack.svc.cluster.local:3000"
   resources:
     requests:
       cpu: "25m"

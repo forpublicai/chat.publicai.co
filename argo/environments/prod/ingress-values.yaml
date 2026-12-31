@@ -55,8 +55,17 @@ ingresses:
       alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /healthz
       alb.ingress.kubernetes.io/group.name: public-group
       alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
+    # Allowlist public read-only model-info routes only (keep /docs, /openapi.json, /metrics, and / blocked at ALB edge)
+    paths:
+      - path: /info
+        pathType: Exact
+      - path: /model/info
+        pathType: Exact
+      - path: /healthz
+        pathType: Exact
     targetService:
       name: model-list-service
       port: 8000
@@ -117,9 +126,8 @@ ingresses:
       name: litellm-service
       port: 4000
 
-  # Admin UIs (litellm, lago, argo, grafana, prometheus, listmonk) are served via
-  # Cloudflare Tunnel (argo/apps/production/cloudflared.yaml) rather than an AWS
-  # admin-group ALB. ClickStack remains served via clickstack-ingress on public-group.
+  # Admin UIs (litellm, lago, argo, grafana, prometheus, listmonk, clickstack) are served via
+  # Cloudflare Tunnel (argo/apps/production/cloudflared.yaml) rather than an AWS ALB.
 
   - enabled: true
     name: lago-api-ingress
@@ -149,7 +157,8 @@ ingresses:
       name: platform-api-svc
       port: 3000
 
-  - enabled: true
+  # Disabled on public-group ALB: serve clickstack.publicai.co exclusively via Cloudflare Tunnel + Cloudflare Access.
+  - enabled: false
     name: clickstack-ingress
     namespace: clickstack
     ingressClassName: alb
@@ -179,8 +188,22 @@ ingresses:
       alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /healthz
       alb.ingress.kubernetes.io/group.name: public-group
       alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
+      alb.ingress.kubernetes.io/actions.block-status-internal: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"404","messageBody":"Not Found"}}'
+    # Block internal Prometheus metrics and removed ClickStack bridge paths at the ALB edge
+    paths:
+      - path: /api/prom-metrics
+        pathType: Prefix
+        serviceName: block-status-internal
+        portName: use-annotation
+      - path: /api/clickstack
+        pathType: Prefix
+        serviceName: block-status-internal
+        portName: use-annotation
+      - path: /
+        pathType: Prefix
     targetService:
       name: status-service
       port: 3000

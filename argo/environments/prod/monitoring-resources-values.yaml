@@ -25,7 +25,6 @@ healthcheck:
 awsRegion: "eu-central-2"
 
 status:
-  clickstackInternalUrl: "http://clickstack-app.clickstack.svc.cluster.local:3000"
   otel:
     enabled: true
     serviceName: "status-dashboard"

@@ -53,8 +53,16 @@ ingresses:
       alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /healthz
       alb.ingress.kubernetes.io/group.name: public-group
       alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
+    paths:
+      - path: /info
+        pathType: Exact
+      - path: /model/info
+        pathType: Exact
+      - path: /healthz
+        pathType: Exact
     targetService:
       name: model-list-service
       port: 8000
@@ -262,8 +270,21 @@ ingresses:
       alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /healthz
       alb.ingress.kubernetes.io/group.name: public-group
       alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
+      alb.ingress.kubernetes.io/actions.block-status-internal: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"404","messageBody":"Not Found"}}'
+    paths:
+      - path: /api/prom-metrics
+        pathType: Prefix
+        serviceName: block-status-internal
+        portName: use-annotation
+      - path: /api/clickstack
+        pathType: Prefix
+        serviceName: block-status-internal
+        portName: use-annotation
+      - path: /
+        pathType: Prefix
     targetService:
       name: status-service
       port: 3000
