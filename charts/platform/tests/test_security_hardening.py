@@ -315,6 +315,54 @@ class TestSecurityHardening(unittest.TestCase):
         st_env = {e["name"]: e.get("value") for e in st_front["spec"]["template"]["spec"]["containers"][0].get("env", [])}
         self.assertEqual(st_env.get("API_URL"), "https://lago-api.ai-staging.chat")
 
+    def test_zuplo_proxy_runs_unprivileged_and_hardened(self) -> None:
+        docs = _render_chart(
+            "charts/platform",
+            "platform",
+            "platform",
+            "charts/platform/values.yaml",
+            "argo/environments/staging/platform-values.yaml",
+        )
+        cm = next(d for d in docs if d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "zuplo-proxy-config")
+        conf = cm["data"]["default.conf"]
+        self.assertIn("listen 8080 default_server;", conf)
+        self.assertIn("listen 8080;", conf)
+        self.assertNotIn("listen 80 ", conf)
+        self.assertNotIn("listen 80;", conf)
+
+        deploy = next(d for d in docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "zuplo-proxy")
+        pod_spec = deploy["spec"]["template"]["spec"]
+        container = pod_spec["containers"][0]
+
+        self.assertEqual(container["image"], "nginx/nginx-unprivileged:1.30-alpine")
+        self.assertIs(pod_spec.get("automountServiceAccountToken"), False)
+        self.assertIs(pod_spec["securityContext"]["runAsNonRoot"], True)
+        self.assertEqual(pod_spec["securityContext"]["runAsUser"], 101)
+        self.assertEqual(pod_spec["securityContext"]["runAsGroup"], 101)
+        self.assertEqual(pod_spec["securityContext"]["fsGroup"], 101)
+        self.assertEqual(pod_spec["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
+        self.assertIs(container["securityContext"]["allowPrivilegeEscalation"], False)
+        self.assertIs(container["securityContext"]["readOnlyRootFilesystem"], True)
+        self.assertEqual(container["securityContext"]["capabilities"]["drop"], ["ALL"])
+        self.assertEqual(container["ports"][0]["containerPort"], 8080)
+        self.assertEqual(container["livenessProbe"]["httpGet"]["port"], 8080)
+        self.assertEqual(container["readinessProbe"]["httpGet"]["port"], 8080)
+
+        mount_paths = {m["mountPath"] for m in container["volumeMounts"]}
+        self.assertIn("/tmp", mount_paths)
+        self.assertIn("/var/cache/nginx", mount_paths)
+        volumes_by_name = {v["name"]: v for v in pod_spec["volumes"]}
+        self.assertIn("emptyDir", volumes_by_name["tmp"])
+        self.assertIn("emptyDir", volumes_by_name["nginx-cache"])
+
+        svc = next(d for d in docs if d.get("kind") == "Service" and d["metadata"]["name"] == "zuplo-proxy-service")
+        self.assertEqual(svc["spec"]["ports"][0]["port"], 80)
+        self.assertEqual(svc["spec"]["ports"][0]["targetPort"], 8080)
+
+        np = next(d for d in docs if d.get("kind") == "NetworkPolicy" and d["metadata"]["name"] == "zuplo-proxy-netpol")
+        ingress_ports = [p["port"] for rule in np["spec"]["ingress"] for p in rule.get("ports", [])]
+        self.assertEqual(ingress_ports, [8080])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -399,7 +399,7 @@ zuploProxy:
   enabled: false
   jsonAccessLog: false
   replicaCount: 1
-  image: "nginx:1.27-alpine"
+  image: "nginx/nginx-unprivileged:1.30-alpine"
   portalHost: ""
   apiHost: ""
   mcpHost: ""
