@@ -86,7 +86,7 @@ class TestClickStackStorageConfig(unittest.TestCase):
     def test_metrics_ts_ttl_reconciles_samples_and_tags(self) -> None:
         expected_secrets = {
             "prod": "clickstack-eso-secrets",
-            "staging": "clickstack-secret",
+            "staging": "clickstack-eso-secrets",
         }
         for env, secret_name in expected_secrets.items():
             with self.subTest(env=env):
@@ -415,18 +415,49 @@ class TestClickStackStorageConfig(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
-    def test_prod_check_alerts_disables_ephemeral_otel_metrics(self) -> None:
-        prod = _load_values("prod")
-        cronjob = _find_additional_manifest(prod, "CronJob", "clickstack-check-alerts")
-        container = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"][
-            "containers"
-        ][0]
-        env_map = {
-            item["name"]: item.get("value")
-            for item in container.get("env", [])
-            if isinstance(item, dict) and "name" in item
-        }
-        self.assertEqual(env_map.get("OTEL_METRICS_EXPORTER"), "none")
+    def test_check_alerts_uses_eso_secrets_and_disables_ephemeral_otel_metrics(
+        self,
+    ) -> None:
+        for env in ("prod", "staging"):
+            with self.subTest(env=env):
+                values = _load_values(env)
+                cronjob = _find_additional_manifest(
+                    values, "CronJob", "clickstack-check-alerts"
+                )
+                container = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"][
+                    "containers"
+                ][0]
+                env_from_secrets = [
+                    entry.get("secretRef", {}).get("name")
+                    for entry in container.get("envFrom", [])
+                    if isinstance(entry, dict) and "secretRef" in entry
+                ]
+                self.assertNotIn("clickstack-secret", env_from_secrets)
+
+                env_list = [
+                    item
+                    for item in container.get("env", [])
+                    if isinstance(item, dict) and "name" in item
+                ]
+                env_map = {item["name"]: item for item in env_list}
+                self.assertEqual(
+                    env_map.get("OTEL_METRICS_EXPORTER", {}).get("value"), "none"
+                )
+                self.assertEqual(
+                    env_map.get("MONGODB_PASSWORD", {})
+                    .get("valueFrom", {})
+                    .get("secretKeyRef"),
+                    {"name": "clickstack-eso-secrets", "key": "MONGODB_PASSWORD"},
+                )
+                self.assertIn(
+                    "$(MONGODB_PASSWORD)",
+                    env_map.get("MONGO_URI", {}).get("value", ""),
+                )
+                for item in env_list:
+                    secret_name = (
+                        item.get("valueFrom", {}).get("secretKeyRef", {}).get("name")
+                    )
+                    self.assertNotEqual(secret_name, "clickstack-secret")
 
     def test_clickhouse_init_container_fixes_data_dir_owner_with_guaranteed_qos(
         self,

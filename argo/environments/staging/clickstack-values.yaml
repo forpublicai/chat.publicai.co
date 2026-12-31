@@ -5924,8 +5924,6 @@ additionalManifests:
                   envFrom:
                     - configMapRef:
                         name: clickstack-config
-                    - secretRef:
-                        name: clickstack-secret
                   env:
                     - name: NODE_ENV
                       value: "production"
@@ -5938,6 +5936,33 @@ additionalManifests:
                       value: "none"
                     - name: APP_TYPE
                       value: "scheduled-task"
+                    - name: HYPERDX_API_KEY
+                      valueFrom:
+                        secretKeyRef:
+                          name: clickstack-eso-secrets
+                          key: HYPERDX_API_KEY
+                    - name: CLICKHOUSE_PASSWORD
+                      valueFrom:
+                        secretKeyRef:
+                          name: clickstack-eso-secrets
+                          key: CLICKHOUSE_PASSWORD
+                    - name: CLICKHOUSE_APP_PASSWORD
+                      valueFrom:
+                        secretKeyRef:
+                          name: clickstack-eso-secrets
+                          key: CLICKHOUSE_APP_PASSWORD
+                    - name: MONGODB_PASSWORD
+                      valueFrom:
+                        secretKeyRef:
+                          name: clickstack-eso-secrets
+                          key: MONGODB_PASSWORD
+                    - name: MONGO_URI
+                      value: "mongodb://hyperdx:$(MONGODB_PASSWORD)@clickstack-mongodb-svc.clickstack.svc.cluster.local:27017/hyperdx?authSource=hyperdx"
+                    - name: TOKEN_ENCRYPTION_KEY
+                      valueFrom:
+                        secretKeyRef:
+                          name: clickstack-eso-secrets
+                          key: TOKEN_ENCRYPTION_KEY
                   resources:
                     requests:
                       cpu: 50m
@@ -5978,12 +6003,12 @@ additionalManifests:
                     - name: CLICKHOUSE_PASSWORD
                       valueFrom:
                         secretKeyRef:
-                          name: clickstack-secret
+                          name: clickstack-eso-secrets
                           key: CLICKHOUSE_PASSWORD
                     - name: CLICKHOUSE_APP_PASSWORD
                       valueFrom:
                         secretKeyRef:
-                          name: clickstack-secret
+                          name: clickstack-eso-secrets
                           key: CLICKHOUSE_APP_PASSWORD
                   command:
                     - /bin/sh
