@@ -309,6 +309,10 @@ clickstack:
 
   deployment:
     replicas: 1
+    useExistingConfigSecret: true
+    existingConfigSecret: "clickstack-eso-config"
+    existingConfigConnectionsKey: "connections.json"
+    existingConfigSourcesKey: "sources.json"
     # Inject rotated ClickStack credentials, session secret, and token encryption key from AWS Secrets Manager (via ESO).
     env:
       - name: HYPERDX_API_KEY
@@ -4365,7 +4369,7 @@ mongodb:
       - name: hyperdx
         db: hyperdx
         passwordSecretRef:
-          name: '{{ include "clickstack.mongodb.fullname" . }}-password'
+          name: clickstack-eso-mongodb-password
         roles:
           - name: dbOwner
             db: hyperdx
@@ -4479,6 +4483,17 @@ clickhouse:
         image:
           repository: clickhouse/clickhouse-server
           tag: "26.8.51.4-alpine"
+        env:
+          - name: CLICKHOUSE_APP_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: clickstack-eso-secrets
+                key: CLICKHOUSE_APP_PASSWORD
+          - name: CLICKHOUSE_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: clickstack-eso-secrets
+                key: CLICKHOUSE_PASSWORD
         # Guaranteed QoS (requests == limits) so Karpenter schedules ClickHouse on an >=8Gi node
         # instead of a 3.70GiB c6a.large where memory_worker_dynamic_hard_limit collapses to ~1.50GiB.
         # 1500m CPU eliminates 31.8% CFS throttling (P95 810m, P99 1004m, max 1487m) while fitting on m5a.large.
@@ -4538,7 +4553,16 @@ clickhouse:
             vertical_merge_algorithm_min_rows_to_activate: 4096
         extraUsersConfig:
           users:
+            app:
+              password:
+                - '@from_env': CLICKHOUSE_APP_PASSWORD
+              profile: default
+              grants:
+                - query: "GRANT SHOW ON *.*, SELECT ON system.*, SELECT ON default.*, CREATE TEMPORARY TABLE ON *.*"
             otelcollector:
+              password:
+                - '@from_env': CLICKHOUSE_PASSWORD
+              profile: default
               grants:
                 - query: "GRANT SELECT,INSERT,CREATE,ALTER,SHOW ON default.*"
                 - query: "GRANT SELECT ON system.tables"
@@ -4556,6 +4580,16 @@ otel-collector:
     create: true
     name: clickstack-otel-collector
   extraEnvs:
+    - name: HYPERDX_API_KEY
+      valueFrom:
+        secretKeyRef:
+          name: clickstack-eso-secrets
+          key: HYPERDX_API_KEY
+    - name: CLICKHOUSE_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: clickstack-eso-secrets
+          key: CLICKHOUSE_PASSWORD
     - name: LITELLM_METRICS_TOKEN
       valueFrom:
         secretKeyRef:
@@ -4669,6 +4703,140 @@ additionalManifests:
           remoteRef:
             key: staging/aichat/litellm/manual-secrets
             property: LITELLM_MASTER_KEY
+
+  # Bridge MONGODB_PASSWORD -> `password` key expected by MongoDBCommunity CR
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata:
+      name: clickstack-eso-mongodb-password
+      namespace: clickstack
+    spec:
+      refreshInterval: 1h
+      secretStoreRef:
+        name: aws-secretsmanager
+        kind: ClusterSecretStore
+      target:
+        name: clickstack-eso-mongodb-password
+        creationPolicy: Owner
+      data:
+        - secretKey: password
+          remoteRef:
+            key: staging/aichat/clickstack/secrets
+            property: MONGODB_PASSWORD
+
+  # Render HyperDX connections.json & sources.json with CLICKHOUSE_APP_PASSWORD from AWS Secrets Manager
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata:
+      name: clickstack-eso-config
+      namespace: clickstack
+    spec:
+      refreshInterval: 1h
+      secretStoreRef:
+        name: aws-secretsmanager
+        kind: ClusterSecretStore
+      target:
+        name: clickstack-eso-config
+        creationPolicy: Owner
+        template:
+          engineVersion: v2
+          data:
+            connections.json: |
+              [
+                {
+                  "name": "Local ClickHouse",
+                  "host": "http://clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:8123",
+                  "port": 8123,
+                  "username": "app",
+                  "password": "{{ "{{ .CLICKHOUSE_APP_PASSWORD }}" }}"
+                }
+              ]
+            sources.json: |
+              [
+                {
+                  "from": { "databaseName": "default", "tableName": "otel_logs" },
+                  "kind": "log",
+                  "timestampValueExpression": "Timestamp",
+                  "name": "Logs",
+                  "displayedTimestampValueExpression": "Timestamp",
+                  "implicitColumnExpression": "Body",
+                  "serviceNameExpression": "ServiceName",
+                  "bodyExpression": "Body",
+                  "eventAttributesExpression": "LogAttributes",
+                  "resourceAttributesExpression": "ResourceAttributes",
+                  "defaultTableSelectExpression": "Timestamp,ServiceName,SeverityText,Body",
+                  "severityTextExpression": "SeverityText",
+                  "traceIdExpression": "TraceId",
+                  "spanIdExpression": "SpanId",
+                  "connection": "Local ClickHouse",
+                  "traceSourceId": "Traces",
+                  "metricSourceId": "Metrics"
+                },
+                {
+                  "from": { "databaseName": "default", "tableName": "otel_traces" },
+                  "kind": "trace",
+                  "timestampValueExpression": "Timestamp",
+                  "name": "Traces",
+                  "displayedTimestampValueExpression": "Timestamp",
+                  "implicitColumnExpression": "SpanName",
+                  "serviceNameExpression": "ServiceName",
+                  "eventAttributesExpression": "SpanAttributes",
+                  "resourceAttributesExpression": "ResourceAttributes",
+                  "defaultTableSelectExpression": "Timestamp,ServiceName,StatusCode,round(Duration/1e6),SpanName",
+                  "traceIdExpression": "TraceId",
+                  "spanIdExpression": "SpanId",
+                  "durationExpression": "Duration",
+                  "durationPrecision": 9,
+                  "parentSpanIdExpression": "ParentSpanId",
+                  "spanNameExpression": "SpanName",
+                  "spanKindExpression": "SpanKind",
+                  "statusCodeExpression": "StatusCode",
+                  "statusMessageExpression": "StatusMessage",
+                  "spanEventsValueExpression": "Events",
+                  "spanLinksValueExpression": "Links",
+                  "connection": "Local ClickHouse",
+                  "logSourceId": "Logs",
+                  "sessionSourceId": "Sessions",
+                  "metricSourceId": "Metrics"
+                },
+                {
+                  "from": { "databaseName": "default", "tableName": "" },
+                  "kind": "metric",
+                  "timestampValueExpression": "TimeUnix",
+                  "name": "Metrics",
+                  "resourceAttributesExpression": "ResourceAttributes",
+                  "metricTables": {
+                    "gauge": "otel_metrics_gauge",
+                    "histogram": "otel_metrics_histogram",
+                    "sum": "otel_metrics_sum",
+                    "summary": "otel_metrics_summary",
+                    "exponential histogram": "otel_metrics_exponential_histogram"
+                  },
+                  "connection": "Local ClickHouse",
+                  "logSourceId": "Logs"
+                },
+                {
+                  "from": { "databaseName": "default", "tableName": "hyperdx_sessions" },
+                  "kind": "session",
+                  "timestampValueExpression": "TimestampTime",
+                  "name": "Sessions",
+                  "resourceAttributesExpression": "ResourceAttributes",
+                  "connection": "Local ClickHouse",
+                  "traceSourceId": "Traces"
+                },
+                {
+                  "from": { "databaseName": "default", "tableName": "metrics_ts" },
+                  "kind": "promql",
+                  "timestampValueExpression": "timestamp",
+                  "name": "PromQL",
+                  "connection": "Local ClickHouse"
+                }
+              ]
+      data:
+        - secretKey: CLICKHOUSE_APP_PASSWORD
+          remoteRef:
+            key: staging/aichat/clickstack/secrets
+            property: CLICKHOUSE_APP_PASSWORD
 
   # Idempotent admin bootstrap: if MongoDB has no team/user yet (fresh cluster or wiped PVC)
   # and real ADMIN_EMAIL/ADMIN_PASSWORD are set in AWS Secrets Manager, registers the initial
