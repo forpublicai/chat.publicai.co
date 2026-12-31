@@ -268,7 +268,7 @@ healthcheck:
     pullPolicy: "Always"
   image:
     repository: "ghcr.io/forpublicai/chat.publicai.co/health-check"
-    tag: "build-26"
+    tag: "build-27"
     pullPolicy: "Always"
   port: 8000
   modelsDir: "/etc/health-check/models"
