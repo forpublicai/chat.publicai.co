@@ -286,6 +286,35 @@ class TestSecurityHardening(unittest.TestCase):
         lm_np = next(d for d in lm_docs if d.get("kind") == "NetworkPolicy" and d["metadata"]["name"] == "listmonk-user-sync-pod-identity-netpol")
         self.assertIn("169.254.170.23/32", yaml.safe_dump(lm_np))
 
+    def test_prod_lago_front_routes_graphql_same_origin_via_cloudflared(self) -> None:
+        prod_docs = _render_chart(
+            "charts/platform", "platform", "platform", "charts/platform/values.yaml", "argo/environments/prod/platform-values.yaml"
+        )
+        front_deploy = next(d for d in prod_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "platform-front")
+        front_env = {e["name"]: e.get("value") for e in front_deploy["spec"]["template"]["spec"]["containers"][0].get("env", [])}
+        self.assertEqual(front_env.get("API_URL"), "https://lago.publicai.co")
+        self.assertEqual(front_env.get("CODEGEN_API"), "https://lago.publicai.co")
+
+        api_deploy = next(d for d in prod_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "platform-api")
+        api_env = {e["name"]: e.get("value") for e in api_deploy["spec"]["template"]["spec"]["containers"][0].get("env", [])}
+        self.assertEqual(api_env.get("LAGO_API_URL"), "https://lago-api.publicai.co")
+
+        lago_np = next(d for d in prod_docs if d.get("kind") == "NetworkPolicy" and d["metadata"]["name"] == "lago-api-ingress-netpol")
+        self.assertIn("cloudflared", yaml.safe_dump(lago_np))
+
+        cf_docs = _render_chart(
+            "charts/cloudflared", "cloudflared", "cloudflared", "charts/cloudflared/values.yaml", "argo/environments/prod/cloudflared-values.yaml"
+        )
+        cf_np = next(d for d in cf_docs if d.get("kind") == "NetworkPolicy" and d["metadata"]["name"] == "cloudflared-netpol")
+        self.assertIn("platform-api", yaml.safe_dump(cf_np))
+
+        staging_docs = _render_chart(
+            "charts/platform", "platform", "platform", "charts/platform/values.yaml", "argo/environments/staging/platform-values.yaml"
+        )
+        st_front = next(d for d in staging_docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "platform-front")
+        st_env = {e["name"]: e.get("value") for e in st_front["spec"]["template"]["spec"]["containers"][0].get("env", [])}
+        self.assertEqual(st_env.get("API_URL"), "https://lago-api.ai-staging.chat")
+
 
 if __name__ == "__main__":
     unittest.main()

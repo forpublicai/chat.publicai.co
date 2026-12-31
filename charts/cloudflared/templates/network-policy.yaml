@@ -81,7 +81,7 @@ spec:
       ports:
         - protocol: TCP
           port: 4000
-    # 3. Lago Frontend (`platform-front-svc.platform:80`)
+    # 3. Lago Frontend (`platform-front-svc.platform:80`) & Admin API paths (`platform-api-svc.platform:3000`)
     - to:
         - namespaceSelector:
             matchLabels:
@@ -92,6 +92,16 @@ spec:
       ports:
         - protocol: TCP
           port: 80
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform
+          podSelector:
+            matchLabels:
+              io.lago.service: platform-api
+      ports:
+        - protocol: TCP
+          port: 3000
     # 4. Grafana & Prometheus (`monitoring`)
     - to:
         - namespaceSelector:

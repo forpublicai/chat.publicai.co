@@ -390,6 +390,16 @@ spec:
     - Ingress
   ingress:
     - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudflared
+      ports:
+        - protocol: TCP
+          port: 3000
+    - from:
         {{- range $albSubnets }}
         - ipBlock:
             cidr: {{ . | quote }}

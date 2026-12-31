@@ -4,6 +4,9 @@
 # Published Application Routes configured in Cloudflare Zero Trust (gated by Cloudflare Access):
 #   - argo.publicai.co       -> http://argocd-server.argocd.svc.cluster.local:80
 #   - litellm.publicai.co    -> http://litellm-service.platform.svc.cluster.local:4000
+#   - lago.publicai.co/graphql              -> http://platform-api-svc.platform.svc.cluster.local:3000
+#   - lago.publicai.co/cable                -> http://platform-api-svc.platform.svc.cluster.local:3000
+#   - lago.publicai.co/rails/active_storage -> http://platform-api-svc.platform.svc.cluster.local:3000
 #   - lago.publicai.co       -> http://platform-front-svc.platform.svc.cluster.local:80
 #   - grafana.publicai.co    -> http://grafana.monitoring.svc.cluster.local:80
 #   - prometheus.publicai.co -> http://prometheus-server.monitoring.svc.cluster.local:80

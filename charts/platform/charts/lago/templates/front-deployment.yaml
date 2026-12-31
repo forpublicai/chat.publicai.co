@@ -38,11 +38,11 @@ spec:
       containers:
         - env:
             - name: API_URL
-              value: {{ .Values.apiUrl | quote }}
+              value: {{ .Values.front.apiUrl | default .Values.apiUrl | quote }}
             - name: APP_ENV
               value: production
             - name: CODEGEN_API
-              value: {{ .Values.apiUrl | quote }}
+              value: {{ .Values.front.apiUrl | default .Values.apiUrl | quote }}
             - name: LAGO_DISABLE_SIGNUP
               value: {{ not .Values.global.signup.enabled | quote }}
             - name: LAGO_DISABLE_PDF_GENERATION

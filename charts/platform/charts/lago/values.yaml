@@ -133,6 +133,9 @@ encryption:
 
 front:
   replicas: 1
+  # Optional browser-facing API URL override (defaults to top-level apiUrl).
+  # Used in prod to route /graphql and /cable same-origin through lago.publicai.co (Cloudflare Tunnel + Access).
+  apiUrl: ""
   service:
     port: 80
   resources:

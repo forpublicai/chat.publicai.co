@@ -115,6 +115,10 @@ lago:
       enabled: false
       fromEmail: "support@publicai.co"
   front:
+    # Route Admin UI GraphQL/WebSocket calls same-origin through lago.publicai.co (Cloudflare Tunnel + Access)
+    # so browser requests carry the CF_Authorization cookie without cross-origin CORS issues, while keeping
+    # backend LAGO_API_URL on https://lago-api.publicai.co for Stripe webhooks and Zuplo.
+    apiUrl: "https://lago.publicai.co"
     resources:
       requests:
         memory: "64Mi"
