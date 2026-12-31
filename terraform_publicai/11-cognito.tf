@@ -7,6 +7,28 @@ data "aws_cognito_user_pool_client" "publicai_app" {
   client_id    = "49dtipjdllj7l96qhlvo5r7mis"
 }
 
+# --- Cognito Managed Login v2 Branding ---
+# Managed Login v2 requires a branding style per app client; without it Cognito
+# serves HTTP 403 ("Login pages unavailable") on /login.
+import {
+  to = aws_cognito_managed_login_branding.publicai_app
+  id = "eu-central-2_Q868jeWwT,e171936e-2f11-49d1-ac2b-fb57654dbd08"
+}
+
+resource "aws_cognito_managed_login_branding" "publicai_app" {
+  user_pool_id = data.aws_cognito_user_pool.this.id
+  client_id    = data.aws_cognito_user_pool_client.publicai_app.id
+
+  settings = jsonencode(jsondecode(file("${path.module}/assets/cognito-managed-login-settings.json")))
+
+  asset {
+    category   = "FORM_LOGO"
+    color_mode = "LIGHT"
+    extension  = "PNG"
+    bytes      = filebase64("${path.module}/assets/cognito-form-logo.png")
+  }
+}
+
 # --- Cognito Pre Sign-Up Lambda Trigger (Auto-Confirm & Auto-Verify) ---
 
 data "archive_file" "pre_signup_zip" {
