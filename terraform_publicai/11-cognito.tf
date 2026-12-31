@@ -168,3 +168,267 @@ output "pre_signup_lambda_arn" {
   value       = aws_lambda_function.pre_signup.arn
 }
 
+# --- AWS WAF v2 for Cognito User Pool (Protects auth.publicai.co & Direct Cognito API) ---
+# Cloudflare protects browser traffic once auth.publicai.co is proxied (orange cloud),
+# while this regional WAF protects both Hosted UI traffic and direct calls to
+# cognito-idp.eu-central-2.amazonaws.com (which bypass Cloudflare completely).
+
+resource "aws_wafv2_web_acl" "cognito" {
+  name        = "${local.env}-${local.org}-cognito-waf"
+  description = "Rate limiting and IP reputation protection for the production Cognito User Pool"
+  scope       = "REGIONAL"
+
+  default_action {
+    allow {}
+  }
+
+  # 1. Block known botnets, scanners, and malicious IPs via AWS Managed IP Reputation List.
+  rule {
+    name     = "aws-managed-ip-reputation"
+    priority = 10
+
+    override_action {
+      none {}
+    }
+
+    statement {
+      managed_rule_group_statement {
+        name        = "AWSManagedRulesAmazonIpReputationList"
+        vendor_name = "AWS"
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${local.env}-${local.org}-cognito-ip-reputation"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  # 2. Strict unspoofable IP rate limit on direct Cognito API SignUp / ForgotPassword calls
+  #    (cognito-idp.eu-central-2.amazonaws.com bypasses Cloudflare).
+  rule {
+    name     = "rate-limit-direct-cognito-api-signup"
+    priority = 20
+
+    action {
+      block {}
+    }
+
+    statement {
+      rate_based_statement {
+        limit                 = 15
+        evaluation_window_sec = 300
+        aggregate_key_type    = "IP"
+
+        scope_down_statement {
+          or_statement {
+            statement {
+              byte_match_statement {
+                search_string         = "AWSCognitoIdentityProviderService.SignUp"
+                positional_constraint = "EXACTLY"
+                field_to_match {
+                  single_header {
+                    name = "x-amz-target"
+                  }
+                }
+                text_transformation {
+                  priority = 0
+                  type     = "NONE"
+                }
+              }
+            }
+            statement {
+              byte_match_statement {
+                search_string         = "AWSCognitoIdentityProviderService.ForgotPassword"
+                positional_constraint = "EXACTLY"
+                field_to_match {
+                  single_header {
+                    name = "x-amz-target"
+                  }
+                }
+                text_transformation {
+                  priority = 0
+                  type     = "NONE"
+                }
+              }
+            }
+            statement {
+              byte_match_statement {
+                search_string         = "AWSCognitoIdentityProviderService.ResendConfirmationCode"
+                positional_constraint = "EXACTLY"
+                field_to_match {
+                  single_header {
+                    name = "x-amz-target"
+                  }
+                }
+                text_transformation {
+                  priority = 0
+                  type     = "NONE"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${local.env}-${local.org}-cognito-rl-api-signup"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  # 3. General unspoofable IP rate limit across all direct Cognito API targets.
+  rule {
+    name     = "rate-limit-direct-cognito-api-overall"
+    priority = 30
+
+    action {
+      block {}
+    }
+
+    statement {
+      rate_based_statement {
+        limit                 = 100
+        evaluation_window_sec = 300
+        aggregate_key_type    = "IP"
+
+        scope_down_statement {
+          byte_match_statement {
+            search_string         = "AWSCognitoIdentityProviderService."
+            positional_constraint = "STARTS_WITH"
+            field_to_match {
+              single_header {
+                name = "x-amz-target"
+              }
+            }
+            text_transformation {
+              priority = 0
+              type     = "NONE"
+            }
+          }
+        }
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${local.env}-${local.org}-cognito-rl-api-overall"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  # 4. Hosted UI / Managed Login v2 signup & password-reset rate limit per real client IP
+  #    (works both before and after enabling Cloudflare orange-cloud proxy on auth.publicai.co).
+  rule {
+    name     = "rate-limit-hosted-ui-signup"
+    priority = 40
+
+    action {
+      block {}
+    }
+
+    statement {
+      rate_based_statement {
+        limit                 = 20
+        evaluation_window_sec = 300
+        aggregate_key_type    = "FORWARDED_IP"
+
+        forwarded_ip_config {
+          header_name       = "X-Forwarded-For"
+          fallback_behavior = "MATCH"
+        }
+
+        scope_down_statement {
+          or_statement {
+            statement {
+              byte_match_statement {
+                search_string         = "/signup"
+                positional_constraint = "STARTS_WITH"
+                field_to_match {
+                  uri_path {}
+                }
+                text_transformation {
+                  priority = 0
+                  type     = "LOWERCASE"
+                }
+              }
+            }
+            statement {
+              byte_match_statement {
+                search_string         = "/forgotpassword"
+                positional_constraint = "STARTS_WITH"
+                field_to_match {
+                  uri_path {}
+                }
+                text_transformation {
+                  priority = 0
+                  type     = "LOWERCASE"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${local.env}-${local.org}-cognito-rl-ui-signup"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  # 5. Overall Hosted UI rate limit per client IP (prevents login flood / credential stuffing).
+  rule {
+    name     = "rate-limit-hosted-ui-overall"
+    priority = 50
+
+    action {
+      block {}
+    }
+
+    statement {
+      rate_based_statement {
+        limit                 = 150
+        evaluation_window_sec = 300
+        aggregate_key_type    = "FORWARDED_IP"
+
+        forwarded_ip_config {
+          header_name       = "X-Forwarded-For"
+          fallback_behavior = "MATCH"
+        }
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${local.env}-${local.org}-cognito-rl-ui-overall"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  visibility_config {
+    cloudwatch_metrics_enabled = true
+    metric_name                = "${local.env}-${local.org}-cognito-waf"
+    sampled_requests_enabled   = true
+  }
+
+  tags = {
+    Name        = "${local.env}-${local.org}-cognito-waf"
+    Environment = local.env
+  }
+}
+
+resource "aws_wafv2_web_acl_association" "cognito" {
+  resource_arn = data.aws_cognito_user_pool.this.arn
+  web_acl_arn  = aws_wafv2_web_acl.cognito.arn
+}
+
+output "cognito_waf_web_acl_arn" {
+  description = "ARN of the regional AWS WAF v2 Web ACL protecting the Cognito User Pool"
+  value       = aws_wafv2_web_acl.cognito.arn
+}
+
