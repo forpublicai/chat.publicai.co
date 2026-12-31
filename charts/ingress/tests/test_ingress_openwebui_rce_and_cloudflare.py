@@ -138,10 +138,15 @@ class TestIngressOpenWebuiRceAndCloudflare(unittest.TestCase):
         )
         for doc in api_ingresses:
             name = doc["metadata"]["name"]
-            self.assertIsNone(
-                doc["metadata"]["annotations"].get("alb.ingress.kubernetes.io/inbound-cidrs"),
-                f"Prod api-group ingress {name} should not have loopback inbound-cidrs lockdown",
+            cidrs_raw = doc["metadata"]["annotations"].get("alb.ingress.kubernetes.io/inbound-cidrs")
+            self.assertEqual(
+                cidrs_raw,
+                expected_str,
+                f"Prod api-group ingress {name} must share exact Cloudflare IPv4 inbound-cidrs",
             )
+            parsed = [ipaddress.IPv4Network(c.strip()) for c in cidrs_raw.split(",")]
+            self.assertEqual(len(parsed), 15)
+            self.assertLessEqual(len(parsed) * 2, 60)
 
     def test_staging_public_group_not_restricted_to_cloudflare(self):
         docs = render_ingress_chart("argo/environments/staging/ingress-values.yaml")
