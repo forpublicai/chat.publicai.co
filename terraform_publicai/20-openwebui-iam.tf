@@ -1,4 +1,4 @@
-# IAM Role for OpenWebUI (IRSA)
+# IAM Role for OpenWebUI (EKS Pod Identity)
 
 resource "aws_iam_role" "openwebui_irsa" {
   name = "${local.env}-OpenWebUI-IRSA-Role"
@@ -6,19 +6,6 @@ resource "aws_iam_role" "openwebui_irsa" {
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      {
-        Effect = "Allow"
-        Principal = {
-          Federated = aws_iam_openid_connect_provider.eks.arn
-        }
-        Action = "sts:AssumeRoleWithWebIdentity"
-        Condition = {
-          StringEquals = {
-            "${replace(aws_iam_openid_connect_provider.eks.url, "https://", "")}:sub" = "system:serviceaccount:chat:openwebui-sa"
-            "${replace(aws_iam_openid_connect_provider.eks.url, "https://", "")}:aud" = "sts.amazonaws.com"
-          }
-        }
-      },
       {
         Sid    = "AllowEKSPodIdentity"
         Effect = "Allow"
