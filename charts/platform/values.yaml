@@ -263,11 +263,12 @@ healthcheck:
   replicaCount: 1
   proberImage:
     repository: "ghcr.io/forpublicai/chat.publicai.co/health-check-prober"
-    tag: "latest"
+    # Inherits healthcheck.image.tag when empty (both images are tagged together by build-health-check.yaml)
+    tag: ""
     pullPolicy: "Always"
   image:
     repository: "ghcr.io/forpublicai/chat.publicai.co/health-check"
-    tag: "build-24"
+    tag: "build-26"
     pullPolicy: "Always"
   port: 8000
   modelsDir: "/etc/health-check/models"
@@ -345,7 +346,7 @@ modellist:
   replicaCount: 1
   image:
     repository: "ghcr.io/forpublicai/chat.publicai.co/model-list"
-    tag: "build-3"
+    tag: "build-4"
     pullPolicy: "Always"
   litellmEndpoint: "http://litellm-service.platform.svc.cluster.local:4000"
   excludeModels: "cohere,mock"

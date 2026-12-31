@@ -239,8 +239,12 @@ class TestClickStackOtelCollectorConfig(unittest.TestCase):
                 encoding="utf-8"
             )
         )
+        base_platform = yaml.safe_load(
+            (REPO_ROOT / "charts/platform/values.yaml").read_text(encoding="utf-8")
+        )
         self.assertTrue(prod_platform["modellist"]["enabled"])
-        self.assertNotEqual(prod_platform["modellist"]["image"]["tag"], "sha-4f8522c")
+        effective_tag = (prod_platform["modellist"].get("image") or {}).get("tag") or base_platform["modellist"]["image"]["tag"]
+        self.assertNotEqual(effective_tag, "sha-4f8522c")
 
     def test_staging_omits_disabled_model_list_scrape_target(self) -> None:
         cfg = self._load_custom_config("staging")

@@ -177,7 +177,7 @@ lago:
   enabled: true
   eventCode: public_ai_models
   chargeBy: end_user_id
-  apiBase: https://lago-api.publicai.co
+  apiBase: http://platform-api-svc.platform.svc.cluster.local:3000
 prometheus:
   enabled: false
 otel:

@@ -232,6 +232,23 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertEqual(blocked["/api/prom-metrics"], "block-status-internal")
         self.assertEqual(blocked["/api/clickstack"], "block-status-internal")
 
+    def test_litellm_calls_lago_over_internal_cluster_service(self) -> None:
+        for env in ("prod", "staging"):
+            with self.subTest(env=env):
+                docs = _render_chart(
+                    "charts/platform",
+                    "platform",
+                    "platform",
+                    "charts/platform/values.yaml",
+                    f"argo/environments/{env}/platform-values.yaml",
+                )
+                deploy = next(d for d in docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == "litellm")
+                env_map = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0].get("env", [])}
+                self.assertEqual(
+                    env_map.get("LAGO_API_BASE"),
+                    "http://platform-api-svc.platform.svc.cluster.local:3000",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
