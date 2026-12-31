@@ -14,10 +14,10 @@ ingresses:
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/group.name: public-group
-      # TEMPORARY EMERGENCY LOCKDOWN: block all external access while keeping the ALB running.
-      # Identical across all 5 public-group ingresses to avoid AWS LBC IngressGroup merge conflicts.
-      # Revert this PR to restore Cloudflare-only IPv4 inbound-cidrs.
-      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
+      # Restrict public-group ALB to official Cloudflare IPv4 ranges (https://www.cloudflare.com/ips-v4)
+      # so attackers cannot bypass Cloudflare WAF by hitting the ALB DNS name directly.
+      # Identical across all public-group ingresses to avoid AWS LBC IngressGroup merge conflicts.
+      alb.ingress.kubernetes.io/inbound-cidrs: "173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22"
       alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400
       alb.ingress.kubernetes.io/actions.block-channel-webhooks: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"404","messageBody":"Not Found"}}'
       alb.ingress.kubernetes.io/actions.block-openwebui-code-exec: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"403","messageBody":"Forbidden"}}'
@@ -57,7 +57,7 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /healthz
       alb.ingress.kubernetes.io/group.name: public-group
-      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
+      alb.ingress.kubernetes.io/inbound-cidrs: "173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22"
     # Allowlist public read-only model-info routes only (keep /docs, /openapi.json, /metrics, and / blocked at ALB edge)
     paths:
       - path: /info
@@ -83,10 +83,6 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /health/readiness
       alb.ingress.kubernetes.io/group.name: api-group
-      # TEMPORARY EMERGENCY LOCKDOWN: block all external access while keeping the ALB running.
-      # Identical across all api-group ingresses to avoid AWS LBC IngressGroup merge conflicts.
-      # Revert this PR to restore external api-group access.
-      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     # Allowlist external inference/API routes only (no blanket /v1 so /v1/mcp/oauth/* stays blocked;
     # Admin UI is served separately on litellm.<domain> via Cloudflare Tunnel; /metrics and /health/* stay internal-only).
     # Use pathType: Exact on single-endpoint routes so unexpected subpaths are rejected at the ALB;
@@ -142,7 +138,6 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /health
       alb.ingress.kubernetes.io/group.name: api-group
-      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     # Allowlist public API/UI/webhook routes only; keep /sidekiq and /metrics internal-only
     # (ClickStack scrapes /sidekiq/prometheus/metrics directly via platform-api-svc:3000).
     paths:
@@ -171,7 +166,7 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /api/health
       alb.ingress.kubernetes.io/group.name: public-group
-      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
+      alb.ingress.kubernetes.io/inbound-cidrs: "173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22"
       alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400
     targetService:
       name: clickstack-app
@@ -190,7 +185,7 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /healthz
       alb.ingress.kubernetes.io/group.name: public-group
-      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
+      alb.ingress.kubernetes.io/inbound-cidrs: "173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22"
       alb.ingress.kubernetes.io/actions.block-status-internal: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"404","messageBody":"Not Found"}}'
     # Block internal Prometheus metrics and removed ClickStack bridge paths at the ALB edge
     paths:
@@ -221,7 +216,7 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /health
       alb.ingress.kubernetes.io/group.name: public-group
-      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
+      alb.ingress.kubernetes.io/inbound-cidrs: "173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22"
     paths:
       - path: /subscription
       - path: /link
@@ -249,7 +244,7 @@ ingresses:
       alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
       alb.ingress.kubernetes.io/healthcheck-path: /healthz
       alb.ingress.kubernetes.io/group.name: public-group
-      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
+      alb.ingress.kubernetes.io/inbound-cidrs: "173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22"
     targetService:
       name: phone-verify-service
       port: 8000
