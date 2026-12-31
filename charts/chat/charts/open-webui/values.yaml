@@ -22,6 +22,81 @@ app:
   # remaining a safe no-op on v0.14.1+.
   enableOrjson: "false"
 
+  # Runtime safety & abuse guardrails (override permissive v0.13-v0.14+ upstream defaults)
+  # Hard kill-switch: disable custom Python workspace tools (POST /api/v1/tools/create executes
+  # user-supplied Python server-side on import). Env-only (cannot be overridden by persistent DB
+  # config). Leaves admin-only Functions (filters/toggles) intact.
+  enableTools: "false"
+  # Defense-in-depth: if workspace tools are ever re-enabled, force sandboxed execution (pydantic_monty)
+  enableToolSandbox: "true"
+  toolSandboxEngine: "monty"
+  # Bare-minimum attack-surface lockdown: disable every non-essential OpenWebUI v0.14+ subsystem
+  # (env-only kill-switches + persisted DB config & user/group permission enforcement via config-syncer).
+  # Keeps core chat, OAuth SSO, SearxNG web search, Tika/RAG file upload, and admin-only Functions.
+  hardening:
+    bareMinimumLockdown: "true"
+    # Env-only hard kill-switches (cannot be overridden by persisted DB config)
+    enableToolServers: "false"
+    enablePipInstallFrontmatterRequirements: "false"
+    enableRuntimes: "false"
+    enableKbExec: "false"
+    enableScim: "false"
+    enableOpenaiApiPassthrough: "false"
+    enableInitialAdminSignup: "false"
+    enablePublicActiveUsersCount: "false"
+    enableProfileImageUrlForwarding: "false"
+    enablePyodideFilePersistence: "false"
+    enableEasterEggs: "false"
+    enableLocalWebFetch: "false"
+    enableOllamaApi: "false"
+    # Feature kill-switches (mirrored to persisted DB config by config-syncer)
+    enableApiKeys: "false"
+    enablePasswordChangeForm: "false"
+    enableCodeExecution: "false"
+    enableCodeInterpreter: "false"
+    enableAutomations: "false"
+    enableSubagents: "false"
+    enableTether: "false"
+    enableTasks: "false"
+    enableApps: "false"
+    enableProgrammaticToolCalling: "false"
+    enableToolSearch: "false"
+    enableUserWebhooks: "false"
+    enableCalendar: "false"
+    enableCalendarCaldav: "false"
+    enableCalendarPublishing: "false"
+    enableCalendarSubscriptions: "false"
+    enableGoogleDriveIntegration: "false"
+    enableOnedriveIntegration: "false"
+    enableDirectConnections: "false"
+    enableLdap: "false"
+    enableChannels: "false"
+    enableEncryptedChannels: "false"
+    enableComments: "false"
+    enableTeams: "false"
+    enableNotes: "false"
+    enableCanvas: "false"
+    enableArtifacts: "false"
+    enableFolders: "false"
+    enableMemories: "false"
+    enableMemoryBackgroundReview: "false"
+    enableCommunitySharing: "false"
+    enableUserStatus: "false"
+    enableNotifications: "false"
+    enableImageGeneration: "false"
+    enableImageEdit: "false"
+    enableVideoGeneration: "false"
+  # Disable unused unauthenticated /api/v1/automations/hooks/{id}/{token} webhook surface (v0.14.0+)
+  enableAutomationWebhooks: "false"
+  # Keep pre-v0.13.0 tool-call loop cap instead of the new 1024-round default
+  maxToolCallIterations: "256"
+  # Keep pre-v0.13.0 sub-agent bounds instead of unlimited defaults (protects pods & LiteLLM spend)
+  subagents:
+    maxConcurrent: "20"
+    maxAsync: "20"
+    maxIterations: "30"
+    maxOutput: "30000"
+
   # Serialized PostgreSQL advisory-locked Alembic initContainer (prevents multi-replica DDL/data races)
   migrations:
     initContainer:
@@ -89,10 +164,35 @@ app:
   # Storage configuration
   storage:
     provider: s3
+    # Delete local temporary upload copies after S3 upload/extraction so long-lived pods do not
+    # accumulate unbounded ephemeral disk usage in /app/backend/data/uploads.
+    localCache: "false"
     s3:
       bucketName: "" # Default empty. Override in env-specific values.yaml
       region: ""     # Default empty. Override in env-specific values.yaml
       keyPrefix: uploads/
+
+  # Option A Secret Redaction Guardrails:
+  # - dbTriggersEnabled: installs PostgreSQL BEFORE INSERT/UPDATE redaction triggers via config-syncer
+  #   so API keys typed in chat or extracted into RAG/files are masked before hitting disk while
+  #   POST /api/chat/completions still forwards raw prompts to the model.
+  # - uploadProxyEnabled: runs a lightweight HTTP/WS passthrough sidecar that masks API keys in
+  #   uploaded text/code/ZIP files (POST /api/v1/files/) before they ever reach S3.
+  secretRedaction:
+    dbTriggersEnabled: true
+    uploadProxyEnabled: true
+    proxyPort: 8081
+    maxScanBytes: 52428800
+    maxZipUncompressedBytes: 104857600
+    maxZipEntries: 10000
+    logLevel: "warning"
+    resources:
+      requests:
+        memory: "128Mi"
+        cpu: "50m"
+      limits:
+        memory: "256Mi"
+        cpu: "500m"
   
   # Websocket configuration
   websocket:
@@ -141,8 +241,14 @@ app:
     signoutRedirectUrl: "http://localhost:8080/auth" # Default local redirect. Override in env-specific values.yaml
     oauthProviderName: "Public AI"
     defaultUserRole: "user"
+    pendingUserOverlayTitle: ""
+    pendingUserOverlayContent: ""
     enableAdminChatAccess: "false"
     userPermissionsChatControls: "false"
+    userPermissionsWorkspaceToolsAccess: "false"
+    userPermissionsWorkspaceToolsImport: "false"
+    userPermissionsWorkspaceToolsAllowSharing: "false"
+    userPermissionsWorkspaceToolsAllowPublicSharing: "false"
   
   # Web Search configuration
   webSearch:
@@ -202,6 +308,9 @@ serviceAccount:
 
 secrets:
   name: chat-secrets
+  dbUser: "postgres"
+  # Leave empty to auto-disable MASTER_DATABASE_URL whenever dbUser != "postgres"
+  includeMasterDatabaseUrl: ""
   licenseKey: ""
   webuiSecretKey: ""
   databaseUrl: ""

@@ -23,9 +23,12 @@ lago:
   enabled: true
   version: "1.55.0"
 
-  # Secrets configuration for Lago encryption keys
+  # Secrets configuration for Lago encryption keys and scoped DB credentials
   secrets:
     manualSecretsName: ""
+    dbUser: "postgres"
+    # Optional dedicated AWS Secrets Manager secret name/ARN; defaults to litellm.secrets.dbPasswordArn when empty
+    dbPasswordArn: ""
 
   # Encryption configuration
   encryption:
@@ -282,6 +285,8 @@ prometheus:
 # Database initializer Job config
 dbInitializer:
   enabled: true
+  # Optional master DB password secret name/ARN for CREATE DATABASE bootstrap; defaults to litellm.secrets.dbPasswordArn
+  masterDbPasswordArn: ""
   otel:
     enabled: false
     serviceName: "platform-db-initializer"

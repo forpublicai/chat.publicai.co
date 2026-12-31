@@ -1,3 +1,10 @@
+{{- $owSecrets := (index .Values "open-webui").secrets -}}
+{{- $dbUser := $owSecrets.dbUser | default "postgres" -}}
+{{- $includeMaster := eq $dbUser "postgres" -}}
+{{- if and (hasKey $owSecrets "includeMasterDatabaseUrl") (ne (toString $owSecrets.includeMasterDatabaseUrl) "") -}}
+{{- $includeMaster = eq (toString $owSecrets.includeMasterDatabaseUrl) "true" -}}
+{{- end -}}
+{{- if $includeMaster }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -53,3 +60,4 @@ spec:
           echo "Initializing chat database on RDS instance..."
           psql "$MASTER_DATABASE_URL" -tc "SELECT 1 FROM pg_database WHERE datname = 'openwebui'" | grep -q 1 || psql "$MASTER_DATABASE_URL" -c "CREATE DATABASE openwebui"
           echo "Chat database initialization complete."
+{{- end }}

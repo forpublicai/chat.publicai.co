@@ -113,6 +113,7 @@ secrets:
   name: litellm-secrets
   manualSecretsName: ""
   managedSecretsName: ""
+  dbUser: "postgres"
   dbPasswordArn: ""
   redisUrlProperty: "REDIS_URL"
   redisHostProperty: "REDIS_HOST"

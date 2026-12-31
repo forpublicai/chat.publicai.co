@@ -8,5 +8,9 @@ spec:
     app: {{ .Values.app.name }}
   ports:
   - port: {{ .Values.service.port }}
+    {{- if and .Values.app.secretRedaction .Values.app.secretRedaction.uploadProxyEnabled }}
+    targetPort: {{ .Values.app.secretRedaction.proxyPort | default 8081 }}
+    {{- else }}
     targetPort: {{ .Values.app.port }}
+    {{- end }}
   type: {{ .Values.service.type }}

@@ -45,7 +45,8 @@ litellm:
   secrets:
     manualSecretsName: "prod/publicai/litellm/manual-secrets"
     managedSecretsName: "prod/publicai/open-webui/managed-secrets"
-    dbPasswordArn: "prod/publicai/database/password"
+    dbUser: "litellm_app"
+    dbPasswordArn: "prod/publicai/litellm/db-password"
     redisUrlProperty: "LITELLM_REDIS_URL"
     redisHostProperty: "LITELLM_REDIS_HOST"
   prometheus:
@@ -92,6 +93,8 @@ lago:
     existingSecret: lago-encryption-secrets
   secrets:
     manualSecretsName: "prod/publicai/lago/manual-secrets"
+    dbUser: "lago_app"
+    dbPasswordArn: "prod/publicai/lago/db-password"
   serviceAccount:
     roleArn: "arn:aws:iam::901779868336:role/Lago-IRSA-Role"
   apiUrl: "https://lago-api.publicai.co"

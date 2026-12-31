@@ -30,7 +30,7 @@ resource "aws_iam_role" "openwebui_irsa" {
 
 resource "aws_iam_role_policy_attachment" "openwebui_s3" {
   role       = aws_iam_role.openwebui_irsa.name
-  policy_arn = aws_iam_policy.s3_access.arn
+  policy_arn = aws_iam_policy.openwebui_s3_access.arn
 }
 
 output "openwebui_irsa_role_arn" {

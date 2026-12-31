@@ -61,6 +61,43 @@ resource "aws_iam_policy" "s3_access" {
   })
 }
 
+# Least-privilege S3 policy for OpenWebUI: strictly scoped to the uploads/ prefix
+resource "aws_iam_policy" "openwebui_s3_access" {
+  name        = "${local.env}-openwebui-s3-uploads-policy"
+  description = "Least-privilege S3 permissions for OpenWebUI pods (uploads/ prefix only)"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "OpenWebUIListUploadsPrefix"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket"]
+        Resource = [aws_s3_bucket.bucket.arn]
+        Condition = {
+          StringLike = {
+            "s3:prefix" = [
+              "uploads",
+              "uploads/*"
+            ]
+          }
+        }
+      },
+      {
+        Sid    = "OpenWebUIUploadsObjectAccess"
+        Effect = "Allow"
+        Action = [
+          "s3:PutObject",
+          "s3:GetObject",
+          "s3:DeleteObject",
+          "s3:AbortMultipartUpload"
+        ]
+        Resource = ["${aws_s3_bucket.bucket.arn}/uploads/*"]
+      }
+    ]
+  })
+}
+
 # Dedicated S3 bucket for Chatwoot ActiveStorage attachments
 resource "aws_s3_bucket" "chatwoot" {
   bucket        = "${local.env}-${local.org}-chatwoot-attachments"

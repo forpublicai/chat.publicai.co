@@ -351,6 +351,7 @@ resource "aws_iam_policy" "external_secrets_secretsmanager_access" {
           aws_secretsmanager_secret.listmonk_managed.arn,
           aws_secretsmanager_secret.chatwoot_manual.arn,
           aws_secretsmanager_secret.chatwoot_managed.arn,
+          aws_secretsmanager_secret.phone_verify_manual.arn,
           data.aws_secretsmanager_secret.router_aipotluck_org.arn,
           data.aws_secretsmanager_secret.pangolin.arn
         ]

@@ -25,10 +25,8 @@ STAGING_MODEL_GROUPS = {
     "BSC-LT/ALIA-40b-instruct",
 }
 
-# Staging-only model groups intentionally excluded from prod (commit 91250f4).
-STAGING_ONLY_MODEL_GROUPS = {
-    "BSC-LT/ALIA-40b-instruct",
-}
+# Staging-only model groups intentionally excluded from prod.
+STAGING_ONLY_MODEL_GROUPS: set[str] = set()
 
 # Infrastructure / alerting secrets wired independently of active model files.
 INFRA_SECRET_KEYS = {
@@ -58,13 +56,13 @@ STAGING_ABSENT_KEYS = {
     "HF_TOKEN",
     "SWISSCOM_API_KEY",
     "CLOUDFLARE_ACCOUNT_ID",
-    "PHOENIQS_API_KEY",
     "JUELICH_API_KEY",
 }
 
 # Credentials the surviving active staging deployments (and enabled pass-through endpoints) need.
 STAGING_REQUIRED_KEYS = {
     "INFOMANIAK_API_KEY",
+    "PHOENIQS_API_KEY",
     "NEXBIT_API_KEY",
     "IMPOSSIBL_API_KEY",
     "CLOUDFLARE_API_KEY",
@@ -157,6 +155,27 @@ class TestStagingModelScoping(unittest.TestCase):
             "staging-only model groups must not be served in prod",
         )
         self.assertGreater(len(prod_groups), len(STAGING_MODEL_GROUPS))
+
+    def test_phoeniqs_and_nextbit_enabled_in_prod_and_staging(self) -> None:
+        for env in ("prod", "staging"):
+            with self.subTest(env=env):
+                config = _litellm_config(_render_platform(env))
+                endpoints = {
+                    (entry["model_name"], entry["litellm_params"].get("api_base"))
+                    for entry in config["model_list"]
+                }
+                self.assertIn(
+                    ("swiss-ai/apertus-v1.5-70b", "https://maas.phoeniqs.com/v1"),
+                    endpoints,
+                )
+                self.assertIn(
+                    ("swiss-ai/apertus-v1.5-70b", "https://api.infomaniak.com/2/ai/106744/openai/v1"),
+                    endpoints,
+                )
+                self.assertIn(
+                    ("BSC-LT/ALIA-40b-instruct", "https://api.nextbit256.com/v1"),
+                    endpoints,
+                )
 
 
 @unittest.skipUnless(shutil.which("helm"), "helm binary is required")

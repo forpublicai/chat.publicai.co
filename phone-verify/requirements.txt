@@ -1,0 +1,7 @@
+fastapi==0.115.12
+uvicorn[standard]==0.34.2
+httpx==0.28.1
+boto3==1.38.0
+psycopg2-binary==2.9.10
+phonenumbers==9.0.4
+PyJWT[crypto]==2.10.1

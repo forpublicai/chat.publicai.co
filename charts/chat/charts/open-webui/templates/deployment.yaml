@@ -120,6 +120,8 @@ spec:
               key: WEBUI_SECRET_KEY
         - name: ENABLE_DB_MIGRATIONS
           value: "false"
+        - name: PYTHONUNBUFFERED
+          value: "1"
         - name: ENABLE_OTEL
           value: "false"
         - name: ENABLE_OTEL_LOGS
@@ -200,6 +202,8 @@ spec:
         # Storage Config
         - name: STORAGE_PROVIDER
           value: "{{ .Values.app.storage.provider }}"
+        - name: STORAGE_LOCAL_CACHE
+          value: "{{ if hasKey .Values.app.storage "localCache" }}{{ .Values.app.storage.localCache }}{{ else }}false{{ end }}"
         - name: S3_BUCKET_NAME
           value: "{{ .Values.app.storage.s3.bucketName }}"
         - name: S3_REGION_NAME
@@ -309,10 +313,26 @@ spec:
           value: "{{ .Values.app.auth.signoutRedirectUrl }}"
         - name: DEFAULT_USER_ROLE
           value: "{{ .Values.app.auth.defaultUserRole }}"
+        {{- if .Values.app.auth.pendingUserOverlayTitle }}
+        - name: PENDING_USER_OVERLAY_TITLE
+          value: {{ .Values.app.auth.pendingUserOverlayTitle | quote }}
+        {{- end }}
+        {{- if .Values.app.auth.pendingUserOverlayContent }}
+        - name: PENDING_USER_OVERLAY_CONTENT
+          value: {{ .Values.app.auth.pendingUserOverlayContent | quote }}
+        {{- end }}
         - name: ENABLE_ADMIN_CHAT_ACCESS
           value: "{{ .Values.app.auth.enableAdminChatAccess }}"
         - name: USER_PERMISSIONS_CHAT_CONTROLS
           value: "{{ .Values.app.auth.userPermissionsChatControls }}"
+        - name: USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS
+          value: "{{ if hasKey .Values.app.auth "userPermissionsWorkspaceToolsAccess" }}{{ .Values.app.auth.userPermissionsWorkspaceToolsAccess }}{{ else }}false{{ end }}"
+        - name: USER_PERMISSIONS_WORKSPACE_TOOLS_IMPORT
+          value: "{{ if hasKey .Values.app.auth "userPermissionsWorkspaceToolsImport" }}{{ .Values.app.auth.userPermissionsWorkspaceToolsImport }}{{ else }}false{{ end }}"
+        - name: USER_PERMISSIONS_WORKSPACE_TOOLS_ALLOW_SHARING
+          value: "{{ if hasKey .Values.app.auth "userPermissionsWorkspaceToolsAllowSharing" }}{{ .Values.app.auth.userPermissionsWorkspaceToolsAllowSharing }}{{ else }}false{{ end }}"
+        - name: USER_PERMISSIONS_WORKSPACE_TOOLS_ALLOW_PUBLIC_SHARING
+          value: "{{ if hasKey .Values.app.auth "userPermissionsWorkspaceToolsAllowPublicSharing" }}{{ .Values.app.auth.userPermissionsWorkspaceToolsAllowPublicSharing }}{{ else }}false{{ end }}"
         {{- $cookieSecure := "" }}
         {{- if and .Values.app.session (hasKey .Values.app.session "cookieSecure") }}
           {{- $cookieSecure = toString .Values.app.session.cookieSecure }}
@@ -353,6 +373,191 @@ spec:
         # JSON Codec (disable orjson to mitigate heap corruption in orjson==3.11.9)
         - name: ENABLE_ORJSON
           value: "{{ if hasKey .Values.app "enableOrjson" }}{{ .Values.app.enableOrjson }}{{ else }}false{{ end }}"
+
+        # Runtime Safety & Abuse Guardrails (override permissive v0.13-v0.14+ defaults)
+        - name: ENABLE_TOOLS
+          value: "{{ if hasKey .Values.app "enableTools" }}{{ .Values.app.enableTools }}{{ else }}false{{ end }}"
+        - name: ENABLE_TOOL_SANDBOX
+          value: "{{ if hasKey .Values.app "enableToolSandbox" }}{{ .Values.app.enableToolSandbox }}{{ else }}true{{ end }}"
+        - name: TOOL_SANDBOX_ENGINE
+          value: {{ .Values.app.toolSandboxEngine | default "monty" | toString | quote }}
+        - name: ENABLE_AUTOMATION_WEBHOOKS
+          value: "{{ if hasKey .Values.app "enableAutomationWebhooks" }}{{ .Values.app.enableAutomationWebhooks }}{{ else }}false{{ end }}"
+        # Bare-minimum attack-surface lockdown: env-only kill-switches (non-persistent)
+        - name: ENABLE_TOOL_SERVERS
+          value: {{ dig "hardening" "enableToolServers" "false" .Values.app | toString | quote }}
+        - name: ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS
+          value: {{ dig "hardening" "enablePipInstallFrontmatterRequirements" "false" .Values.app | toString | quote }}
+        - name: ENABLE_RUNTIMES
+          value: {{ dig "hardening" "enableRuntimes" "false" .Values.app | toString | quote }}
+        - name: ENABLE_KB_EXEC
+          value: {{ dig "hardening" "enableKbExec" "false" .Values.app | toString | quote }}
+        - name: ENABLE_SCIM
+          value: {{ dig "hardening" "enableScim" "false" .Values.app | toString | quote }}
+        - name: ENABLE_OPENAI_API_PASSTHROUGH
+          value: {{ dig "hardening" "enableOpenaiApiPassthrough" "false" .Values.app | toString | quote }}
+        - name: ENABLE_INITIAL_ADMIN_SIGNUP
+          value: {{ dig "hardening" "enableInitialAdminSignup" "false" .Values.app | toString | quote }}
+        - name: ENABLE_PUBLIC_ACTIVE_USERS_COUNT
+          value: {{ dig "hardening" "enablePublicActiveUsersCount" "false" .Values.app | toString | quote }}
+        - name: ENABLE_PROFILE_IMAGE_URL_FORWARDING
+          value: {{ dig "hardening" "enableProfileImageUrlForwarding" "false" .Values.app | toString | quote }}
+        - name: ENABLE_PYODIDE_FILE_PERSISTENCE
+          value: {{ dig "hardening" "enablePyodideFilePersistence" "false" .Values.app | toString | quote }}
+        - name: ENABLE_EASTER_EGGS
+          value: {{ dig "hardening" "enableEasterEggs" "false" .Values.app | toString | quote }}
+        - name: ENABLE_LOCAL_WEB_FETCH
+          value: {{ dig "hardening" "enableLocalWebFetch" "false" .Values.app | toString | quote }}
+        - name: ENABLE_OLLAMA_API
+          value: {{ dig "hardening" "enableOllamaApi" "false" .Values.app | toString | quote }}
+        # Bare-minimum attack-surface lockdown: feature switches (also enforced in DB by config-syncer)
+        - name: ENABLE_API_KEYS
+          value: {{ dig "hardening" "enableApiKeys" "false" .Values.app | toString | quote }}
+        - name: ENABLE_PASSWORD_CHANGE_FORM
+          value: {{ dig "hardening" "enablePasswordChangeForm" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CODE_EXECUTION
+          value: {{ dig "hardening" "enableCodeExecution" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CODE_INTERPRETER
+          value: {{ dig "hardening" "enableCodeInterpreter" "false" .Values.app | toString | quote }}
+        - name: ENABLE_AUTOMATIONS
+          value: {{ dig "hardening" "enableAutomations" "false" .Values.app | toString | quote }}
+        - name: ENABLE_SUBAGENTS
+          value: {{ dig "hardening" "enableSubagents" "false" .Values.app | toString | quote }}
+        - name: ENABLE_TETHER
+          value: {{ dig "hardening" "enableTether" "false" .Values.app | toString | quote }}
+        - name: ENABLE_TASKS
+          value: {{ dig "hardening" "enableTasks" "false" .Values.app | toString | quote }}
+        - name: ENABLE_APPS
+          value: {{ dig "hardening" "enableApps" "false" .Values.app | toString | quote }}
+        - name: ENABLE_PROGRAMMATIC_TOOL_CALLING
+          value: {{ dig "hardening" "enableProgrammaticToolCalling" "false" .Values.app | toString | quote }}
+        - name: ENABLE_TOOL_SEARCH
+          value: {{ dig "hardening" "enableToolSearch" "false" .Values.app | toString | quote }}
+        - name: ENABLE_USER_WEBHOOKS
+          value: {{ dig "hardening" "enableUserWebhooks" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CALENDAR
+          value: {{ dig "hardening" "enableCalendar" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CALENDAR_CALDAV
+          value: {{ dig "hardening" "enableCalendarCaldav" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CALENDAR_PUBLISHING
+          value: {{ dig "hardening" "enableCalendarPublishing" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CALENDAR_SUBSCRIPTIONS
+          value: {{ dig "hardening" "enableCalendarSubscriptions" "false" .Values.app | toString | quote }}
+        - name: ENABLE_GOOGLE_DRIVE_INTEGRATION
+          value: {{ dig "hardening" "enableGoogleDriveIntegration" "false" .Values.app | toString | quote }}
+        - name: ENABLE_ONEDRIVE_INTEGRATION
+          value: {{ dig "hardening" "enableOnedriveIntegration" "false" .Values.app | toString | quote }}
+        - name: ENABLE_DIRECT_CONNECTIONS
+          value: {{ dig "hardening" "enableDirectConnections" "false" .Values.app | toString | quote }}
+        - name: ENABLE_LDAP
+          value: {{ dig "hardening" "enableLdap" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CHANNELS
+          value: {{ dig "hardening" "enableChannels" "false" .Values.app | toString | quote }}
+        - name: ENABLE_ENCRYPTED_CHANNELS
+          value: {{ dig "hardening" "enableEncryptedChannels" "false" .Values.app | toString | quote }}
+        - name: ENABLE_COMMENTS
+          value: {{ dig "hardening" "enableComments" "false" .Values.app | toString | quote }}
+        - name: ENABLE_TEAMS
+          value: {{ dig "hardening" "enableTeams" "false" .Values.app | toString | quote }}
+        - name: ENABLE_NOTES
+          value: {{ dig "hardening" "enableNotes" "false" .Values.app | toString | quote }}
+        - name: ENABLE_CANVAS
+          value: {{ dig "hardening" "enableCanvas" "false" .Values.app | toString | quote }}
+        - name: ENABLE_ARTIFACTS
+          value: {{ dig "hardening" "enableArtifacts" "false" .Values.app | toString | quote }}
+        - name: ENABLE_FOLDERS
+          value: {{ dig "hardening" "enableFolders" "false" .Values.app | toString | quote }}
+        - name: ENABLE_MEMORIES
+          value: {{ dig "hardening" "enableMemories" "false" .Values.app | toString | quote }}
+        - name: ENABLE_MEMORY_BACKGROUND_REVIEW
+          value: {{ dig "hardening" "enableMemoryBackgroundReview" "false" .Values.app | toString | quote }}
+        - name: ENABLE_COMMUNITY_SHARING
+          value: {{ dig "hardening" "enableCommunitySharing" "false" .Values.app | toString | quote }}
+        - name: ENABLE_USER_STATUS
+          value: {{ dig "hardening" "enableUserStatus" "false" .Values.app | toString | quote }}
+        - name: ENABLE_NOTIFICATIONS
+          value: {{ dig "hardening" "enableNotifications" "false" .Values.app | toString | quote }}
+        - name: ENABLE_IMAGE_GENERATION
+          value: {{ dig "hardening" "enableImageGeneration" "false" .Values.app | toString | quote }}
+        - name: ENABLE_IMAGE_EDIT
+          value: {{ dig "hardening" "enableImageEdit" "false" .Values.app | toString | quote }}
+        - name: ENABLE_VIDEO_GENERATION
+          value: {{ dig "hardening" "enableVideoGeneration" "false" .Values.app | toString | quote }}
+        # Bare-minimum default user permissions (also enforced in DB by config-syncer)
+        - name: USER_PERMISSIONS_WORKSPACE_MODELS_ACCESS
+          value: "false"
+        - name: USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS
+          value: "false"
+        - name: USER_PERMISSIONS_WORKSPACE_PROMPTS_ACCESS
+          value: "false"
+        - name: USER_PERMISSIONS_WORKSPACE_SKILLS_ACCESS
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_VALVES
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_SYSTEM_PROMPT
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_PARAMS
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_WEB_UPLOAD
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_SHARE
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_IMPORT
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_STT
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_TTS
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_CALL
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_MULTIPLE_MODELS
+          value: "false"
+        - name: USER_PERMISSIONS_CHAT_SIDE_CHAT
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_API_KEYS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_NOTES
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_CANVAS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_ARTIFACTS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_FOLDERS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_CHANNELS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_TEAMS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_ENCRYPTED_CHANNELS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_IMAGE_GENERATION
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_VIDEO_GENERATION
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_CODE_INTERPRETER
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_MEMORIES
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_SUBAGENTS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_AUTOMATIONS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_CALENDAR
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_USER_WEBHOOKS
+          value: "false"
+        - name: USER_PERMISSIONS_FEATURES_TETHER
+          value: "false"
+        - name: CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS
+          value: {{ .Values.app.maxToolCallIterations | default "256" | toString | quote }}
+        - name: SUBAGENTS_MAX_CONCURRENT
+          value: {{ dig "subagents" "maxConcurrent" "20" .Values.app | toString | quote }}
+        - name: SUBAGENTS_MAX_ASYNC
+          value: {{ dig "subagents" "maxAsync" "20" .Values.app | toString | quote }}
+        - name: SUBAGENTS_MAX_ITERATIONS
+          value: {{ dig "subagents" "maxIterations" "30" .Values.app | toString | quote }}
+        - name: SUBAGENTS_MAX_OUTPUT
+          value: {{ dig "subagents" "maxOutput" "30000" .Values.app | toString | quote }}
 
         # Web Search with Searxng
         - name: ENABLE_WEB_SEARCH
@@ -519,3 +724,80 @@ spec:
           timeoutSeconds: {{ .Values.app.probes.liveness.timeoutSeconds | default 5 }}
           failureThreshold: {{ .Values.app.probes.liveness.failureThreshold | default 5 }}
         {{- end }}
+      {{- if and .Values.app.secretRedaction .Values.app.secretRedaction.uploadProxyEnabled }}
+      - name: secret-redaction-proxy
+        image: {{ .Values.app.image.repository }}:{{ .Values.app.image.tag }}
+        imagePullPolicy: {{ .Values.app.image.pullPolicy | default "IfNotPresent" }}
+        command:
+        - python3
+        - /proxy/secret-redaction-proxy.py
+        ports:
+        - containerPort: {{ .Values.app.secretRedaction.proxyPort | default 8081 }}
+        env:
+        - name: PYTHONUNBUFFERED
+          value: "1"
+        - name: REDACTION_PROXY_UPSTREAM_HOST
+          value: "127.0.0.1"
+        - name: REDACTION_PROXY_UPSTREAM_PORT
+          value: {{ .Values.app.port | int64 | quote }}
+        - name: REDACTION_PROXY_LISTEN_HOST
+          value: "0.0.0.0"
+        - name: REDACTION_PROXY_LISTEN_PORT
+          value: {{ (.Values.app.secretRedaction.proxyPort | default 8081) | int64 | quote }}
+        - name: REDACTION_PROXY_MAX_SCAN_BYTES
+          value: {{ (.Values.app.secretRedaction.maxScanBytes | default 52428800) | int64 | quote }}
+        - name: REDACTION_PROXY_MAX_ZIP_UNCOMPRESSED_BYTES
+          value: {{ (.Values.app.secretRedaction.maxZipUncompressedBytes | default 104857600) | int64 | quote }}
+        - name: REDACTION_PROXY_MAX_ZIP_ENTRIES
+          value: {{ (.Values.app.secretRedaction.maxZipEntries | default 10000) | int64 | quote }}
+        - name: REDACTION_PROXY_LOG_LEVEL
+          value: {{ (.Values.app.secretRedaction.logLevel | default "warning") | quote }}
+        resources:
+          requests:
+            memory: {{ (.Values.app.secretRedaction.resources.requests.memory | default "128Mi") | quote }}
+            cpu: {{ (.Values.app.secretRedaction.resources.requests.cpu | default "50m") | quote }}
+          limits:
+            memory: {{ (.Values.app.secretRedaction.resources.limits.memory | default "256Mi") | quote }}
+            cpu: {{ (.Values.app.secretRedaction.resources.limits.cpu | default "500m") | quote }}
+        {{- if and .Values.app.preStop .Values.app.preStop.enabled }}
+        lifecycle:
+          preStop:
+            exec:
+              command:
+              - /bin/sh
+              - -c
+              - "sleep {{ .Values.app.preStop.sleepSeconds | default 5 }}"
+        {{- end }}
+        startupProbe:
+          httpGet:
+            path: /_proxy/health
+            port: {{ .Values.app.secretRedaction.proxyPort | default 8081 }}
+          initialDelaySeconds: 2
+          periodSeconds: 2
+          timeoutSeconds: 3
+          failureThreshold: 15
+        readinessProbe:
+          httpGet:
+            path: /_proxy/ready
+            port: {{ .Values.app.secretRedaction.proxyPort | default 8081 }}
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        livenessProbe:
+          httpGet:
+            path: /_proxy/health
+            port: {{ .Values.app.secretRedaction.proxyPort | default 8081 }}
+          initialDelaySeconds: 10
+          periodSeconds: 15
+          timeoutSeconds: 3
+          failureThreshold: 5
+        volumeMounts:
+        - name: secret-redaction-proxy-script
+          mountPath: /proxy
+          readOnly: true
+      volumes:
+      - name: secret-redaction-proxy-script
+        configMap:
+          name: {{ .Values.app.secretRedaction.configMapName | default (printf "%s-secret-redaction-proxy" .Release.Name) }}
+      {{- end }}

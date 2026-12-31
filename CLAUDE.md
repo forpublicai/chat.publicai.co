@@ -15,6 +15,10 @@ For super-admin user credit gifting (Lago) and API rate-limit tier updates (Zupl
 - **Skill File:** [`.claude/skills/user-credits-and-tiers/SKILL.md`](.claude/skills/user-credits-and-tiers/SKILL.md)
 - **Local MCP Server & CLI:** [`tools/admin-mcp/README.md`](tools/admin-mcp/README.md) (registered in [`.mcp.json`](.mcp.json))
 
+For safely upgrading services, container images, Helm charts, custom forks, and cluster addons (Open WebUI, LiteLLM, Lago, ClickStack, Chatwoot, Listmonk, Argo CD, etc.):
+- **Skill File:** [`.claude/skills/upgrade-service/SKILL.md`](.claude/skills/upgrade-service/SKILL.md)
+- **Component Playbooks & Templates:** [`.claude/skills/upgrade-service/references/component-playbooks.md`](.claude/skills/upgrade-service/references/component-playbooks.md)
+
 ---
 
 ## Core Platform Architecture

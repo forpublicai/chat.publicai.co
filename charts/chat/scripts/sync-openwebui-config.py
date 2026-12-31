@@ -122,6 +122,706 @@ def wait_for_database_and_tables(db_url, timeout=180):
         time.sleep(3)
     raise TimeoutError(f"Timed out waiting for database and tables to be ready after {timeout}s: {last_err}")
 
+BARE_MINIMUM_DISABLED_CONFIG_KEYS = (
+    # Auth / API keys (Cognito OAuth SSO only; API keys served by Zuplo/LiteLLM, not OpenWebUI)
+    "auth.enable_api_keys",
+    "ui.enable_login_form",
+    "ui.enable_signup",
+    "ui.enable_password_change_form",
+    # Code execution, agents, automations, runtimes
+    "code_execution.enable",
+    "code_interpreter.enable",
+    "automations.enable",
+    "automations.webhooks.enable",
+    "subagents.enable",
+    "tether.enable",
+    "tasks.enable",
+    "apps.enable",
+    "chat.programmatic_tool_calling.enable",
+    "chat.tool_search.enable",
+    # External integrations, webhooks, and SSRF surfaces
+    "ui.enable_user_webhooks",
+    "calendar.enable",
+    "calendar.caldav.enable",
+    "calendar.publishing.enable",
+    "calendar.subscriptions.enable",
+    "google_drive.enable",
+    "onedrive.enable",
+    "direct.enable",
+    "direct.integrations.enable",
+    "ldap.enable",
+    "ollama.enable",
+    # Collaboration, sharing, and non-essential workspace surfaces
+    "channels.enable",
+    "channels.encryption.enable",
+    "comments.enable",
+    "teams.enable",
+    "notes.enable",
+    "canvas.enable",
+    "artifacts.enable",
+    "folders.enable",
+    "memories.enable",
+    "memories.background_review.enable",
+    "ui.enable_community_sharing",
+    "users.enable_status",
+    "notifications.enable",
+    # Unused media generation surfaces
+    "image_generation.enable",
+    "images.edit.enable",
+    "video_generation.enable",
+)
+
+BARE_MINIMUM_FORCED_PERMISSIONS = {
+    "workspace": {
+        "models": False,
+        "knowledge": False,
+        "prompts": False,
+        "tools": False,
+        "skills": False,
+        "models_import": False,
+        "models_export": False,
+        "models_hidden": False,
+        "prompts_import": False,
+        "prompts_export": False,
+        "tools_import": False,
+        "tools_export": False,
+        "skills_import": False,
+        "skills_export": False,
+    },
+    "sharing": {
+        "models": False,
+        "public_models": False,
+        "knowledge": False,
+        "public_knowledge": False,
+        "prompts": False,
+        "public_prompts": False,
+        "tools": False,
+        "public_tools": False,
+        "skills": False,
+        "public_skills": False,
+        "notes": False,
+        "public_notes": False,
+        "canvas": False,
+        "public_canvas": False,
+        "artifacts": False,
+        "public_artifacts": False,
+        "folders": False,
+        "automations": False,
+        "public_chats": False,
+        "open_chats": False,
+        "public_calendars": False,
+    },
+    "access_grants": {
+        "allow_users": False,
+        "allow_groups": False,
+        "allow_teams": False,
+    },
+    "chat": {
+        "controls": False,
+        "valves": False,
+        "system_prompt": False,
+        "params": False,
+        "file_upload": True,
+        "web_upload": False,
+        "delete": True,
+        "delete_message": True,
+        "continue_response": True,
+        "regenerate_response": True,
+        "rate_response": True,
+        "edit": True,
+        "share": False,
+        "export": True,
+        "import": False,
+        "stt": False,
+        "tts": False,
+        "call": False,
+        "multiple_models": False,
+        "temporary": True,
+        "side_chat": False,
+        "temporary_enforced": False,
+    },
+    "features": {
+        "api_keys": False,
+        "notes": False,
+        "canvas": False,
+        "artifacts": False,
+        "folders": False,
+        "channels": False,
+        "teams": False,
+        "encrypted_channels": False,
+        "web_search": True,
+        "image_generation": False,
+        "video_generation": False,
+        "code_interpreter": False,
+        "memories": False,
+        "subagents": False,
+        "automations": False,
+        "calendar": False,
+        "webhooks": False,
+        "tether": False,
+        "direct_tool_servers": False,
+    },
+    "settings": {
+        "interface": True,
+    },
+}
+
+
+def _apply_bare_minimum_permissions(perms):
+    """Return (updated_perms, changed) enforcing bare-minimum chat-only permissions."""
+    if not isinstance(perms, dict):
+        perms = {}
+    else:
+        perms = json.loads(json.dumps(perms))
+    changed = False
+
+    for section, expected_fields in BARE_MINIMUM_FORCED_PERMISSIONS.items():
+        current_section = perms.get(section)
+        if not isinstance(current_section, dict):
+            current_section = {}
+            perms[section] = current_section
+            changed = True
+        for field, expected_val in expected_fields.items():
+            if current_section.get(field) is not expected_val:
+                current_section[field] = expected_val
+                changed = True
+
+    return perms, changed
+
+
+def _enforce_bare_minimum_permissions(cur, now):
+    """Declaratively enforce bare-minimum chat-only permissions in config and all groups."""
+    if not hasattr(cur, "fetchone"):
+        return
+
+    cur.execute("SELECT value FROM config WHERE key = %s", ("user.permissions",))
+    row = cur.fetchone()
+    existing_perms = row[0] if row else None
+    if isinstance(existing_perms, str):
+        existing_perms = json.loads(existing_perms)
+
+    updated_perms, changed = _apply_bare_minimum_permissions(existing_perms)
+    if changed or row is None:
+        cur.execute("""
+            INSERT INTO config (key, value, updated_at)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (key) DO UPDATE
+            SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
+        """, ("user.permissions", Json(updated_perms), now))
+        print("Hardened config['user.permissions']: enforced bare-minimum chat-only permissions.")
+
+    if not hasattr(cur, "fetchall"):
+        return
+
+    cur.execute("SELECT to_regclass('public.\"group\"') IS NOT NULL")
+    has_group_table = cur.fetchone()
+    if not has_group_table or not has_group_table[0]:
+        return
+
+    cur.execute('SELECT id, name, permissions FROM "group" WHERE permissions IS NOT NULL')
+    group_rows = cur.fetchall()
+    updated_groups = 0
+    for gid, gname, gperms in group_rows:
+        if isinstance(gperms, str):
+            gperms = json.loads(gperms)
+        if not isinstance(gperms, dict):
+            continue
+        new_gperms, gchanged = _apply_bare_minimum_permissions(gperms)
+        if gchanged:
+            cur.execute(
+                'UPDATE "group" SET permissions = %s, updated_at = %s WHERE id = %s',
+                (Json(new_gperms), now, gid),
+            )
+            updated_groups += 1
+            print(f"Hardened group '{gname}' ({gid}): enforced bare-minimum chat-only permissions.")
+    if updated_groups:
+        print(f"Hardened {updated_groups} group permission record(s) to bare-minimum lockdown.")
+
+
+def _strip_workspace_tool_permissions(perms):
+    """Return (updated_perms, changed) with arbitrary-Python tool creation/sharing disabled."""
+    if not isinstance(perms, dict):
+        perms = {}
+    else:
+        perms = json.loads(json.dumps(perms))
+    changed = False
+
+    workspace = perms.get("workspace")
+    if not isinstance(workspace, dict):
+        workspace = {}
+        perms["workspace"] = workspace
+        changed = True
+    for field in ("tools", "tools_import"):
+        if workspace.get(field) is not False:
+            workspace[field] = False
+            changed = True
+
+    sharing = perms.get("sharing")
+    if not isinstance(sharing, dict):
+        sharing = {}
+        perms["sharing"] = sharing
+        changed = True
+    for field in ("tools", "public_tools"):
+        if sharing.get(field) is not False:
+            sharing[field] = False
+            changed = True
+
+    return perms, changed
+
+
+def _enforce_workspace_tools_disabled(cur, now):
+    """Declaratively revoke non-admin workspace.tools permissions from persisted DB config and groups."""
+    if not hasattr(cur, "fetchone"):
+        return
+
+    cur.execute("SELECT value FROM config WHERE key = %s", ("user.permissions",))
+    row = cur.fetchone()
+    existing_perms = row[0] if row else None
+    if isinstance(existing_perms, str):
+        existing_perms = json.loads(existing_perms)
+
+    updated_perms, changed = _strip_workspace_tool_permissions(existing_perms)
+    if changed or row is None:
+        cur.execute("""
+            INSERT INTO config (key, value, updated_at)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (key) DO UPDATE
+            SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
+        """, ("user.permissions", Json(updated_perms), now))
+        print("Hardened config['user.permissions']: disabled workspace.tools, workspace.tools_import, sharing.tools, and sharing.public_tools.")
+
+    if not hasattr(cur, "fetchall"):
+        return
+
+    cur.execute("SELECT to_regclass('public.\"group\"') IS NOT NULL")
+    has_group_table = cur.fetchone()
+    if not has_group_table or not has_group_table[0]:
+        return
+
+    cur.execute('SELECT id, name, permissions FROM "group" WHERE permissions IS NOT NULL')
+    group_rows = cur.fetchall()
+    updated_groups = 0
+    for gid, gname, gperms in group_rows:
+        if isinstance(gperms, str):
+            gperms = json.loads(gperms)
+        if not isinstance(gperms, dict):
+            continue
+        new_gperms, gchanged = _strip_workspace_tool_permissions(gperms)
+        if gchanged:
+            cur.execute(
+                'UPDATE "group" SET permissions = %s, updated_at = %s WHERE id = %s',
+                (Json(new_gperms), now, gid),
+            )
+            updated_groups += 1
+            print(f"Hardened group '{gname}' ({gid}): disabled workspace.tools/tools_import/sharing.tools.")
+    if updated_groups:
+        print(f"Hardened {updated_groups} group permission record(s) in database.")
+
+
+SECRET_REDACTION_TRIGGER_SPECS = (
+    # (table_name, trigger_name, function_name, column_assignments_sql)
+    (
+        "chat_message",
+        "trg_publicai_redact_chat_message",
+        "publicai_trg_redact_chat_message",
+        """
+            NEW.content := publicai_redact_secrets_json(NEW.content);
+            NEW.output := publicai_redact_secrets_json(NEW.output);
+            NEW.files := publicai_redact_secrets_json(NEW.files);
+            NEW.sources := publicai_redact_secrets_json(NEW.sources);
+            NEW.data := publicai_redact_secrets_json(NEW.data);
+            NEW.context_summary := publicai_redact_secrets_text(NEW.context_summary);
+        """,
+    ),
+    (
+        "chat",
+        "trg_publicai_redact_chat",
+        "publicai_trg_redact_chat",
+        """
+            NEW.title := publicai_redact_secrets_text(NEW.title);
+            NEW.chat := publicai_redact_secrets_json(NEW.chat);
+            NEW.summary := publicai_redact_secrets_text(NEW.summary);
+        """,
+    ),
+    (
+        "shared_chat",
+        "trg_publicai_redact_shared_chat",
+        "publicai_trg_redact_shared_chat",
+        """
+            NEW.title := publicai_redact_secrets_text(NEW.title);
+            NEW.chat := publicai_redact_secrets_json(NEW.chat);
+        """,
+    ),
+    (
+        "file",
+        "trg_publicai_redact_file",
+        "publicai_trg_redact_file",
+        """
+            NEW.data := publicai_redact_secrets_json(NEW.data);
+        """,
+    ),
+    (
+        "document_chunk",
+        "trg_publicai_redact_document_chunk",
+        "publicai_trg_redact_document_chunk",
+        """
+            NEW.text := publicai_redact_secrets_text(NEW.text);
+            NEW.vmetadata := publicai_redact_secrets_jsonb(NEW.vmetadata);
+        """,
+    ),
+    (
+        "note",
+        "trg_publicai_redact_note",
+        "publicai_trg_redact_note",
+        """
+            NEW.title := publicai_redact_secrets_text(NEW.title);
+            NEW.data := publicai_redact_secrets_json(NEW.data);
+        """,
+    ),
+    (
+        "note_history",
+        "trg_publicai_redact_note_history",
+        "publicai_trg_redact_note_history",
+        """
+            NEW.title := publicai_redact_secrets_text(NEW.title);
+            NEW.snapshot := publicai_redact_secrets_json(NEW.snapshot);
+        """,
+    ),
+    (
+        "user",
+        "trg_publicai_redact_user",
+        "publicai_trg_redact_user",
+        """
+            NEW.settings := publicai_redact_secrets_json(NEW.settings);
+            NEW.info := publicai_redact_secrets_json(NEW.info);
+        """,
+    ),
+)
+
+SECRET_REDACTION_HELPER_FUNCTIONS_SQL = r"""
+CREATE OR REPLACE FUNCTION publicai_has_secret_marker(val text)
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+AS $fn$
+    SELECT val IS NOT NULL
+       AND length(val) >= 20
+       AND (
+           val ~ '(sk-|[sr]k_live_|AIzaSy|AKIA|ASIA|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|xox[baprs]-|gsk_|hf_|pplx-|r8_|xai-|PMAK-|POSTMAN_|SG\.|[A-Za-z0-9]{3}8Q~[A-Za-z0-9._~-]{30}|BEGIN [A-Z0-9 ]*PRIVATE KEY|[0-9]{8,10}:[A-Za-z0-9_-]{35})'
+           OR val ~* '(API_KEY|API_SECRET|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|BOT_TOKEN|CLIENT_SECRET|PRIVATE_KEY|JWT_SECRET|ENCRYPTION_KEY)[[:space:]]*["'']?[[:space:]]*[:=]'
+       );
+$fn$;
+
+CREATE OR REPLACE FUNCTION publicai_redact_secrets_text(val text)
+RETURNS text
+LANGUAGE plpgsql
+IMMUTABLE
+AS $fn$
+DECLARE
+    res text := val;
+BEGIN
+    IF NOT publicai_has_secret_marker(res) THEN
+        RETURN res;
+    END IF;
+
+    -- 1. PEM private key blocks (in PostgreSQL ARE, '.' matches newlines by default)
+    IF res ~ '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----' THEN
+        res := regexp_replace(
+            res,
+            '(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----).*?(-----END [A-Z0-9 ]*PRIVATE KEY-----)',
+            E'\\1\n********REDACTED_PRIVATE_KEY********\n\\2',
+            'g'
+        );
+    END IF;
+
+    -- 2. Anthropic Claude API keys (sk-ant-api...)
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(sk-ant-a)[A-Za-z0-9_-]{24,}([A-Za-z0-9_-]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+
+    -- 3. OpenAI project / service-account / admin keys (sk-proj-, sk-svcacct-, sk-admin-)
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(sk-(?:proj|svca|admi)-?)[A-Za-z0-9_-]{20,}([A-Za-z0-9_-]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+
+    -- 4. Standard OpenAI / DeepSeek sk-... keys (32+ chars total, excluding already-masked)
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(sk-[A-Za-z0-9]{5})[A-Za-z0-9_-]{20,}([A-Za-z0-9]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+
+    -- 5. Google / Gemini / Firebase API keys (AIzaSy..., 39 chars)
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(AIzaSy[A-Za-z0-9_-]{2})[A-Za-z0-9_-]{27}([A-Za-z0-9_-]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+
+    -- 6. AWS Access Key IDs (AKIA / ASIA, 20 chars)
+    res := regexp_replace(
+        res,
+        '(^|[^A-Z0-9])((?:AKIA|ASIA)[A-Z0-9]{2})[A-Z0-9]{10}([A-Z0-9]{4})([^A-Z0-9]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+
+    -- 7. Microsoft Azure Client Secrets (40 chars with 8Q~ marker, e.g. EuR8Q~...)
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9._~-])([A-Za-z0-9]{3}8Q~)[A-Za-z0-9._~-]{30}([A-Za-z0-9._~-]{4})([^A-Za-z0-9._~-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+
+    -- 8. GitHub fine-grained & classic tokens
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(github_p)[A-Za-z0-9_]{30,}([A-Za-z0-9]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(gh[pousr]_[A-Za-z0-9]{2})[A-Za-z0-9]{26,}([A-Za-z0-9]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+
+    -- 9. GitLab personal access tokens
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(glpat-[A-Za-z0-9_-]{2})[A-Za-z0-9_-]{14,}([A-Za-z0-9_-]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+
+    -- 10. Stripe live/restricted keys
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])([sr]k_live_)[A-Za-z0-9]{16,}([A-Za-z0-9]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+
+    -- 11. Slack tokens (xoxb-, xoxp-, xoxa-, xoxr-, xoxs-)
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(xox[baprs]-[A-Za-z0-9]{2})[A-Za-z0-9-]{20,}([A-Za-z0-9]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+
+    -- 12. Groq (gsk_), Hugging Face (hf_), Perplexity (pplx-), Replicate (r8_), xAI (xai-)
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(gsk_[A-Za-z0-9]{2})[A-Za-z0-9]{24,}([A-Za-z0-9]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(hf_[A-Za-z0-9]{3})[A-Za-z0-9]{24,}([A-Za-z0-9]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(pplx-[A-Za-z0-9]{2})[A-Za-z0-9]{24,}([A-Za-z0-9]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(r8_[A-Za-z0-9]{3})[A-Za-z0-9]{24,}([A-Za-z0-9]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(xai-[A-Za-z0-9]{2})[A-Za-z0-9]{24,}([A-Za-z0-9]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+
+    -- 13. Postman API keys (PMAK-... and POSTMAN_...)
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(PMAK-[A-Za-z0-9]{3})[A-Za-z0-9-]{24,}([A-Za-z0-9]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_-])(POSTMAN_)[A-Za-z0-9._-]{24,}([A-Za-z0-9]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+
+    -- 14. SendGrid API keys (SG.<22>.<43>)
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_.-])(SG\.[A-Za-z0-9_-]{3})[A-Za-z0-9_.-]{40,}([A-Za-z0-9_-]{4})([^A-Za-z0-9_.-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+
+    -- 15. Telegram Bot Tokens (<8-10 digits>:<35 chars>)
+    res := regexp_replace(
+        res,
+        '(^|[^A-Za-z0-9_:-])([0-9]{6})[0-9]{2,4}:[A-Za-z0-9_-]{31}([A-Za-z0-9_-]{4})([^A-Za-z0-9_-]|$)',
+        '\1\2********\3\4',
+        'g'
+    );
+
+    -- 16. Contextual .env / JSON / YAML secret assignments (e.g. BINANCE_API_KEY=..., *_API_SECRET=..., JWT_SECRET=...)
+    -- Only matches single-token values >= 28 chars without spaces, stars, or common placeholders.
+    -- Note: avoid non-greedy quantifiers so PostgreSQL ARE keeps the token body quantifier greedy.
+    res := regexp_replace(
+        res,
+        '((?:[A-Z0-9_]*(?:API_KEY|API_SECRET|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|BOT_TOKEN|CLIENT_SECRET|PRIVATE_KEY|JWT_SECRET|ENCRYPTION_KEY))[[:space:]]*["'']?[[:space:]]*[:=][[:space:]]*["'']?)(?!your[_-]|dummy|example|placeholder|changeme|replace[_-]|test[_-]|fake[_-]|xxx)([A-Za-z0-9/+._~-]{6})[A-Za-z0-9/+._~-]{18,}([A-Za-z0-9/+._~-]{4})([^A-Za-z0-9/+._~-]|$)',
+        '\1\2********\3\4',
+        'gi'
+    );
+
+    RETURN res;
+END;
+$fn$;
+
+CREATE OR REPLACE FUNCTION publicai_redact_secrets_jsonb(val jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql
+IMMUTABLE
+AS $fn$
+DECLARE
+    t text;
+    txt text;
+    res jsonb;
+    k text;
+    v jsonb;
+BEGIN
+    IF val IS NULL THEN
+        RETURN NULL;
+    END IF;
+
+    t := jsonb_typeof(val);
+    IF t = 'string' THEN
+        txt := val #>> '{}';
+        RETURN to_jsonb(publicai_redact_secrets_text(txt));
+    ELSIF t = 'array' THEN
+        IF NOT publicai_has_secret_marker(val::text) THEN
+            RETURN val;
+        END IF;
+        SELECT coalesce(jsonb_agg(publicai_redact_secrets_jsonb(elem)), '[]'::jsonb)
+        INTO res
+        FROM jsonb_array_elements(val) AS elem;
+        RETURN res;
+    ELSIF t = 'object' THEN
+        IF NOT publicai_has_secret_marker(val::text) THEN
+            RETURN val;
+        END IF;
+        res := '{}'::jsonb;
+        FOR k, v IN SELECT * FROM jsonb_each(val) LOOP
+            res := res || jsonb_build_object(k, publicai_redact_secrets_jsonb(v));
+        END LOOP;
+        RETURN res;
+    ELSE
+        RETURN val;
+    END IF;
+END;
+$fn$;
+
+CREATE OR REPLACE FUNCTION publicai_redact_secrets_json(val json)
+RETURNS json
+LANGUAGE plpgsql
+IMMUTABLE
+AS $fn$
+BEGIN
+    IF val IS NULL THEN
+        RETURN NULL;
+    END IF;
+
+    IF NOT publicai_has_secret_marker(val::text) THEN
+        RETURN val;
+    END IF;
+
+    BEGIN
+        RETURN publicai_redact_secrets_jsonb(val::jsonb)::json;
+    EXCEPTION WHEN OTHERS THEN
+        -- Fallback if a json column contains characters jsonb rejects (e.g. \u0000)
+        RETURN val;
+    END;
+END;
+$fn$;
+"""
+
+
+def _sync_secret_redaction_triggers(cur, enabled: bool) -> int:
+    """Install or remove PostgreSQL BEFORE INSERT OR UPDATE secret-redaction triggers.
+
+    Keeps API keys from ever being persisted in plaintext across chat messages,
+    chat titles/JSON, shared chats, extracted file data, pgvector chunks, notes,
+    and user settings while letting /api/chat/completions pass raw prompts to LLMs.
+    """
+    if not hasattr(cur, "fetchone"):
+        return 0
+
+    if enabled:
+        cur.execute(SECRET_REDACTION_HELPER_FUNCTIONS_SQL)
+
+    touched = 0
+    for table_name, trigger_name, fn_name, assignments_sql in SECRET_REDACTION_TRIGGER_SPECS:
+        cur.execute("SELECT to_regclass(%s) IS NOT NULL", (f'public."{table_name}"',))
+        exists_row = cur.fetchone()
+        if not exists_row or not exists_row[0]:
+            continue
+
+        cur.execute(f'DROP TRIGGER IF EXISTS {trigger_name} ON public."{table_name}"')
+        if enabled:
+            cur.execute(
+                f"""
+                CREATE OR REPLACE FUNCTION {fn_name}()
+                RETURNS trigger
+                LANGUAGE plpgsql
+                AS $trg$
+                BEGIN
+                    {assignments_sql}
+                    RETURN NEW;
+                END;
+                $trg$;
+                """
+            )
+            cur.execute(
+                f"""
+                CREATE TRIGGER {trigger_name}
+                BEFORE INSERT OR UPDATE ON public."{table_name}"
+                FOR EACH ROW
+                EXECUTE FUNCTION {fn_name}();
+                """
+            )
+            touched += 1
+        else:
+            cur.execute(f"DROP FUNCTION IF EXISTS {fn_name}()")
+            touched += 1
+
+    if not enabled:
+        cur.execute("DROP FUNCTION IF EXISTS publicai_redact_secrets_json(json)")
+        cur.execute("DROP FUNCTION IF EXISTS publicai_redact_secrets_jsonb(jsonb)")
+        cur.execute("DROP FUNCTION IF EXISTS publicai_redact_secrets_text(text)")
+        print(f"Disabled PostgreSQL secret-redaction triggers across {touched} table(s).")
+    else:
+        print(f"Installed PostgreSQL secret-redaction triggers across {touched} table(s).")
+    return touched
+
+
 def sync_config():
     db_url = os.environ.get("DATABASE_URL")
     if not db_url:
@@ -134,6 +834,11 @@ def sync_config():
     tika_server_version = str(os.environ.get("TIKA_SERVER_VERSION", "4"))
     reranker_url = os.environ.get("RAG_EXTERNAL_RERANKER_URL") or f"{litellm_endpoint.rstrip('/')}/rerank"
     config_file = os.environ.get("MODELS_CONFIG_FILE", "/config/models.yaml")
+    enforce_workspace_tools_disabled = os.environ.get("ENFORCE_WORKSPACE_TOOLS_DISABLED", "true").lower() == "true"
+    enforce_bare_minimum_lockdown = os.environ.get("ENFORCE_BARE_MINIMUM_LOCKDOWN", "true").lower() == "true"
+    enable_tool_sandbox = os.environ.get("ENABLE_TOOL_SANDBOX", "true").lower() == "true"
+    tool_sandbox_engine = os.environ.get("TOOL_SANDBOX_ENGINE", "monty").strip() or "monty"
+    enable_secret_redaction_triggers = os.environ.get("ENABLE_SECRET_REDACTION_TRIGGERS", "").lower()
 
     conn = wait_for_database_and_tables(db_url)
     cur = conn.cursor()
@@ -173,6 +878,8 @@ def sync_config():
         "rag.tika_server_version": tika_server_version,
         "ui.default_models": default_model,
         "ui.default_pinned_models": default_model,
+        "tools.sandbox.enable": enable_tool_sandbox,
+        "tools.sandbox.engine": tool_sandbox_engine,
     }
     if uses_system_model_keys:
         config_updates["system_model.default"] = default_model
@@ -187,6 +894,11 @@ def sync_config():
         config_updates["rag.openai.api_key"] = litellm_api_key
         config_updates["rag.external_reranker_api_key"] = litellm_api_key
 
+    if enforce_bare_minimum_lockdown:
+        print(f"Enforcing bare-minimum lockdown across {len(BARE_MINIMUM_DISABLED_CONFIG_KEYS)} persisted feature flags.")
+        for cfg_key in BARE_MINIMUM_DISABLED_CONFIG_KEYS:
+            config_updates[cfg_key] = False
+
     for key, val in config_updates.items():
         cur.execute("""
             INSERT INTO config (key, value, updated_at)
@@ -194,6 +906,14 @@ def sync_config():
             ON CONFLICT (key) DO UPDATE
             SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
         """, (key, Json(val), now))
+
+    if enforce_bare_minimum_lockdown:
+        _enforce_bare_minimum_permissions(cur, now)
+    elif enforce_workspace_tools_disabled:
+        _enforce_workspace_tools_disabled(cur, now)
+
+    if enable_secret_redaction_triggers in ("true", "false"):
+        _sync_secret_redaction_triggers(cur, enabled=(enable_secret_redaction_triggers == "true"))
 
     # 2. Synchronize models table with declarative model definitions
     if os.path.exists(config_file):

@@ -19,11 +19,22 @@ ingresses:
       alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
       alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400
       alb.ingress.kubernetes.io/actions.block-channel-webhooks: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"404","messageBody":"Not Found"}}'
-    # Block unused public unauthenticated channel webhook endpoint at the ALB edge before forwarding to OpenWebUI.
+      alb.ingress.kubernetes.io/actions.block-openwebui-code-exec: '{"type":"fixed-response","fixedResponseConfig":{"contentType":"text/plain","statusCode":"403","messageBody":"Forbidden"}}'
+      alb.ingress.kubernetes.io/conditions.block-openwebui-code-exec: '[{"field":"http-request-method","httpRequestMethodConfig":{"Values":["POST","PUT","PATCH"]}}]'
+    # Block unused public unauthenticated channel webhooks and OpenWebUI Python tool/function
+    # write endpoints (POST/PUT/PATCH) at the ALB edge before forwarding to OpenWebUI.
     paths:
       - path: /api/v1/channels/webhooks
         pathType: Prefix
         serviceName: block-channel-webhooks
+        portName: use-annotation
+      - path: /api/v1/tools*
+        pathType: ImplementationSpecific
+        serviceName: block-openwebui-code-exec
+        portName: use-annotation
+      - path: /api/v1/functions*
+        pathType: ImplementationSpecific
+        serviceName: block-openwebui-code-exec
         portName: use-annotation
       - path: /
         pathType: Prefix
@@ -67,22 +78,39 @@ ingresses:
       alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
     # Allowlist external inference/API routes only (no blanket /v1 so /v1/mcp/oauth/* stays blocked;
     # Admin UI is served separately on litellm.<domain> in admin-group; /metrics and /health/* stay internal-only).
+    # Use pathType: Exact on single-endpoint routes so unexpected subpaths are rejected at the ALB;
+    # keep Prefix only on routes that legitimately serve resource/pass-through subpaths.
     paths:
       - path: /v1/chat/completions
+        pathType: Exact
       - path: /v1/completions
+        pathType: Exact
       - path: /v1/models
+        pathType: Exact
       - path: /v1/model/info
+        pathType: Exact
       - path: /v1/embeddings
+        pathType: Exact
       - path: /v1/rerank
+        pathType: Exact
       - path: /rerank
-      - path: /v1/responses
+        pathType: Exact
       - path: /v1/messages
-      - path: /v1/files
-      - path: /v1/batches
-      - path: /v1/cloudflare
-      - path: /v1/systemone
+        pathType: Exact
       - path: /spend/logs/v2
+        pathType: Exact
       - path: /deprecated/chat/completions
+        pathType: Exact
+      - path: /v1/responses
+        pathType: Prefix
+      - path: /v1/files
+        pathType: Prefix
+      - path: /v1/batches
+        pathType: Prefix
+      - path: /v1/cloudflare
+        pathType: Prefix
+      - path: /v1/systemone
+        pathType: Prefix
     targetService:
       name: litellm-service
       port: 4000
@@ -356,3 +384,23 @@ ingresses:
     targetService:
       name: chatwoot-service
       port: 3000
+
+  # Enable alongside phoneVerify.enabled: true in argo/environments/staging/chat-values.yaml.
+  # Keep inbound-cidrs identical across all public-group ingresses to avoid ALB IngressGroup conflicts.
+  - enabled: false
+    name: verify-public-ingress
+    namespace: chat
+    ingressClassName: alb
+    host: verify.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /healthz
+      alb.ingress.kubernetes.io/group.name: public-group
+      alb.ingress.kubernetes.io/inbound-cidrs: "127.0.0.1/32"
+    targetService:
+      name: phone-verify-service
+      port: 8000
