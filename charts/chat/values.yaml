@@ -25,10 +25,11 @@ open-webui:
         keyPrefix: uploads/
         endpointUrl: ""
 
-    # Option A secret redaction guardrails (PG triggers + S3 upload redaction sidecar)
+    # Option A secret redaction guardrails (PG triggers + S3 upload redaction sidecar + security tripwire)
     secretRedaction:
       dbTriggersEnabled: true
       uploadProxyEnabled: true
+      tripwireEnabled: true
       proxyPort: 8081
     
     # Production resource allocation for 5k concurrent users

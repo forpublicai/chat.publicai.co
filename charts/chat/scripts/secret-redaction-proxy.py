@@ -18,15 +18,18 @@ Implements Option A secret redaction for uploaded files:
 from __future__ import annotations
 
 import asyncio
+from http.cookies import SimpleCookie
 import io
 import json
 import os
+import posixpath
 import re
 import secrets
 import sys
 import time
+from typing import Any, Callable
+from urllib.parse import unquote
 import zipfile
-from typing import Any
 
 import httpx
 import uvicorn
@@ -34,6 +37,23 @@ from starlette.datastructures import UploadFile
 from starlette.requests import Request
 import websockets
 from websockets.exceptions import ConnectionClosed
+
+try:
+    import jwt as pyjwt
+except ImportError:  # pragma: no cover - optional in local unit-test env
+    pyjwt = None  # type: ignore[assignment]
+
+try:
+    import psycopg2
+except ImportError:  # pragma: no cover - optional in local unit-test env
+    psycopg2 = None  # type: ignore[assignment]
+
+
+def _parse_env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
 
 def _parse_env_int(name: str, default: int) -> int:
     raw = os.environ.get(name)
@@ -58,8 +78,45 @@ MAX_ZIP_UNCOMPRESSED_BYTES = _parse_env_int(
     "REDACTION_PROXY_MAX_ZIP_UNCOMPRESSED_BYTES", 100 * 1024 * 1024
 )
 MAX_ZIP_ENTRIES = _parse_env_int("REDACTION_PROXY_MAX_ZIP_ENTRIES", 10000)
+TRIPWIRE_ENABLED = _parse_env_bool("REDACTION_PROXY_TRIPWIRE_ENABLED", True)
+TRIPWIRE_DENY_TTL_SECONDS = _parse_env_int("REDACTION_PROXY_TRIPWIRE_DENY_TTL_SECONDS", 900)
+TRIPWIRE_REPEAT_LOG_INTERVAL_SECONDS = 30
+TRIPWIRE_MAX_CACHE_ENTRIES = 10000
+WEBUI_SECRET_KEY = os.environ.get("WEBUI_SECRET_KEY", "")
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
 UPSTREAM_HTTP_BASE = f"http://{UPSTREAM_HOST}:{UPSTREAM_PORT}"
 UPSTREAM_WS_BASE = f"ws://{UPSTREAM_HOST}:{UPSTREAM_PORT}"
+
+TRIPWIRE_MUTATION_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+# High-confidence mutating endpoints that normal chat users can NEVER trigger
+# from the locked-down OpenWebUI frontend (verified against 7-day production audit logs).
+# Never include passive GET routes (the frontend polls GET /api/v1/tools/ and
+# GET /api/v1/functions/ on page load for normal users).
+TRIPWIRE_MUTATION_PREFIXES: tuple[str, ...] = (
+    "/api/v1/tools",
+    "/api/v1/workspace/tools",
+    "/api/v1/functions",
+    "/api/v1/utils/code",
+    "/api/v1/mcp",
+    "/api/v1/machines",
+    "/api/v1/pipelines",
+    "/api/v1/automations",
+    "/api/v1/webhooks",
+    "/api/v1/auths/api_key",
+    "/api/v1/auths/admin",
+    "/api/v1/configs",
+    "/api/v1/users/update/role",
+    "/api/v1/users/default/permissions",
+    "/api/v1/models/create",
+    "/api/v1/models/model/update",
+    "/api/v1/models/model/toggle",
+    "/api/v1/models/model/delete",
+    "/api/v1/retrieval/config",
+    "/api/v1/prompts/create",
+    "/api/v1/skills/create",
+    "/api/v1/knowledge/create",
+)
 
 HOP_BY_HOP_HEADERS = frozenset(
     {
@@ -357,12 +414,181 @@ def _filter_headers(
     return out
 
 
-class SecretRedactionProxyApp:
-    """Pure ASGI reverse proxy with streaming HTTP, WebSocket, and upload redaction."""
+def _normalize_request_path(path: str) -> str:
+    """Decode percent-encoding (up to 2 passes) and normalize dot-segments."""
+    decoded = unquote(unquote(path or "/"))
+    if not decoded.startswith("/"):
+        decoded = "/" + decoded
+    norm = posixpath.normpath(decoded)
+    if not norm.startswith("/"):
+        norm = "/" + norm
+    return norm.lower()
 
-    def __init__(self, upstream_http: str = UPSTREAM_HTTP_BASE, upstream_ws: str = UPSTREAM_WS_BASE) -> None:
+
+def is_tripwire_request(method: str, path: str) -> bool:
+    """Return True if (method, path) is a high-confidence non-chat probe mutation."""
+    if (method or "").upper() not in TRIPWIRE_MUTATION_METHODS:
+        return False
+    norm = _normalize_request_path(path)
+    for prefix in TRIPWIRE_MUTATION_PREFIXES:
+        if norm == prefix or norm.startswith(prefix + "/"):
+            return True
+    return False
+
+
+def extract_bearer_or_cookie_token(raw_headers: list[tuple[bytes, bytes]]) -> str | None:
+    """Extract OpenWebUI JWT from Authorization Bearer header or token cookie."""
+    cookie_header = ""
+    for k, v in raw_headers:
+        kl = k.decode("latin-1").lower()
+        if kl == "authorization":
+            val = v.decode("latin-1").strip()
+            if val.lower().startswith("bearer "):
+                tok = val[7:].strip()
+                if tok:
+                    return tok
+        elif kl == "cookie":
+            cookie_header = v.decode("latin-1")
+
+    if cookie_header:
+        jar: SimpleCookie = SimpleCookie()
+        try:
+            jar.load(cookie_header)
+        except Exception:
+            return None
+        morsel = jar.get("token")
+        if morsel is not None and morsel.value.strip():
+            return morsel.value.strip()
+    return None
+
+
+def verify_webui_jwt(token: str, secret: str) -> str | None:
+    """Verify HS256 OpenWebUI JWT and return user_id (claim 'id'), or None."""
+    if not token or not secret or pyjwt is None:
+        return None
+    try:
+        payload = pyjwt.decode(token, secret, algorithms=["HS256"])
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    uid = payload.get("id")
+    if not isinstance(uid, str) or not uid.strip():
+        return None
+    return uid.strip()
+
+
+def extract_client_ip(scope: dict[str, Any], raw_headers: list[tuple[bytes, bytes]]) -> str:
+    """Extract best-effort client IP from Cloudflare / proxy headers or socket peer."""
+    xff = ""
+    for k, v in raw_headers:
+        kl = k.decode("latin-1").lower()
+        if kl == "cf-connecting-ip":
+            val = v.decode("latin-1").strip()
+            if val:
+                return val
+        elif kl == "x-forwarded-for":
+            xff = v.decode("latin-1").strip()
+    if xff:
+        first = xff.split(",")[0].strip()
+        if first:
+            return first
+    client = scope.get("client")
+    if client and isinstance(client, (list, tuple)) and client[0]:
+        return str(client[0])
+    return ""
+
+
+def _extract_user_agent(raw_headers: list[tuple[bytes, bytes]]) -> str:
+    for k, v in raw_headers:
+        if k.decode("latin-1").lower() == "user-agent":
+            return v.decode("latin-1", errors="replace").strip()[:256]
+    return ""
+
+
+def disable_non_admin_user_sync(database_url: str, user_id: str) -> dict[str, Any]:
+    """Atomically demote a non-admin user to 'pending' and purge active sessions/keys.
+
+    Admins (role == 'admin') are NEVER modified so a bug or admin workflow can
+    never lock out platform administrators.
+    """
+    if psycopg2 is None:
+        raise RuntimeError("psycopg2 is not installed")
+    dsn = database_url.replace("postgres://", "postgresql://", 1)
+    conn = psycopg2.connect(dsn, connect_timeout=3)
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    'SELECT email, role FROM "user" WHERE id = %s FOR UPDATE',
+                    (user_id,),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    return {
+                        "outcome": "not_found",
+                        "email": None,
+                        "previous_role": None,
+                        "sessions_deleted": 0,
+                        "api_keys_deleted": 0,
+                        "oauth_sessions_deleted": 0,
+                    }
+                email, role = row[0], row[1]
+                if role == "admin":
+                    return {
+                        "outcome": "admin",
+                        "email": email,
+                        "previous_role": role,
+                        "sessions_deleted": 0,
+                        "api_keys_deleted": 0,
+                        "oauth_sessions_deleted": 0,
+                    }
+
+                cur.execute(
+                    'UPDATE "user" SET role = %s WHERE id = %s AND role != %s',
+                    ("pending", user_id, "admin"),
+                )
+                cur.execute("DELETE FROM auth_session WHERE user_id = %s", (user_id,))
+                sessions_deleted = cur.rowcount
+                cur.execute("DELETE FROM api_key WHERE user_id = %s", (user_id,))
+                api_keys_deleted = cur.rowcount
+                cur.execute("DELETE FROM oauth_session WHERE user_id = %s", (user_id,))
+                oauth_sessions_deleted = cur.rowcount
+                return {
+                    "outcome": "disabled",
+                    "email": email,
+                    "previous_role": role,
+                    "sessions_deleted": sessions_deleted,
+                    "api_keys_deleted": api_keys_deleted,
+                    "oauth_sessions_deleted": oauth_sessions_deleted,
+                }
+    finally:
+        conn.close()
+
+
+class SecretRedactionProxyApp:
+    """Pure ASGI reverse proxy with streaming HTTP, WebSocket, upload redaction, and security tripwire."""
+
+    def __init__(
+        self,
+        upstream_http: str = UPSTREAM_HTTP_BASE,
+        upstream_ws: str = UPSTREAM_WS_BASE,
+        *,
+        tripwire_enabled: bool = TRIPWIRE_ENABLED,
+        jwt_secret: str = WEBUI_SECRET_KEY,
+        database_url: str = DATABASE_URL,
+        tripwire_deny_ttl: int = TRIPWIRE_DENY_TTL_SECONDS,
+        disable_user_fn: Callable[[str, str], dict[str, Any]] = disable_non_admin_user_sync,
+    ) -> None:
         self.upstream_http = upstream_http.rstrip("/")
         self.upstream_ws = upstream_ws.rstrip("/")
+        self.tripwire_enabled = tripwire_enabled
+        self.jwt_secret = jwt_secret
+        self.database_url = database_url
+        self.tripwire_deny_ttl = tripwire_deny_ttl
+        self._disable_user_fn = disable_user_fn
+        # user_id -> (expires_monotonic, last_repeat_log_monotonic, email)
+        self._disabled_users: dict[str, tuple[float, float, str | None]] = {}
         self._client: httpx.AsyncClient | None = None
 
     def _get_client(self) -> httpx.AsyncClient:
@@ -410,6 +636,144 @@ class SecretRedactionProxyApp:
         )
         await send({"type": "http.response.body", "body": body, "more_body": False})
 
+    async def _send_json(self, send: Any, status: int, payload: dict[str, Any]) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        await send(
+            {
+                "type": "http.response.start",
+                "status": status,
+                "headers": [
+                    (b"content-type", b"application/json; charset=utf-8"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body, "more_body": False})
+
+    def _cache_disabled_user(self, user_id: str, email: str | None) -> None:
+        now = time.monotonic()
+        if len(self._disabled_users) >= TRIPWIRE_MAX_CACHE_ENTRIES:
+            expired = [uid for uid, (exp, _, _) in self._disabled_users.items() if exp <= now]
+            for uid in expired:
+                self._disabled_users.pop(uid, None)
+            if len(self._disabled_users) >= TRIPWIRE_MAX_CACHE_ENTRIES:
+                self._disabled_users.clear()
+        self._disabled_users[user_id] = (now + self.tripwire_deny_ttl, now, email)
+
+    async def _enforce_tripwire(
+        self,
+        scope: dict[str, Any],
+        method: str,
+        path: str,
+        headers_raw: list[tuple[bytes, bytes]],
+        send: Any,
+    ) -> bool:
+        """Enforce instant non-admin account lockdown on tripwire probe endpoints.
+
+        Returns True if the request was blocked (403 sent), False to forward normally.
+        """
+        source_ip = extract_client_ip(scope, headers_raw)
+        user_agent = _extract_user_agent(headers_raw)
+        token = extract_bearer_or_cookie_token(headers_raw)
+        user_id = verify_webui_jwt(token, self.jwt_secret) if token else None
+
+        if not user_id:
+            _log_event(
+                "security_tripwire_unauthenticated",
+                level="WARNING",
+                method=method,
+                path=path,
+                source_ip=source_ip,
+                user_agent=user_agent,
+            )
+            await self._send_json(send, 403, {"detail": "Access denied."})
+            return True
+
+        now = time.monotonic()
+        cached = self._disabled_users.get(user_id)
+        if cached is not None:
+            expires_at, last_logged, cached_email = cached
+            if expires_at > now:
+                if now - last_logged >= TRIPWIRE_REPEAT_LOG_INTERVAL_SECONDS:
+                    self._disabled_users[user_id] = (expires_at, now, cached_email)
+                    _log_event(
+                        "security_tripwire_blocked_repeat",
+                        level="WARNING",
+                        user_id=user_id,
+                        user_email=cached_email,
+                        method=method,
+                        path=path,
+                        source_ip=source_ip,
+                        user_agent=user_agent,
+                    )
+                await self._send_json(send, 403, {"detail": "Access denied."})
+                return True
+            self._disabled_users.pop(user_id, None)
+
+        if not self.database_url:
+            _log_event(
+                "security_tripwire_no_db_url",
+                level="WARNING",
+                user_id=user_id,
+                method=method,
+                path=path,
+                source_ip=source_ip,
+            )
+            return False
+
+        try:
+            result = await asyncio.to_thread(self._disable_user_fn, self.database_url, user_id)
+        except Exception as exc:
+            _log_event(
+                "security_tripwire_db_error",
+                level="ERROR",
+                user_id=user_id,
+                method=method,
+                path=path,
+                source_ip=source_ip,
+                error=str(exc)[:200],
+            )
+            # Fail open to OpenWebUI's own RBAC/hardening so admins are never
+            # locked out during a transient DB hiccup.
+            return False
+
+        outcome = result.get("outcome")
+        if outcome == "admin":
+            return False
+
+        if outcome == "disabled":
+            email = result.get("email")
+            self._cache_disabled_user(user_id, email)
+            _log_event(
+                "security_tripwire_user_disabled",
+                level="ERROR",
+                user_id=user_id,
+                user_email=email,
+                previous_role=result.get("previous_role"),
+                method=method,
+                path=path,
+                source_ip=source_ip,
+                user_agent=user_agent,
+                sessions_deleted=result.get("sessions_deleted", 0),
+                api_keys_deleted=result.get("api_keys_deleted", 0),
+                oauth_sessions_deleted=result.get("oauth_sessions_deleted", 0),
+            )
+            await self._send_json(send, 403, {"detail": "Access denied."})
+            return True
+
+        self._cache_disabled_user(user_id, None)
+        _log_event(
+            "security_tripwire_unknown_user",
+            level="WARNING",
+            user_id=user_id,
+            method=method,
+            path=path,
+            source_ip=source_ip,
+            user_agent=user_agent,
+        )
+        await self._send_json(send, 403, {"detail": "Access denied."})
+        return True
+
     async def _handle_http(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         path = scope.get("path", "/")
         method = scope.get("method", "GET").upper()
@@ -427,6 +791,13 @@ class SecretRedactionProxyApp:
             return
 
         headers_raw: list[tuple[bytes, bytes]] = list(scope.get("headers") or [])
+
+        # Security tripwire: immediately disable any non-admin user attempting
+        # mutating probes against disabled OpenWebUI admin/tool/function/code endpoints.
+        if self.tripwire_enabled and is_tripwire_request(method, path):
+            if await self._enforce_tripwire(scope, method, path, headers_raw, send):
+                return
+
         content_type = ""
         for k, v in headers_raw:
             if k.lower() == b"content-type":

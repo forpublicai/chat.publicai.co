@@ -29,7 +29,7 @@ resource "aws_cognito_managed_login_branding" "publicai_app" {
   }
 }
 
-# --- Cognito Pre Sign-Up Lambda Trigger (Auto-Confirm & Auto-Verify) ---
+# --- Cognito Pre Sign-Up Lambda Trigger (Disposable Domain Block + Real Email Verification) ---
 
 data "archive_file" "pre_signup_zip" {
   type        = "zip"
@@ -37,9 +37,86 @@ data "archive_file" "pre_signup_zip" {
 
   source {
     content  = <<EOF
+const BLOCKED_EXACT_DOMAINS = new Set([
+    "example.com",
+    "example.org",
+    "example.net",
+    "test.com",
+    "localhost",
+    "invalid",
+    "guerrillamail.com",
+    "guerrillamail.net",
+    "guerrillamail.org",
+    "guerrillamail.biz",
+    "guerrillamail.de",
+    "guerrillamail.info",
+    "guerrillamailblock.com",
+    "sharklasers.com",
+    "grr.la",
+    "pokemail.net",
+    "spam4.me",
+    "mailinator.com",
+    "maildrop.cc",
+    "yopmail.com",
+    "yopmail.fr",
+    "yopmail.net",
+    "10minutemail.com",
+    "10minutemail.net",
+    "tempmail.com",
+    "temp-mail.org",
+    "trashmail.com",
+    "trashmail.net",
+    "dispostable.com",
+    "getnada.com",
+    "mohmal.com",
+    "throwawaymail.com",
+    "euploading.com",
+    "mailnesia.com",
+    "mintemail.com",
+    "mytemp.email",
+    "tempail.com",
+    "burnermail.io",
+]);
+
+const BLOCKED_DOMAIN_SUFFIXES = [
+    ".example.com",
+    ".example.org",
+    ".example.net",
+    ".guerrillamail.com",
+    ".mailinator.com",
+    ".yopmail.com",
+];
+
 exports.handler = async (event) => {
-    event.response.autoConfirmUser = true;
-    event.response.autoVerifyEmail = true;
+    // Do not interfere with federated IdP sign-ins (e.g., Google SSO) or admin-created users.
+    if (event.triggerSource !== "PreSignUp_SignUp") {
+        return event;
+    }
+
+    const rawEmail = event?.request?.userAttributes?.email;
+    if (!rawEmail || typeof rawEmail !== "string") {
+        throw new Error("A valid email address is required to sign up.");
+    }
+
+    const email = rawEmail.trim().toLowerCase();
+    const parts = email.split("@");
+    if (parts.length !== 2 || !parts[0] || !parts[1] || !parts[1].includes(".")) {
+        throw new Error("A valid email address is required to sign up.");
+    }
+
+    const domain = parts[1];
+    if (
+        BLOCKED_EXACT_DOMAINS.has(domain) ||
+        BLOCKED_DOMAIN_SUFFIXES.some((suffix) => domain.endsWith(suffix))
+    ) {
+        throw new Error(
+            "Disposable or invalid email domains are not allowed. Please sign up with a valid email address."
+        );
+    }
+
+    // Require real email verification via Cognito's configured SES verification link.
+    event.response.autoConfirmUser = false;
+    event.response.autoVerifyEmail = false;
     return event;
 };
 EOF

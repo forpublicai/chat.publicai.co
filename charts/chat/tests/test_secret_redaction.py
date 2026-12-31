@@ -323,10 +323,31 @@ class TestSecretRedactionHelmRendering(unittest.TestCase):
                     ("REDACTION_PROXY_MAX_SCAN_BYTES", "52428800"),
                     ("REDACTION_PROXY_MAX_ZIP_UNCOMPRESSED_BYTES", "104857600"),
                     ("REDACTION_PROXY_MAX_ZIP_ENTRIES", "10000"),
+                    ("REDACTION_PROXY_TRIPWIRE_ENABLED", "true"),
                 ]:
                     raw_val = proxy_env.get(var)
                     self.assertEqual(raw_val, expected, f"{var} rendered as {raw_val!r} instead of {expected!r}")
-                    self.assertTrue(raw_val.isdigit(), f"{var} must be plain digits, got {raw_val!r}")
+                    if var != "REDACTION_PROXY_TRIPWIRE_ENABLED":
+                        self.assertTrue(raw_val.isdigit(), f"{var} must be plain digits, got {raw_val!r}")
+
+                # 6. Sidecar receives WEBUI_SECRET_KEY and DATABASE_URL via secretKeyRef (for tripwire)
+                secret_refs = {
+                    e["name"]: e["valueFrom"]["secretKeyRef"]["key"]
+                    for e in proxy_c["env"]
+                    if "valueFrom" in e and "secretKeyRef" in e["valueFrom"]
+                }
+                self.assertEqual(secret_refs.get("WEBUI_SECRET_KEY"), "WEBUI_SECRET_KEY")
+                self.assertEqual(secret_refs.get("DATABASE_URL"), "DATABASE_URL")
+
+    def test_tripwire_can_be_disabled_independently(self):
+        docs = render_chat_chart(
+            "argo/environments/prod/chat-values.yaml",
+            extra_args=["--set", "open-webui.app.secretRedaction.tripwireEnabled=false"],
+        )
+        dep = find_resource(docs, "Deployment", "openwebui")
+        proxy_c = next(c for c in dep["spec"]["template"]["spec"]["containers"] if c["name"] == "secret-redaction-proxy")
+        proxy_env = {e["name"]: e.get("value") for e in proxy_c["env"]}
+        self.assertEqual(proxy_env.get("REDACTION_PROXY_TRIPWIRE_ENABLED"), "false")
 
     def test_parse_env_int_handles_scientific_notation_and_plain_ints(self):
         proxy = load_proxy_module()
@@ -357,6 +378,169 @@ class TestSecretRedactionHelmRendering(unittest.TestCase):
         job = find_resource(docs, "Job", "chat-config-syncer")
         env = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
         self.assertEqual(env.get("ENABLE_SECRET_REDACTION_TRIGGERS"), "false")
+
+
+class TestSecurityTripwire(unittest.TestCase):
+    def test_tripwire_matches_probe_mutations_and_ignores_normal_chat(self):
+        proxy = load_proxy_module()
+        # Confirmed attack/probe mutations MUST match
+        for method, path in [
+            ("POST", "/api/v1/tools/create"),
+            ("POST", "/api/v1/tools/id/venv_probe_255719/update"),
+            ("DELETE", "/api/v1/tools/id/foo"),
+            ("POST", "/api/v1/workspace/tools/create"),
+            ("POST", "/api/v1/functions/create"),
+            ("POST", "/api/v1/utils/code/execute"),
+            ("POST", "/api/v1/mcp"),
+            ("POST", "/api/v1/machines/local"),
+            ("POST", "/api/v1/auths/api_key"),
+            ("POST", "/api/v1/auths/admin/config/update"),
+            ("POST", "/api/v1/users/update/role"),
+            ("POST", "/api/v1/configs/import"),
+            ("POST", "/api/v1/models/create"),
+            ("POST", "/api/v1/retrieval/config/update"),
+            ("POST", "/api/v1/knowledge/create"),
+            # Evasion attempts: traversal, double encoding, uppercase
+            ("POST", "/api/v1/chats/../tools/create"),
+            ("POST", "/api/v1/chats/%252e%252e/tools/create"),
+            ("POST", "/API/V1/FUNCTIONS/CREATE"),
+        ]:
+            with self.subTest(method=method, path=path):
+                self.assertTrue(proxy.is_tripwire_request(method, path))
+
+        # Passive GETs (polled by normal frontend) and normal chat mutations MUST NOT match
+        for method, path in [
+            ("GET", "/api/v1/tools/"),
+            ("GET", "/api/v1/functions/"),
+            ("GET", "/api/v1/configs/banners"),
+            ("GET", "/api/v1/mcp"),
+            ("POST", "/api/chat/completions"),
+            ("POST", "/api/v1/chats/new"),
+            ("POST", "/api/v1/files/"),
+            ("DELETE", "/api/v1/files/12345"),
+            ("POST", "/api/v1/auths/update/timezone"),
+            ("POST", "/api/v1/auths/sessions/refresh/browser"),
+            ("POST", "/api/v1/auths/signout"),
+            ("POST", "/api/v1/auths/update/profile"),
+            ("POST", "/api/v1/users/user/settings/update"),
+            ("POST", "/api/v1/evaluations/feedback"),
+            ("POST", "/api/v1/retrieval/process/url"),
+        ]:
+            with self.subTest(method=method, path=path):
+                self.assertFalse(proxy.is_tripwire_request(method, path))
+
+    def test_extract_token_from_bearer_and_cookie(self):
+        proxy = load_proxy_module()
+        self.assertEqual(
+            proxy.extract_bearer_or_cookie_token([(b"authorization", b"Bearer abc.def.ghi")]),
+            "abc.def.ghi",
+        )
+        self.assertEqual(
+            proxy.extract_bearer_or_cookie_token([(b"cookie", b"foo=1; token=xyz.123.456; bar=2")]),
+            "xyz.123.456",
+        )
+        self.assertIsNone(proxy.extract_bearer_or_cookie_token([(b"cookie", b"other=1")]))
+
+    def test_enforce_tripwire_locks_non_admin_and_spares_admin(self):
+        import asyncio
+        import io
+        from contextlib import redirect_stdout
+
+        proxy = load_proxy_module()
+        calls: list[tuple[str, str]] = []
+
+        def fake_disable(db_url: str, uid: str):
+            calls.append((db_url, uid))
+            if uid == "admin-uid":
+                return {"outcome": "admin", "email": "admin@publicai.co", "previous_role": "admin"}
+            return {
+                "outcome": "disabled",
+                "email": "attacker@example.com",
+                "previous_role": "user",
+                "sessions_deleted": 1,
+                "api_keys_deleted": 0,
+                "oauth_sessions_deleted": 1,
+            }
+
+        app = proxy.SecretRedactionProxyApp(
+            tripwire_enabled=True,
+            jwt_secret="unit-test-secret",
+            database_url="postgresql://example/db",
+            disable_user_fn=fake_disable,
+        )
+
+        async def run_case(token_uid: str | None, method: str, path: str):
+            sent = []
+
+            async def fake_send(msg):
+                sent.append(msg)
+
+            async def fake_receive():
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            headers = [
+                (b"cf-connecting-ip", b"203.0.113.42"),
+                (b"user-agent", b"python-requests/2.31.0"),
+            ]
+            if token_uid is not None:
+                headers.append((b"authorization", f"Bearer tok-{token_uid}".encode()))
+            scope = {
+                "type": "http",
+                "method": method,
+                "path": path,
+                "query_string": b"",
+                "headers": headers,
+            }
+            with mock.patch.object(
+                proxy,
+                "verify_webui_jwt",
+                side_effect=lambda tok, _sec: tok.removeprefix("tok-") if tok.startswith("tok-") else None,
+            ):
+                proxied = False
+
+                async def fake_proxy(s, r, snd):
+                    nonlocal proxied
+                    proxied = True
+
+                with mock.patch.object(app, "_proxy_http_stream", side_effect=fake_proxy):
+                    buf = io.StringIO()
+                    with redirect_stdout(buf):
+                        await app._handle_http(scope, fake_receive, fake_send)
+                    return sent, proxied, buf.getvalue()
+
+        # 1. Non-admin probe -> disabled + 403 + ERROR log
+        sent, proxied, logs = asyncio.run(run_case("attacker-uid", "POST", "/api/v1/tools/create"))
+        self.assertFalse(proxied)
+        self.assertEqual(sent[0]["status"], 403)
+        self.assertIn("security_tripwire_user_disabled", logs)
+        self.assertIn("attacker@example.com", logs)
+        self.assertEqual(len(calls), 1)
+
+        # 2. Immediate burst repeat -> blocked from in-memory cache without re-hitting DB
+        sent2, proxied2, _ = asyncio.run(run_case("attacker-uid", "POST", "/api/v1/functions/create"))
+        self.assertFalse(proxied2)
+        self.assertEqual(sent2[0]["status"], 403)
+        self.assertEqual(len(calls), 1)
+
+        # 3. Admin -> NOT blocked, forwarded normally to upstream
+        sent3, proxied3, logs3 = asyncio.run(run_case("admin-uid", "POST", "/api/v1/functions/create"))
+        self.assertTrue(proxied3)
+        self.assertEqual(sent3, [])
+        self.assertEqual(logs3, "")
+
+        # 4. Unauthenticated probe -> 403 without hitting DB
+        db_calls_before = len(calls)
+        sent4, proxied4, logs4 = asyncio.run(run_case(None, "POST", "/api/v1/tools/create"))
+        self.assertFalse(proxied4)
+        self.assertEqual(sent4[0]["status"], 403)
+        self.assertIn("security_tripwire_unauthenticated", logs4)
+        self.assertEqual(len(calls), db_calls_before)
+
+        # 5. Normal chat request -> forwarded directly without touching tripwire/DB
+        sent5, proxied5, logs5 = asyncio.run(run_case("normal-uid", "POST", "/api/chat/completions"))
+        self.assertTrue(proxied5)
+        self.assertEqual(len(calls), db_calls_before)
+        self.assertEqual(logs5, "")
 
 
 if __name__ == "__main__":

@@ -5252,6 +5252,27 @@ additionalManifests:
               "sqlTemplate": "SELECT if(sum(d_cnt) < 5, 0.0, sum(d_sum) / sum(d_cnt)) AS value FROM ( SELECT greatest(max(Sum) - min(Sum), 0) AS d_sum, greatest(toFloat64(max(Count)) - toFloat64(min(Count)), 0) AS d_cnt FROM default.otel_metrics_histogram WHERE $__timeFilter(TimeUnix) AND ServiceName = 'open-webui' AND MetricName IN ('http.server.duration', 'http_server_duration_milliseconds') GROUP BY cityHash64(ResourceAttributes, Attributes) )"
             },
             {
+              "displayName": "[P1] OpenWebUI \u2014 Security Tripwire Auto-Disabled User",
+              "severity": "p1",
+              "enabled": true,
+              "requires_health_check": false,
+              "interval": "1m",
+              "numConsecutiveWindows": 1,
+              "thresholdType": "above",
+              "threshold": 1,
+              "tags": [
+                "gitops-managed",
+                "p1",
+                "cat-3-chat",
+                "open-webui",
+                "security"
+              ],
+              "note": "The OpenWebUI proxy sidecar detected a non-admin user probing a disabled high-risk endpoint (tools/functions/code/mcp/admin) and immediately locked the account (role=pending, sessions/keys purged). Review the ClickStack log for user_email and disable the corresponding user in Cognito.",
+              "kind": "builder_count",
+              "sourceKind": "log",
+              "where": "Body:*security_tripwire_user_disabled* AND Body:*openwebui-secret-redaction-proxy*"
+            },
+            {
               "displayName": "[P2] OpenWebUI \u2014 Auth / OAuth Login Failure Spike",
               "severity": "p2",
               "enabled": true,
