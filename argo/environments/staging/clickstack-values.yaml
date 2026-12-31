@@ -4429,7 +4429,7 @@ clickhouse:
       containerTemplate:
         image:
           repository: clickhouse/clickhouse-keeper
-          tag: "26.8.51.4-alpine"
+          tag: "26.8.64.6-alpine"
         resources:
           requests:
             cpu: 50m
@@ -4452,7 +4452,7 @@ clickhouse:
           # Ensure PVC subPath mount roots are owned by clickhouse (101:101) rather than root,
           # eliminating the recurring ClickHouseWarning startup event while preserving Guaranteed QoS.
           - name: fix-data-dir-owner
-            image: clickhouse/clickhouse-server:26.8.51.4-alpine
+            image: clickhouse/clickhouse-server:26.8.64.6-alpine
             command:
               - sh
               - -c
@@ -4482,7 +4482,7 @@ clickhouse:
       containerTemplate:
         image:
           repository: clickhouse/clickhouse-server
-          tag: "26.8.51.4-alpine"
+          tag: "26.8.64.6-alpine"
         env:
           - name: CLICKHOUSE_APP_PASSWORD
             valueFrom:
@@ -5915,7 +5915,7 @@ additionalManifests:
               restartPolicy: OnFailure
               containers:
                 - name: task
-                  image: "docker.hyperdx.io/hyperdx/hyperdx:2.47.0"
+                  image: "docker.hyperdx.io/hyperdx/hyperdx:2.48.0"
                   imagePullPolicy: IfNotPresent
                   command:
                     - "/app/packages/api/bin/hyperdx"
@@ -6481,7 +6481,7 @@ additionalManifests:
               effect: NoExecute
           containers:
             - name: otel-agent
-              image: docker.clickhouse.com/clickhouse/clickstack-otel-collector:2.47.0
+              image: docker.clickhouse.com/clickhouse/clickstack-otel-collector:2.48.0
               command: ["/otelcontribcol"]
               args: ["--config=/etc/otel-agent/agent.yaml"]
               securityContext:
@@ -6601,7 +6601,7 @@ additionalManifests:
             timeout: 3s
 
         exporters:
-          otlp:
+          otlp_grpc:
             endpoint: clickstack-otel-collector.clickstack.svc.cluster.local:4317
             tls:
               insecure: true
@@ -6616,7 +6616,7 @@ additionalManifests:
             logs/k8s_events:
               receivers: [k8sobjects]
               processors: [memory_limiter, filter/warnings_only, transform/k8s_events, batch]
-              exporters: [otlp]
+              exporters: [otlp_grpc]
 
   - apiVersion: apps/v1
     kind: Deployment
@@ -6635,12 +6635,12 @@ additionalManifests:
           labels:
             app.kubernetes.io/name: clickstack-k8s-events
           annotations:
-            clickstack.publicai.co/events-config-rev: "2"
+            clickstack.publicai.co/events-config-rev: "3"
         spec:
           serviceAccountName: clickstack-otel-collector
           containers:
             - name: otel-k8s-events
-              image: otel/opentelemetry-collector-contrib:0.121.0
+              image: otel/opentelemetry-collector-contrib:0.167.0
               args: ["--config=/etc/otel-events/events.yaml"]
               ports:
                 - name: health

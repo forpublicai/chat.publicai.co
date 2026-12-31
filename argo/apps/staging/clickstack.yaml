@@ -13,7 +13,7 @@ spec:
   sources:
     - repoURL: 'https://clickhouse.github.io/ClickStack-helm-charts'
       chart: clickstack
-      targetRevision: 3.9.0
+      targetRevision: 3.9.1
       helm:
         valueFiles:
           - $values/argo/environments/staging/clickstack-values.yaml
