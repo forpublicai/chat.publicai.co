@@ -99,7 +99,7 @@ class TestSecurityHardening(unittest.TestCase):
         hc_es = next(d for d in docs if d.get("kind") == "ExternalSecret" and d["metadata"]["name"] == "health-check-secrets")
         self.assertNotIn("dataFrom", hc_es["spec"], "health-check-secrets must not use wildcard dataFrom extraction")
         hc_props = {item["remoteRef"]["property"] for item in hc_es["spec"]["data"]}
-        self.assertEqual(hc_props, {"LITELLM_HEALTH_CHECK_API_KEY", "ZUPLO_TEST"})
+        self.assertEqual(hc_props, {"LITELLM_HEALTH_CHECK_API_KEY", "ZUPLO_TEST", "PUBLICAI_ORIGIN_SECRET"})
 
         prov_es = next(
             d for d in docs if d.get("kind") == "ExternalSecret" and d["metadata"]["name"] == "health-check-provider-secrets"
@@ -113,7 +113,7 @@ class TestSecurityHardening(unittest.TestCase):
         e2e_keys = {item["secretKey"] for item in e2e_es["spec"]["data"]}
         self.assertEqual(
             e2e_keys,
-            {"AGENTMAIL_API_KEY", "LAGO_API_KEY", "ZUPLO_API_KEY", "AUTH0_MGMT_CLIENT_ID", "AUTH0_MGMT_CLIENT_SECRET"},
+            {"AGENTMAIL_API_KEY", "LAGO_API_KEY", "ZUPLO_API_KEY", "AUTH0_MGMT_CLIENT_ID", "AUTH0_MGMT_CLIENT_SECRET", "PUBLICAI_ORIGIN_SECRET"},
         )
 
         # Verify health-check prober disables git clone and mounts ConfigMap models

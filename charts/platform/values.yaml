@@ -292,6 +292,8 @@ healthcheck:
     managedSecretsName: ""
     litellmKeyProperty: "LITELLM_HEALTH_CHECK_API_KEY"
     zuploTestKeyProperty: "ZUPLO_TEST"
+    includeOriginSecret: false
+    originSecretProperty: "PUBLICAI_ORIGIN_SECRET"
   otel:
     enabled: false
     serviceName: "health-check"
@@ -302,6 +304,8 @@ healthcheck:
     secretName: "platform-e2e-secrets"
     remoteSecretsName: ""
     includeStripeKey: false
+    includeOriginSecret: false
+    originSecretProperty: "PUBLICAI_ORIGIN_SECRET"
     serviceName: "platform-e2e"
     baseUrl: "https://platform.publicai.co"
     apiUrl: "https://api.publicai.co"

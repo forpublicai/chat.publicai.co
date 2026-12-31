@@ -26,12 +26,19 @@ def load_env(env_path, verbose=True):
                 val = val.strip().strip('"').strip("'")
                 os.environ[key] = val
 
-def list_models(base_url, api_key, ssl_verify=True):
+def _origin_secret_headers(origin_secret=None):
+    """Return Cloudflare origin-secret header when PUBLICAI_ORIGIN_SECRET is configured."""
+    secret = (origin_secret if origin_secret is not None else os.environ.get("PUBLICAI_ORIGIN_SECRET", "")).strip()
+    return {"X-PublicAI-Origin-Secret": secret} if secret else {}
+
+
+def list_models(base_url, api_key, ssl_verify=True, origin_secret=None):
     """Fetch the list of models from LiteLLM."""
     url = f"{base_url.rstrip('/')}/v1/models"
     headers = {
         "Authorization": f"Bearer {api_key}",
-        "User-Agent": "Mozilla/5.0"
+        "User-Agent": "Mozilla/5.0",
+        **_origin_secret_headers(origin_secret),
     }
     
     req = urllib.request.Request(url, headers=headers, method='GET')
@@ -63,7 +70,7 @@ def list_models(base_url, api_key, ssl_verify=True):
     except Exception as e:
         return None, f"Exception: {type(e).__name__} - {str(e)}"
 
-def measure_ttft(base_url, model_name, api_key, ssl_verify=True):
+def measure_ttft(base_url, model_name, api_key, ssl_verify=True, origin_secret=None):
     """Call a model (chat completion, embedding, or rerank) and measure latency/TTFT."""
     model_lower = model_name.lower()
     
@@ -97,7 +104,8 @@ def measure_ttft(base_url, model_name, api_key, ssl_verify=True):
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {api_key}",
-        "User-Agent": "Mozilla/5.0"
+        "User-Agent": "Mozilla/5.0",
+        **_origin_secret_headers(origin_secret),
     }
 
     if not ssl_verify:

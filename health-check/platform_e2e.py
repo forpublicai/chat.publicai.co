@@ -439,6 +439,7 @@ class E2EConfig:
     email_poll_interval_seconds: float = 3.0
     lago_api_url: str = "https://lago-api.publicai.co"
     lago_api_key: str = ""
+    origin_secret: str = ""
     zuplo_api_base: str = "https://dev.zuplo.com/v1"
     zuplo_account_name: str = "maroon_confused_gopher"
     zuplo_project_name: str = "dev-portal-with-api-keys"
@@ -504,6 +505,7 @@ class E2EConfig:
             email_poll_interval_seconds=float(os.environ.get("PLATFORM_E2E_EMAIL_POLL_SECONDS") or "3"),
             lago_api_url=(os.environ.get("LAGO_API_URL") or "https://lago-api.publicai.co").rstrip("/"),
             lago_api_key=(os.environ.get("LAGO_API_KEY") or "").strip(),
+            origin_secret=(os.environ.get("PUBLICAI_ORIGIN_SECRET") or "").strip(),
             zuplo_api_base=(os.environ.get("ZUPLO_API_BASE") or "https://dev.zuplo.com/v1").rstrip("/"),
             zuplo_account_name=(os.environ.get("ZUPLO_ACCOUNT_NAME") or "maroon_confused_gopher").strip(),
             zuplo_project_name=(os.environ.get("ZUPLO_PROJECT_NAME") or "dev-portal-with-api-keys").strip(),
@@ -1072,6 +1074,8 @@ def cleanup_single_account(
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
+        if cfg.origin_secret:
+            l_headers["X-PublicAI-Origin-Secret"] = cfg.origin_secret
         try:
             s_resp = client.get(
                 f"{cfg.lago_api_url}/api/v1/customers",
@@ -1227,6 +1231,8 @@ def sweep_orphaned_synthetic_accounts(client: httpx.Client, cfg: E2EConfig) -> N
         try:
             bucket_name = resolve_zuplo_bucket(client, cfg)
             l_headers = {"Authorization": f"Bearer {cfg.lago_api_key}", "Accept": "application/json"}
+            if cfg.origin_secret:
+                l_headers["X-PublicAI-Origin-Secret"] = cfg.origin_secret
             resp = client.get(
                 f"{cfg.lago_api_url}/api/v1/customers",
                 headers=l_headers,

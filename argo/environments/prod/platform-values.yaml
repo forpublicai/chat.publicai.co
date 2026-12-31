@@ -356,8 +356,10 @@ healthcheck:
   secrets:
     manualSecretsName: "prod/publicai/litellm/manual-secrets"
     managedSecretsName: "prod/publicai/open-webui/managed-secrets"
+    includeOriginSecret: true
   platformE2E:
     enabled: true
+    includeOriginSecret: true
     auth0MgmtDomain: "dev-jyeiymyqbfr1xz21.us.auth0.com"
 
 dbInitializer:
