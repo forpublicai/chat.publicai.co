@@ -67,7 +67,15 @@ spec:
           port: 3001
     {{- end }}
 
-    # 5. Public internet only (webhooks, AWS S3, AWS STS for IRSA, Stripe/payment providers).
+    # 5. EKS Pod Identity Agent link-local endpoint (for S3 access without K8s API JWT)
+    - to:
+        - ipBlock:
+            cidr: "169.254.170.23/32"
+      ports:
+        - protocol: TCP
+          port: 80
+
+    # 6. Public internet only (webhooks, AWS S3, AWS STS, Stripe/payment providers).
     # Blocks all RFC1918, Kubernetes ClusterIPs (172.20.0.0/16), EKS control-plane ENIs,
     # pod/node CIDRs (10.0.0.0/8), CGNAT, loopback, and AWS IMDS (169.254.169.254).
     - to:

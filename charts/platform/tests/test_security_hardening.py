@@ -249,6 +249,43 @@ class TestSecurityHardening(unittest.TestCase):
                     "http://platform-api-svc.platform.svc.cluster.local:3000",
                 )
 
+    def test_prod_workloads_use_pod_identity_with_no_k8s_api_token_automount(self) -> None:
+        platform_docs = _render_chart(
+            "charts/platform", "platform", "platform", "charts/platform/values.yaml", "argo/environments/prod/platform-values.yaml"
+        )
+        for sa_name in ("litellm-sa", "platform-serviceaccount"):
+            sa = next(d for d in platform_docs if d.get("kind") == "ServiceAccount" and d["metadata"]["name"] == sa_name)
+            self.assertIs(sa.get("automountServiceAccountToken"), False, f"{sa_name} must disable K8s SA token automount")
+            self.assertNotIn("eks.amazonaws.com/role-arn", sa["metadata"].get("annotations") or {})
+
+        # Non-Pod-Identity pods must NOT have egress to 169.254.170.23
+        for np_name in ("model-list-netpol", "health-check-netpol", "platform-e2e-netpol"):
+            np = next(d for d in platform_docs if d.get("kind") == "NetworkPolicy" and d["metadata"]["name"] == np_name)
+            self.assertNotIn("169.254.170.23", yaml.safe_dump(np))
+
+        # Pod-Identity workloads must allow 169.254.170.23/32:80
+        for np_name in ("litellm-netpol", "platform-lago-egress", "lago-workers-and-jobs-egress-netpol"):
+            np = next(d for d in platform_docs if d.get("kind") == "NetworkPolicy" and d["metadata"]["name"] == np_name)
+            self.assertIn("169.254.170.23/32", yaml.safe_dump(np))
+
+        chat_docs = _render_chart(
+            "charts/chat", "chat", "chat", "charts/chat/values.yaml", "argo/environments/prod/chat-values.yaml"
+        )
+        ow_sa = next(d for d in chat_docs if d.get("kind") == "ServiceAccount" and d["metadata"]["name"] == "openwebui-sa")
+        self.assertIs(ow_sa.get("automountServiceAccountToken"), False)
+        self.assertNotIn("eks.amazonaws.com/role-arn", ow_sa["metadata"].get("annotations") or {})
+        ow_np = next(d for d in chat_docs if d.get("kind") == "NetworkPolicy" and d["metadata"]["name"] == "openwebui-netpol")
+        self.assertIn("169.254.170.23/32", yaml.safe_dump(ow_np))
+
+        lm_docs = _render_chart(
+            "charts/listmonk", "listmonk", "listmonk", "charts/listmonk/values.yaml", "argo/environments/prod/listmonk-values.yaml"
+        )
+        lm_sa = next(d for d in lm_docs if d.get("kind") == "ServiceAccount" and d["metadata"]["name"] == "listmonk-sync-sa")
+        self.assertIs(lm_sa.get("automountServiceAccountToken"), False)
+        self.assertNotIn("eks.amazonaws.com/role-arn", lm_sa["metadata"].get("annotations") or {})
+        lm_np = next(d for d in lm_docs if d.get("kind") == "NetworkPolicy" and d["metadata"]["name"] == "listmonk-user-sync-pod-identity-netpol")
+        self.assertIn("169.254.170.23/32", yaml.safe_dump(lm_np))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -139,7 +139,14 @@ spec:
           port: 4317
         - protocol: TCP
           port: 4318
-    # Public internet HTTPS only (upstream LLM suppliers, AWS Bedrock/STS, Slack webhooks).
+    # EKS Pod Identity Agent link-local endpoint (for AWS Bedrock without K8s API JWT)
+    - to:
+        - ipBlock:
+            cidr: "169.254.170.23/32"
+      ports:
+        - protocol: TCP
+          port: 80
+    # Public internet HTTPS only (upstream LLM suppliers, AWS Bedrock, Slack webhooks).
     # Blocks RFC1918, K8s API (172.20.0.1), EKS ENIs, and IMDS (169.254.169.254).
     - to:
         - ipBlock:
@@ -503,6 +510,13 @@ spec:
       ports:
         - protocol: TCP
           port: 4318
+    # EKS Pod Identity Agent link-local endpoint (for Lago S3 access without K8s API JWT)
+    - to:
+        - ipBlock:
+            cidr: "169.254.170.23/32"
+      ports:
+        - protocol: TCP
+          port: 80
     - to:
         - ipBlock:
             cidr: "0.0.0.0/0"

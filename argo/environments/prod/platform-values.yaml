@@ -42,6 +42,8 @@ litellm:
     minReplicas: 2
     maxReplicas: 4
   enabled: true # Set to false to temporarily turn off the LiteLLM deployment in prod
+  serviceAccount:
+    usePodIdentity: true
   secrets:
     manualSecretsName: "prod/publicai/litellm/manual-secrets"
     managedSecretsName: "prod/publicai/open-webui/managed-secrets"
@@ -96,6 +98,7 @@ lago:
     dbUser: "lago_app"
     dbPasswordArn: "prod/publicai/lago/db-password"
   serviceAccount:
+    usePodIdentity: true
     roleArn: "arn:aws:iam::901779868336:role/Lago-IRSA-Role"
   apiUrl: "https://lago-api.publicai.co"
   frontUrl: "https://lago.publicai.co"

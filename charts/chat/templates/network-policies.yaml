@@ -123,7 +123,14 @@ spec:
           port: 4317
         - protocol: TCP
           port: 4318
-    # Public HTTPS only (AWS S3, Cognito OIDC, AWS STS for IRSA).
+    # EKS Pod Identity Agent link-local endpoint (for S3 uploads without K8s API JWT)
+    - to:
+        - ipBlock:
+            cidr: "169.254.170.23/32"
+      ports:
+        - protocol: TCP
+          port: 80
+    # Public HTTPS only (AWS S3, Cognito OIDC, AWS STS).
     # Blocks RFC1918, K8s API (172.20.0.1), health-check, lago, argocd, prometheus, and IMDS.
     - to:
         - ipBlock:

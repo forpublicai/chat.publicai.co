@@ -136,4 +136,24 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+---
+# 4. EKS Pod Identity Agent access strictly for `listmonk-user-sync` (Cognito read-only without K8s API JWT)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: listmonk-user-sync-pod-identity-netpol
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app: listmonk-user-sync
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: "169.254.170.23/32"
+      ports:
+        - protocol: TCP
+          port: 80
 {{- end }}

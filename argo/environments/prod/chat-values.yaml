@@ -102,6 +102,7 @@ open-webui:
     minReplicas: 2
     maxReplicas: 5
   serviceAccount:
+    usePodIdentity: true
     roleArn: "arn:aws:iam::901779868336:role/prod-OpenWebUI-IRSA-Role"
   secrets:
     name: chat-secrets
