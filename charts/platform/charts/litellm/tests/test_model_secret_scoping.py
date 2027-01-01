@@ -177,6 +177,30 @@ class TestStagingModelScoping(unittest.TestCase):
                     endpoints,
                 )
 
+    def test_mistral_medium_fallback_omits_disabled_scaleway_endpoint_in_prod(self) -> None:
+        docs = _render_platform("prod")
+        config = _litellm_config(docs)
+        fallback_bases = [
+            entry["litellm_params"].get("api_base")
+            for entry in config["model_list"]
+            if entry["model_name"] == "mistralai/mistral-medium-3-5-fallback"
+        ]
+        self.assertEqual(fallback_bases, ["https://openrouter.ai/api/v1"])
+
+        env = _litellm_container_env(docs)
+        es = _litellm_externalsecret(docs)
+        es_data_keys = {item["secretKey"] for item in es["spec"]["data"]}
+        self.assertNotIn("SCALEWAY_API_KEY", env)
+        self.assertNotIn("SCALEWAY_API_KEY", es_data_keys)
+        self.assertNotIn("scaleway_api_key", es["spec"]["target"]["template"]["data"])
+
+        bielik_bases = [
+            entry["litellm_params"].get("api_base")
+            for entry in config["model_list"]
+            if entry["model_name"] == "speakleash/Bielik-11B-v3.2-Instruct"
+        ]
+        self.assertEqual(bielik_bases, ["https://llmlab.plgrid.pl/api/v1"])
+
 
 @unittest.skipUnless(shutil.which("helm"), "helm binary is required")
 class TestProviderSecretScoping(unittest.TestCase):

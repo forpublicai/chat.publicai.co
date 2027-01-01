@@ -1,15 +1,23 @@
 environments:
   - prod
 models:
-- model_name: mistralai/mistral-medium-3-5-fallback
-  litellm_params:
-    model: openai/mistral-medium-3.5-128b
-    api_base: https://api.scaleway.ai/b38146d1-9068-4e88-b3d2-8189ccb794b1/v1
-    api_key: os.environ/SCALEWAY_API_KEY
-  model_info:
-    input_cost_per_token: 0.00000150
-    output_cost_per_token: 0.00000750
-    access_groups: ["fallback"]
+# TEMPORARILY DISABLED 2026-12-30: api.scaleway.ai returns HTTP 403
+# "insufficient permissions to access the resource" continuously since
+# 2026-12-25T10:14Z (following the 2026-12-25 credential rotation). With
+# latency-based routing preferring zero-sample deployments after cooldown,
+# every fallback request hits Scaleway first and burns a 403 retry before
+# succeeding on OpenRouter. Re-enable (uncomment) once SCALEWAY_API_KEY has
+# Generative APIs IAM permissions restored on project
+# b38146d1-9068-4e88-b3d2-8189ccb794b1.
+#- model_name: mistralai/mistral-medium-3-5-fallback
+#  litellm_params:
+#    model: openai/mistral-medium-3.5-128b
+#    api_base: https://api.scaleway.ai/b38146d1-9068-4e88-b3d2-8189ccb794b1/v1
+#    api_key: os.environ/SCALEWAY_API_KEY
+#  model_info:
+#    input_cost_per_token: 0.00000150
+#    output_cost_per_token: 0.00000750
+#    access_groups: ["fallback"]
 - model_name: mistralai/mistral-medium-3-5-fallback
   litellm_params:
     model: openai/mistralai/mistral-medium-3-5
