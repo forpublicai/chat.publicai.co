@@ -198,6 +198,7 @@ data:
       {{- end }}
       callbacks:
         - "custom_model_mode_guard.model_mode_guard_callback"
+        - "custom_deployment_compat.deployment_compat_callback"
         - "custom_error_messages.error_message_callback"
         {{- if .Values.lago.enabled }}
         - "custom_lago_callback.lago_callback"
