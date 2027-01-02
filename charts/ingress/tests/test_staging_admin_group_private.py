@@ -58,8 +58,8 @@ class TestStagingAdminGroupPrivate(unittest.TestCase):
                 )
                 self.assertEqual(
                     ann.get("alb.ingress.kubernetes.io/inbound-cidrs"),
-                    "10.0.0.0/16",
-                    f"Staging admin-group ingress {ns}/{name} must restrict inbound-cidrs to staging VPC CIDR",
+                    "127.0.0.1/32",
+                    f"Staging admin-group ingress {ns}/{name} must restrict inbound-cidrs to 127.0.0.1/32 during lockdown",
                 )
             elif group in ("public-group", "api-group"):
                 self.assertEqual(

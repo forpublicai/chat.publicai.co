@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests ensuring staging public-group and api-group ALBs are locked down to 127.0.0.1/32."""
+"""Regression tests ensuring all staging ALBs (public-group, api-group, admin-group) are locked down to 127.0.0.1/32."""
 
 import ipaddress
 import subprocess
@@ -26,6 +26,16 @@ EXPECTED_API_GROUP_ENABLED = {
     "lago-api-ingress",
     "zuplo-api-ingress",
     "zuplo-mcp-ingress",
+}
+
+EXPECTED_ADMIN_GROUP_ENABLED = {
+    "litellm-admin-ingress",
+    "lago-public-ingress",
+    "argo-ingress",
+    "grafana-ingress",
+    "prometheus-ingress",
+    "clickstack-ingress",
+    "listmonk-admin-ingress",
 }
 
 
@@ -69,13 +79,25 @@ class TestStagingAlbLockdown(unittest.TestCase):
             EXPECTED_API_GROUP_ENABLED,
         )
 
-        for doc in public_ingresses + api_ingresses:
+        admin_ingresses = [
+            d
+            for d in docs
+            if d["metadata"]["annotations"].get("alb.ingress.kubernetes.io/group.name") == "admin-group"
+        ]
+        self.assertEqual(
+            {d["metadata"]["name"] for d in admin_ingresses},
+            EXPECTED_ADMIN_GROUP_ENABLED,
+        )
+
+        for doc in public_ingresses + api_ingresses + admin_ingresses:
             name = doc["metadata"]["name"]
             ann = doc["metadata"]["annotations"]
+            group = ann.get("alb.ingress.kubernetes.io/group.name")
+            expected_scheme = "internal" if group == "admin-group" else "internet-facing"
             self.assertEqual(
                 ann.get("alb.ingress.kubernetes.io/scheme"),
-                "internet-facing",
-                f"Staging ingress {name} should keep scheme=internet-facing to avoid recreating the ALB",
+                expected_scheme,
+                f"Staging ingress {name} should keep scheme={expected_scheme} to avoid recreating the ALB",
             )
             cidrs_raw = ann.get("alb.ingress.kubernetes.io/inbound-cidrs")
             self.assertEqual(
@@ -105,7 +127,11 @@ class TestStagingAlbLockdown(unittest.TestCase):
                 )
             elif group == "admin-group":
                 self.assertEqual(ann.get("alb.ingress.kubernetes.io/scheme"), "internal")
-                self.assertEqual(cidrs_raw, "10.0.0.0/16")
+                self.assertEqual(
+                    cidrs_raw,
+                    "127.0.0.1/32",
+                    f"Staging {group} ingress {name} must use inbound-cidrs=127.0.0.1/32 during lockdown",
+                )
             else:
                 self.fail(f"Unexpected IngressGroup {group!r} on staging ingress {name}")
 
