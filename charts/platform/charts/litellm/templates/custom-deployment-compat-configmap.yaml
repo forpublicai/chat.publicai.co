@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.app.name }}-custom-deployment-compat
+  namespace: {{ .Values.global.namespace | default "web-services" }}
+data:
+  custom_deployment_compat.py: |
+{{ .Files.Get "custom_deployment_compat.py" | indent 4 }}
